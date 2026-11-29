@@ -1,7 +1,7 @@
 use axum::http::request::Parts;
 use axum::{
     body::Body,
-    extract::{FromRequestParts, Request, State},
+    extract::{FromRequestParts, Query, Request, State},
     http::{header, header::AUTHORIZATION, HeaderValue, StatusCode},
     middleware::Next,
     response::Response,
@@ -26,7 +26,7 @@ pub struct AuthUser {
     // 登录态保留用户名供审计/展示；当前路由暂未读取，但属于对外身份字段，保留。
     #[allow(dead_code)]
     pub username: String,
-    pub role: String, // "user" | "admin"
+    pub role: String, // "admin" | "user" | "readonly"
 }
 
 /// 让 handler 能直接以 `user: AuthUser` 提取当前用户
@@ -515,6 +515,36 @@ pub fn ensure_admin(user: &AuthUser) -> AppResult<()> {
     Ok(())
 }
 
+/// 三种角色：管理员（可管理图书馆）、普通读者（可自行借阅）、只读（仅书架）。
+pub fn valid_role(role: &str) -> bool {
+    matches!(role, "admin" | "user" | "readonly")
+}
+
+/// 只读账号不能自行借阅或归还，书架由管理员分配。
+pub fn ensure_shelf_writable(user: &AuthUser) -> AppResult<()> {
+    if user.role == "readonly" {
+        return Err(AppError::Forbidden);
+    }
+    Ok(())
+}
+
+/// 角色变更保护：不能改自己；不能把最后一个启用中的管理员降级。
+pub(crate) fn can_change_role(
+    target_id: i64,
+    current_id: i64,
+    target_role: &str,
+    new_role: &str,
+    enabled_admins: i64,
+) -> Result<(), &'static str> {
+    if target_id == current_id {
+        return Err("不能修改当前登录账号的角色");
+    }
+    if target_role == "admin" && new_role != "admin" && enabled_admins <= 1 {
+        return Err("不能降级最后一个启用中的管理员");
+    }
+    Ok(())
+}
+
 #[derive(Deserialize)]
 pub struct ChangePasswordReq {
     pub old_password: String,
@@ -655,6 +685,234 @@ pub async fn admin_set_user_status(
     })))
 }
 
+#[derive(Deserialize)]
+pub struct AdminCreateUserReq {
+    pub username: String,
+    pub password: String,
+    pub role: Option<String>,
+}
+
+/// 管理员新建账号：可指定角色（admin / user / readonly），普通自助注册仍固定为 user。
+pub async fn admin_create_user(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(req): Json<AdminCreateUserReq>,
+) -> AppResult<Json<serde_json::Value>> {
+    ensure_admin(&user)?;
+    let username = req.username.trim().to_string();
+    if !valid_username(&username) {
+        return Err(AppError::BadRequest(
+            "用户名需为 2–32 个字符且不含空白".into(),
+        ));
+    }
+    if !valid_password(&req.password) {
+        return Err(AppError::BadRequest("密码长度需在 6–128 个字符之间".into()));
+    }
+    let role = req.role.unwrap_or_else(|| "user".into());
+    if !valid_role(&role) {
+        return Err(AppError::BadRequest(
+            "角色只能是 admin / user / readonly".into(),
+        ));
+    }
+    let exists: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE username = ?")
+        .bind(&username)
+        .fetch_one(&state.shared)
+        .await?;
+    if exists > 0 {
+        return Err(AppError::BadRequest("username exists".into()));
+    }
+    let pw = hash(&req.password, DEFAULT_COST).map_err(AppError::Bcrypt)?;
+    let id = sqlx::query("INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)")
+        .bind(&username)
+        .bind(&pw)
+        .bind(&role)
+        .execute(&state.shared)
+        .await?
+        .last_insert_rowid();
+    Ok(Json(json!({
+        "ok": true,
+        "user": { "id": id, "username": username, "role": role },
+    })))
+}
+
+#[derive(Deserialize)]
+pub struct UserRoleReq {
+    pub user_id: i64,
+    pub role: String,
+}
+
+/// 管理员改角色。角色变更后递增令牌版本，目标账号需要重新登录以刷新界面权限；
+/// 服务端每次请求仍按数据库里的实时角色判定。
+pub async fn admin_set_user_role(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(q): Json<UserRoleReq>,
+) -> AppResult<Json<serde_json::Value>> {
+    ensure_admin(&user)?;
+    let role = q.role.trim().to_string();
+    if !valid_role(&role) {
+        return Err(AppError::BadRequest(
+            "角色只能是 admin / user / readonly".into(),
+        ));
+    }
+    let target: Option<(String, i64)> =
+        sqlx::query_as("SELECT role, disabled FROM users WHERE id = ?")
+            .bind(q.user_id)
+            .fetch_optional(&state.shared)
+            .await?;
+    let (old_role, _disabled) = target.ok_or_else(|| AppError::BadRequest("用户不存在".into()))?;
+    if old_role == role {
+        return Ok(Json(
+            json!({ "ok": true, "user_id": q.user_id, "role": role }),
+        ));
+    }
+    let enabled_admins: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE role = 'admin' AND disabled = 0")
+            .fetch_one(&state.shared)
+            .await?;
+    if let Err(msg) = can_change_role(q.user_id, user.id, &old_role, &role, enabled_admins) {
+        return Err(AppError::BadRequest(msg.into()));
+    }
+    sqlx::query("UPDATE users SET role = ?, token_version = token_version + 1 WHERE id = ?")
+        .bind(&role)
+        .bind(q.user_id)
+        .execute(&state.shared)
+        .await?;
+    Ok(Json(json!({
+        "ok": true,
+        "user_id": q.user_id,
+        "role": role,
+        "relogin_required": true,
+    })))
+}
+
+#[derive(Deserialize)]
+pub struct AdminShelfQ {
+    pub user_id: i64,
+}
+
+/// 管理员查看目标用户书架里的书（用于分配弹窗回显已分配状态）。
+pub async fn admin_user_shelf(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Query(q): Query<AdminShelfQ>,
+) -> AppResult<Json<serde_json::Value>> {
+    ensure_admin(&user)?;
+    let exists: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE id = ?")
+        .bind(q.user_id)
+        .fetch_one(&state.shared)
+        .await?;
+    if exists == 0 {
+        return Err(AppError::BadRequest("用户不存在".into()));
+    }
+    let pool = get_user_pool(&state, q.user_id).await?;
+    let ids: Vec<String> =
+        sqlx::query_scalar("SELECT book_id FROM bookshelf ORDER BY added_at DESC")
+            .fetch_all(&pool)
+            .await?;
+    Ok(Json(json!({
+        "ok": true,
+        "user_id": q.user_id,
+        "book_ids": ids,
+    })))
+}
+
+#[derive(Deserialize)]
+pub struct AdminShelfReq {
+    pub user_id: i64,
+    #[serde(default)]
+    pub add: Vec<String>,
+    #[serde(default)]
+    pub remove: Vec<String>,
+}
+
+/// 管理员为目标用户分配 / 收回书籍。只写目标用户的书架，不动馆藏内容。
+pub async fn admin_assign_shelf(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(q): Json<AdminShelfReq>,
+) -> AppResult<Json<serde_json::Value>> {
+    ensure_admin(&user)?;
+    let exists: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE id = ?")
+        .bind(q.user_id)
+        .fetch_one(&state.shared)
+        .await?;
+    if exists == 0 {
+        return Err(AppError::BadRequest("用户不存在".into()));
+    }
+    let pool = get_user_pool(&state, q.user_id).await?;
+    let mut added = 0i64;
+    let mut removed = 0i64;
+    let mut failures: Vec<serde_json::Value> = Vec::new();
+
+    let mut remove_ids: Vec<String> = q
+        .remove
+        .into_iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    remove_ids.sort();
+    remove_ids.dedup();
+    for id in &remove_ids {
+        let n = sqlx::query("DELETE FROM bookshelf WHERE book_id = ?")
+            .bind(id)
+            .execute(&pool)
+            .await?
+            .rows_affected();
+        removed += n as i64;
+    }
+
+    let mut add_ids: Vec<String> = q
+        .add
+        .into_iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    add_ids.sort();
+    add_ids.dedup();
+    for id in &add_ids {
+        let Some(book) = crate::library::load_book(&state.library, id).await? else {
+            failures.push(json!({ "book_id": id, "error": "馆藏里没有这本书" }));
+            continue;
+        };
+        // bookshelf.title 是 NOT NULL；馆藏缺书名时用 book_url 兜底。
+        let title = book.name.as_deref().unwrap_or(id.as_str());
+        sqlx::query(
+            "INSERT INTO bookshelf (book_id, title, author, cover, source_id) \
+             VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(book_id) DO NOTHING",
+        )
+        .bind(id)
+        .bind(title)
+        .bind(book.author.as_deref())
+        .bind(book.cover_url.as_deref())
+        .bind(book.origin.as_deref())
+        .execute(&pool)
+        .await?;
+        sqlx::query(
+            "INSERT INTO book_meta (book_url, name, author, cover_url) VALUES (?1, ?2, ?3, ?4) \
+             ON CONFLICT(book_url) DO UPDATE SET \
+             name = COALESCE(excluded.name, book_meta.name), \
+             author = COALESCE(excluded.author, book_meta.author), \
+             cover_url = COALESCE(excluded.cover_url, book_meta.cover_url)",
+        )
+        .bind(id)
+        .bind(book.name.as_deref())
+        .bind(book.author.as_deref())
+        .bind(book.cover_url.as_deref())
+        .execute(&pool)
+        .await?;
+        added += 1;
+    }
+
+    Ok(Json(json!({
+        "ok": true,
+        "user_id": q.user_id,
+        "added": added,
+        "removed": removed,
+        "failures": failures,
+    })))
+}
+
 // 单测模块之后仍有鉴权辅助函数（历史排布）；不重排生产代码，就地放行该风格 lint。
 #[allow(clippy::items_after_test_module)]
 #[cfg(test)]
@@ -673,6 +931,39 @@ mod tests {
             "不能禁用最后一个管理员"
         );
         assert!(can_disable_user(2, 1, "admin", 2).is_ok());
+    }
+
+    // 三种角色 + 只读账号不可写书架 + 角色变更保护
+    #[test]
+    fn role_policy_and_change_guard() {
+        assert!(valid_role("admin"));
+        assert!(valid_role("user"));
+        assert!(valid_role("readonly"));
+        assert!(!valid_role("guest"));
+
+        let readonly = AuthUser {
+            id: 2,
+            username: "r".into(),
+            role: "readonly".into(),
+        };
+        assert!(ensure_shelf_writable(&readonly).is_err());
+        let normal = AuthUser {
+            id: 3,
+            username: "u".into(),
+            role: "user".into(),
+        };
+        assert!(ensure_shelf_writable(&normal).is_ok());
+
+        assert!(can_change_role(2, 1, "user", "admin", 1).is_ok());
+        assert!(
+            can_change_role(1, 1, "admin", "user", 2).is_err(),
+            "不能改自己的角色"
+        );
+        assert!(
+            can_change_role(2, 1, "admin", "readonly", 1).is_err(),
+            "不能降级最后一个启用中的管理员"
+        );
+        assert!(can_change_role(2, 1, "admin", "readonly", 2).is_ok());
     }
 
     // 新密码长度 6–128

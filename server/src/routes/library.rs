@@ -624,9 +624,13 @@ async fn load_books_by_urls(
 /// `library.db` 只补充来源、占用与访问时间。keyset 游标不返回总数、不做 OFFSET。
 async fn books(
     State(s): State<AppState>,
-    _u: AuthUser,
+    u: AuthUser,
     Query(q): Query<BooksQ>,
 ) -> AppResult<Json<serde_json::Value>> {
+    // 只读账号只能通过书架看已分配的书，不暴露全馆藏浏览。
+    if u.role == "readonly" {
+        return Err(AppError::Forbidden);
+    }
     let limit = q.limit.unwrap_or(50).clamp(1, 200);
     let tier = q.tier.as_deref().unwrap_or("collection");
     let tier_filter = match tier {

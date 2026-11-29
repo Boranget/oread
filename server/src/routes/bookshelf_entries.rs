@@ -44,17 +44,20 @@ pub async fn list(
 
 pub async fn add(
     State(_s): State<AppState>,
-    _u: AuthUser,
+    u: AuthUser,
     db: UserDb,
     Json(q): Json<AddQ>,
 ) -> AppResult<Json<serde_json::Value>> {
+    crate::auth::ensure_shelf_writable(&u)?;
+    // title 在库里是 NOT NULL；调用方没传书名时用 book_id 兜底，避免 500。
+    let title = q.name.as_deref().unwrap_or(q.book_id.as_str());
     sqlx::query(
         "INSERT INTO bookshelf (book_id, title, author, cover, source_id, \"group\") \
          VALUES (?1,?2,?3,?4,?5,?6) ON CONFLICT(book_id) DO UPDATE SET \
          \"group\"=COALESCE(excluded.\"group\", bookshelf.\"group\")",
     )
     .bind(&q.book_id)
-    .bind(&q.name)
+    .bind(title)
     .bind(&q.author)
     .bind(&q.cover)
     .bind(&q.source_id)
@@ -82,10 +85,11 @@ pub async fn add(
 
 pub async fn remove(
     State(_s): State<AppState>,
-    _u: AuthUser,
+    u: AuthUser,
     db: UserDb,
     Query(q): Query<BookIdQ>,
 ) -> AppResult<Json<serde_json::Value>> {
+    crate::auth::ensure_shelf_writable(&u)?;
     sqlx::query("DELETE FROM bookshelf WHERE book_id = ?")
         .bind(&q.book_id)
         .execute(&db.0)

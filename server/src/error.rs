@@ -147,7 +147,7 @@ impl IntoResponse for AppError {
             AppError::Forbidden => (
                 StatusCode::FORBIDDEN,
                 "forbidden",
-                "需要管理员权限".to_string(),
+                "没有权限执行该操作".to_string(),
             ),
             AppError::BadRequest(m) => (StatusCode::BAD_REQUEST, "bad_request", m),
             AppError::Conflict(m) => (StatusCode::CONFLICT, "conflict", m),

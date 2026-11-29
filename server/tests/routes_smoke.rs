@@ -1088,6 +1088,197 @@ async fn admin_can_list_users() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// 只读角色：只能看书架、不能借阅；管理员可新建账号、分配书籍、改角色。
+#[tokio::test]
+async fn readonly_role_is_shelf_only_and_admin_can_assign() {
+    let dir = temp_dir("readonly");
+    let cfg = test_config(&dir);
+    let shared = db::init_shared(&cfg).await.expect("初始化共享库");
+    let library = db::init_library(&cfg).await.expect("初始化馆藏库");
+    let app = routes::build_router(shared.clone(), library.clone(), cfg);
+    let admin = register_admin(&app, &shared, "roadmin").await;
+
+    for url in ["https://ro.test/a", "https://ro.test/b"] {
+        sqlx::query(
+            "INSERT INTO library_books (book_url, name, tier, collected_at, last_accessed_at) \
+             VALUES (?1, ?1, 'collection', 1, 0)",
+        )
+        .bind(url)
+        .execute(&library)
+        .await
+        .unwrap();
+    }
+
+    let resp = app
+        .clone()
+        .oneshot(authed_post(
+            "/api/admin/users",
+            r#"{"username":"reader","password":"secret123","role":"readonly"}"#,
+            &admin,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK, "管理员新建只读账号");
+    let reader_id: i64 = sqlx::query_scalar("SELECT id FROM users WHERE username = 'reader'")
+        .fetch_one(&shared)
+        .await
+        .unwrap();
+
+    let resp = app
+        .clone()
+        .oneshot(json_post(
+            "/api/auth/login",
+            r#"{"username":"reader","password":"secret123"}"#,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let ro = body_json(resp).await["token"]
+        .as_str()
+        .expect("readonly token")
+        .to_string();
+
+    // 只读：不能浏览全馆藏、不能借书、不能看未分配书籍的详情。
+    let resp = app
+        .clone()
+        .oneshot(authed_get("/api/library/books", &ro))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN, "只读不能浏览全馆藏");
+    let resp = app
+        .clone()
+        .oneshot(authed_post(
+            "/api/bookshelf",
+            r#"{"book_id":"https://ro.test/a"}"#,
+            &ro,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN, "只读不能自行借阅");
+    let resp = app
+        .clone()
+        .oneshot(authed_get(
+            "/api/library/book?book_url=https%3A%2F%2Fro.test%2Fa",
+            &ro,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN, "只读不能看未分配书籍");
+    let resp = app
+        .clone()
+        .oneshot(authed_get("/api/library/catalog", &ro))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(body_json(resp).await["total"], 0, "只读初始书架为空");
+
+    // 管理员分配一本后，只读目录与详情只看到这一本。
+    let assign = format!(r#"{{"user_id":{reader_id},"add":["https://ro.test/a"]}}"#);
+    let resp = app
+        .clone()
+        .oneshot(authed_post("/api/admin/users/shelf", &assign, &admin))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(body_json(resp).await["added"], 1);
+
+    let resp = app
+        .clone()
+        .oneshot(authed_get("/api/library/catalog", &ro))
+        .await
+        .unwrap();
+    let catalog = body_json(resp).await;
+    assert_eq!(catalog["total"], 1, "{catalog}");
+    assert_eq!(catalog["items"][0]["book_url"], "https://ro.test/a");
+    let resp = app
+        .clone()
+        .oneshot(authed_get(
+            "/api/library/book?book_url=https%3A%2F%2Fro.test%2Fb",
+            &ro,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN, "未分配书籍仍不可见");
+    let resp = app
+        .clone()
+        .oneshot(authed_get(
+            "/api/book/content?book_url=https%3A%2F%2Fro.test%2Fb&chapter_url=https%3A%2F%2Fro.test%2Fb%2F1",
+            &ro,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN, "未分配书籍正文不可读");
+
+    // 角色变更：不能改自己；改成普通读者后旧 token 失效，重新登录可借书。
+    let admin_id: i64 = sqlx::query_scalar("SELECT id FROM users WHERE username = 'roadmin'")
+        .fetch_one(&shared)
+        .await
+        .unwrap();
+    let resp = app
+        .clone()
+        .oneshot(authed_post(
+            "/api/admin/users/role",
+            &format!(r#"{{"user_id":{admin_id},"role":"user"}}"#),
+            &admin,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "不能改自己的角色");
+
+    let resp = app
+        .clone()
+        .oneshot(authed_post(
+            "/api/admin/users/role",
+            &format!(r#"{{"user_id":{reader_id},"role":"user"}}"#),
+            &admin,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(body_json(resp).await["relogin_required"], true);
+    let resp = app
+        .clone()
+        .oneshot(authed_get("/api/library/books", &ro))
+        .await
+        .unwrap();
+    assert_eq!(
+        resp.status(),
+        StatusCode::UNAUTHORIZED,
+        "改角色后旧 token 失效"
+    );
+
+    let resp = app
+        .clone()
+        .oneshot(json_post(
+            "/api/auth/login",
+            r#"{"username":"reader","password":"secret123"}"#,
+        ))
+        .await
+        .unwrap();
+    let user = body_json(resp).await["token"]
+        .as_str()
+        .expect("user token")
+        .to_string();
+    let resp = app
+        .clone()
+        .oneshot(authed_post(
+            "/api/bookshelf",
+            r#"{"book_id":"https://ro.test/b"}"#,
+            &user,
+        ))
+        .await
+        .unwrap();
+    let status = resp.status();
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "普通读者可自行借阅: {}",
+        response_text(resp).await
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// 馆藏浏览/管理：普通账号只读、管理员可入馆/移出/删除；列表按书名 keyset 分页。
 #[tokio::test]
 async fn library_browse_and_admin_actions() {

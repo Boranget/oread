@@ -1,6 +1,7 @@
 <script>
-  import { onMount } from 'svelte';
+  import { createEventDispatcher, onMount } from 'svelte';
   import { api, describeFailure, getRole, getToken, parseJwt, clearToken } from '../lib/api.js';
+  import { href } from '../lib/router.js';
   import { THEMES, THEME_LABELS, setTheme } from '../lib/theme.js';
   import {
     FONT_OPTIONS,
@@ -12,6 +13,12 @@
     widthIdFromPx,
     widthPxFromId,
   } from '../lib/readingPrefs.js';
+
+  export let realRole = 'user';
+  export let adminView = true;
+  const dispatch = createEventDispatcher();
+
+  $: isRealAdmin = realRole === 'admin';
 
   // 字段与后端 /api/settings（user_settings 键值表）保持一致。
   // 正文净化与全局缓存维护不在个人设置里：前者属于内容生产流程，后者属于管理端运维。
@@ -44,7 +51,9 @@
   let pwNotice = '';
 
   function roleText(r) {
-    return r === 'admin' ? '管理员' : '普通用户';
+    if (r === 'admin') return '管理员';
+    if (r === 'readonly') return '只读账号';
+    return '普通读者';
   }
 
   // 后端按 Unicode 字符数校验 6–128，这里用 [...s].length 保持一致
@@ -200,6 +209,37 @@
   {#if loading}<p class="loading">读取设置…</p>{/if}
 
   <div class="settings-wrap">
+  <div class="card quick-card" class:solo={!isRealAdmin}>
+    <div class="row">
+      <div>
+        <b>阅读统计</b>
+        <div class="muted small">阅读时长、连续天数与单本完成度</div>
+      </div>
+      <div class="spacer"></div>
+      <a class="ghost-link" href={href('/stats')}>查看统计</a>
+    </div>
+  </div>
+
+  {#if isRealAdmin}
+    <div class="card quick-card">
+      <div class="row">
+        <div>
+          <b>管理视图</b>
+          <div class="muted small">关闭后界面与普通读者一致，仅保留此开关；服务端权限不变。</div>
+        </div>
+        <div class="spacer"></div>
+        <label class="view-switch">
+          <input
+            type="checkbox"
+            checked={adminView}
+            on:change={(e) => dispatch('adminview', e.currentTarget.checked)}
+          />
+          <span>{adminView ? '已开启' : '已关闭'}</span>
+        </label>
+      </div>
+    </div>
+  {/if}
+
   <div class="card">
     <h3>账户</h3>
     <div class="account-head">
@@ -208,10 +248,12 @@
       <span class="badge">{roleText(accountRole)}</span>
     </div>
 
-    <div class="warn-box">
-      <div class="warn-title">默认密码请立即修改</div>
-      <div class="warn-item">首次部署的 admin 账号可能仍在使用部署默认密码。修改成功后旧密码立即失效，所有已登录设备都需要用新密码重新登录。</div>
-    </div>
+    {#if accountRole === 'admin'}
+      <div class="warn-box">
+        <div class="warn-title">默认密码请立即修改</div>
+        <div class="warn-item">首次部署的 admin 账号可能仍在使用部署默认密码。修改成功后旧密码立即失效，所有已登录设备都需要用新密码重新登录。</div>
+      </div>
+    {/if}
 
     <div class="field">
       <div class="field-label">修改密码</div>
@@ -322,7 +364,34 @@
 
 <style>
   .me-page { max-width: 960px; margin: 0 auto; }
+  .settings-wrap { display: grid; gap: 14px; }
   .settings-wrap h3 { margin-bottom: 12px; }
+  .quick-card .row { gap: 12px; }
+  .quick-card.solo { grid-column: 1 / -1; }
+  .quick-card .small { font-size: 12px; margin-top: 2px; }
+  .ghost-link {
+    display: inline-flex;
+    align-items: center;
+    padding: 8px 14px;
+    border: 1px solid var(--accent);
+    border-radius: 8px;
+    color: var(--accent);
+    text-decoration: none;
+    font-size: 14px;
+  }
+  .view-switch {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 12px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    font-size: 13px;
+    color: var(--muted);
+    cursor: pointer;
+    user-select: none;
+  }
+  .view-switch input { width: auto; margin: 0; accent-color: var(--accent); }
   .account-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
   .account-head b { font-size: 15px; }
   .field { margin-bottom: 16px; }

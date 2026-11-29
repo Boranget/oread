@@ -226,7 +226,9 @@ Bearer 访问 `/opds*`，便于调试。
   `ComicInfo.xml`（含 `Title` / `Writer` / `Series` / `Summary` / `Publisher` / 日期）。
   入库时 `kind='comic'`、`book_source_type=2`、`tier='collection'`，刷新索引与占用；
   查重与 EPUB 相同，内容指纹为按页顺序的「扩展名 + 图片字节」SHA-256。覆盖导入要求目标
-  也是漫画；EPUB 覆盖同样拒绝漫画。CBZ 不生成独立封面，阅读器用第一页。
+  也是漫画；EPUB 覆盖同样拒绝漫画。CBZ 不复制独立封面文件：优先取 `ComicInfo.xml`
+  的 `<Pages><Page Type="FrontCover" Image="N"/></Pages>`，缺省第一页，入库时写成
+  `library_books.cover_url`（`oread-img://` 本地图片地址），书卡与详情直接复用。
 - 运维检查：`boranlib doctor` 只读比对「目录 ↔ `index.db` ↔ `library.db`」，报告解析失败的
   目录、索引滞后/残留、目录存在但 DB 没有（馆藏列表里看不到）、DB 有但目录缺失（该书当前不可读）。
   `--rebuild-index` 先重建索引再检查；`--sync-db` 隐含重建，并把孤立目录补登成书目
@@ -248,7 +250,7 @@ Bearer 访问 `/opds*`，便于调试。
   - **元数据分层**：系列、语言、出版社、出版日期、标识（ISBN 等）、标签属于「谁抓到都一样」的全局字段，写在 `library_books` / `library_identifiers` / `library_tags`；星级、分组、私人标签留在用户库。读写接口见 [API.md](API.md) 6.12.3。
   - **详情页自动映射**：书源可选配 `seriesName` / `seriesIndex` / `tags` 详情规则（非 Legado 标准字段）；未配 `tags` 时把 `kind` 按 `,，、/;` 拆成标签。只填馆藏层空缺，管理员改过的值不会被书源覆盖；写入后同步书目录的 OPF/ComicInfo，导出直接带上。
 - **`users/<uid>.db`**：书架、阅读状态（`reading_status`）、阅读进度、设置、书签、替换规则、书源登录态（`book_vars`/`book_cache`）、个人覆盖字段。物理分桶，连接池有 LRU 上限。`book_meta.total_chapter_num` 保留为馆藏权威值的副本，书架进度口径不变。
-  - `reading_status`（`book_id` 主键，`status ∈ want/reading/finished`）与书架解耦：一本书可以不在书架但被标记想读。阅读进度写入会自动把未标记/想读推进到在读，已读不回退。
+  - `reading_status`（`book_id` 主键，`status ∈ want/reading/finished`）与书架解耦。UI 只提供在读 / 已读；`want` 保留在数据层兼容旧数据，并在「未读」筛选里与无状态同组。阅读进度写入会自动把未标记/想读推进到在读，已读不回退。
 - **正文读取**：先按书目录读章节文件，命中直接返回；未命中才抓取，目录存在时写入章节文件，否则本次结果不落盘。
   - `tier=collection` 的书**不按 TTL 过期**：正文、目录、漫画图片都直接读书目录，书源失效后已入馆的书仍可打开。
   - 回源失败时不再有旧缓存可回退，正文/目录直接返回错误；已落盘的章节不受影响。
@@ -264,13 +266,14 @@ Bearer 访问 `/opds*`，便于调试。
 ## 5. 前端（SPA）
 
 - Svelte 4 + Vite，产物 `server/web/dist`，由 `ServeDir` 托管。
-- **信息架构**：一级导航固定为「图书馆 / 书架 / 统计 / 我的」，管理员在「图书馆」下多一个「入馆 / 采购」二级入口，并额外看到「管理」。入馆相关页面统一放在 `/acquire`，管理页只保留总览、用户与系统状态。登录后默认落在书架（`/` 与 `/shelf` 等价）。阅读器全屏覆盖，不占一级导航。顶部不再有全局搜索/退出通栏：搜索留在图书馆与书架页内，退出在侧栏底部（手机在底部导航最右）。
-  - `pages/Catalog.svelte`：图书馆（全局馆藏）与书架（当前账号已借阅 + 个人阅读状态）共用同一目录组件；状态 tabs（全部 / 未标记 / 想读 / 在读 / 已读）、搜索、排序、网格/列表、维度筛选、分页与批量管理（状态 / 加入书架 / 分组 / 移出书架）。URL query 是唯一状态源。管理员在页头看到「入馆 / 采购」。
+- **信息架构**：一级导航为「图书馆 / 书架 / 我的」，管理员额外看到「管理」；阅读统计入口放在「我的」，路由仍是 `#/stats`。入馆 / 采购不占任何菜单，只保留图书馆页头入口（`#/acquire`）。登录后默认落在书架（`/` 与 `/shelf` 等价）。阅读器全屏覆盖，不占一级导航。顶部没有全局搜索/退出通栏：搜索留在图书馆与书架页内，退出在侧栏底部（手机在底部导航最右）。管理员侧栏与「我的」都有「管理视图」开关（`localStorage.oread_admin_view`，默认开启）：关闭后前端按普通读者渲染，仅保留开关；服务端权限始终按真实角色判定。
+- **三种角色**：`admin`（管理图书馆、用户、书源）、`user`（浏览馆藏、自行借阅）、`readonly`（只看书架，书籍由管理员分配，不能借阅/归还）。只读账号的导航没有「图书馆」，目录接口强制 `shelf=1`，详情 / 正文只放行已分配的书；借阅、归还、批量书架写操作返回 403。管理员可在「管理 → 用户」新建账号（指定角色）、改角色、停用/启用、分配/收回书籍。
+  - `pages/Catalog.svelte`：图书馆（全局馆藏）与书架（当前账号已借阅 + 个人阅读状态）共用同一目录组件；状态 tabs 为 全部 / 未读 / 在读 / 已读（「未读」= 无状态或历史 `want`；`want` 仍保留在数据层但 UI 不再提供）、搜索、排序、网格/列表、维度筛选、分页与批量管理（状态 / 加入书架 / 分组 / 移出书架）。URL query 是唯一状态源。管理员在图书馆页头看到「入馆 / 采购」。
   - `pages/BookDetail.svelte`：`#/book?url=...`，元数据、标签、标识、目录、简介、阅读状态与书架操作。
   - `pages/Browse.svelte`：作者 / 系列 / 标签 / 出版社 / 语言索引，点击跳到带筛选的图书馆。
   - `pages/Acquire.svelte`：`#/acquire?tab=overview|local|online|collection`，入馆/采购的唯一入口。总览显示馆藏、临时缓存、磁盘与搜索任务；本地导入用 `lib/LocalImport.svelte`；在线书源下再分「发现搜书 / 书源管理 / 正文替换」；馆藏维护复用 `CollectionAdmin.svelte` 的嵌入模式。
-  - `pages/Account.svelte`（我的）：只保留个人账户与改密、阅读排版、阅读模式与主题。正文净化属于内容生产流程，全局缓存占用/清理属于管理端运维，均不在这里。
-  - `pages/admin/Admin.svelte`：`#/admin?tab=overview|users`，只保留总览、用户与只读「系统状态」（`admin/SystemHealth.svelte`）；入馆、书源、发现与替换规则都移到 `/acquire`，避免两套入口。
+  - `pages/Account.svelte`（我的）：个人账户与改密、阅读排版、阅读模式与主题、阅读统计入口；管理员额外看到「管理视图」开关。正文净化属于内容生产流程，全局缓存占用/清理属于管理端运维，均不在这里。
+  - `pages/admin/Admin.svelte`：`#/admin?tab=overview|users`，只保留总览、用户与只读「系统状态」（`admin/SystemHealth.svelte`）；用户页支持新建用户（指定角色）、改角色、停用/启用、分配/收回书籍。入馆、书源、发现与替换规则都移到 `/acquire`，避免两套入口。
   - `pages/admin/CollectionAdmin.svelte`：馆藏维护列表标注来源、入馆时间与下载进度；嵌入 `/acquire` 时隐藏重复的入馆入口与页头。
   - Kindle / 老设备入口固定在桌面侧栏「主导航」下方，不再占「我的」卡片。
 - **路由是 hash 路由**（`lib/router.js`，无第三方依赖）：`ServeDir` 没有 SPA 回退，hash 刷新 / 分享 / 后退都可用；阅读器仍是 overlay 状态，不进路由。
@@ -278,7 +281,7 @@ Bearer 访问 `/opds*`，便于调试。
 - **阅读器独立目录 `src/reader/`**：`Reader.svelte`、`ComicReader.svelte`、`Reader*.svelte`、`reader*.js` 与其单测都在这里。硬规则：`reader/` 只能 import `./` 与 `../lib/`，**不许 import `pages/`**——管理端组件里的 `object-fit`/`transform`/`vw` 会让 KPW3 阅读页白屏，而故障现场在别处。门禁 `node scripts/check-reader-boundary.mjs`（CI 的 web job 已接入）。
 - **PC 与移动端共用同一阅读器**：不按 UA 分叉，只按视口/触控/键盘调整页宽、手势与控制栏；`/k` 是唯一的第二套前端（服务端渲染，无业务 JS）。
 - **正文长期模型是语义块**（标题 / 段落 / 列表 / 代码块 / 分隔线 / 图片 / 表格 / 公式）：Web 与 `/k` 从同一份块数据各自渲染，不把书源 HTML 直接注入 DOM——插值天然防注入，分页与墨水屏布局也可预测。真表格保留表头与 `colspan` / `rowspan`，单格公式包装表与 1 行 2 图版式表仍走段落 / 图片；独立公式保留清理后的 MathML，`/k`、TXT 导出与搜索使用回退文本。Ruby 只保留底字（`rt` / `rp` 注音丢弃），`<hr>` 成为分隔块，`<sub>` / `<sup>` 的数字与运算符降级为 Unicode 上下标。`/api/book/content` 同时下发 `content`（HTML，给 `/k` 与旧客户端）和 `blocks`（Web 阅读器优先使用）；旧数据没有 `blocks` 时前端回退解析 HTML。
-- 馆藏维护页（`pages/admin/CollectionAdmin.svelte`）嵌入 `/acquire?tab=collection`，所有登录账号可浏览占用与进度；入馆/移出/删除/回收临时缓存按 `getRole() === 'admin'` 收口。管理页只是前端归类，后端每个管理接口的权限校验保持原样：`POST /api/book/cache-all`、`POST /api/book/cache/clear` 与 `/api/book/cache/trim` 同样要求管理员。
+- 馆藏维护页（`pages/admin/CollectionAdmin.svelte`）嵌入 `/acquire?tab=collection`，`#/acquire` 仅管理员可进入；入馆/移出/删除/回收临时缓存按 `getRole() === 'admin'` 收口。管理页只是前端归类，后端每个管理接口的权限校验保持原样：`POST /api/book/cache-all`、`POST /api/book/cache/clear` 与 `/api/book/cache/trim` 同样要求管理员。
 - 书卡统一用 `lib/BookCard.svelte`；封面统一走 `lib/BookCover.svelte`：`oread-img://` 本地封面用带 Bearer 的图片代理取 Blob 后渲染，在线书源的 http(s) 封面直连。页面只向上抛 `read`（或发现页的 `open`），由 `App.svelte` 的 `openReader(book)` 统一打开阅读器。
 - 纯逻辑下沉在 `src/lib/`：`api.js`（请求封装，错误/URL 拆到 `apiErrors.js`、`apiUrl.js`）、`searchJobsModel`（任务状态/进度/时间纯函数）、`readingPrefs`、`theme` 等，均有 `node --test` 单测；阅读器相关的 `readerHtml/images/stats/auto/progress/gestures/math` 已随阅读器移入 `src/reader/`。
 - 搜索任务共享状态在 `lib/searchJobsStore.js`：App 登录后轮询 `/api/search/jobs`（有运行中任务 2.5s、空闲 15s），退出时停止并清空；Discover 的 `SearchJobsPanel` 只读取 store，支持取消、移除与「查看结果」重新挂载（运行中继续轮询，已结束直接读快照）。

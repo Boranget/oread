@@ -52,7 +52,8 @@ Authorization: Bearer <jwt>
   - `POST /api/auth/login`
   - `POST /api/auth/register`
 - 特别注意：`GET /api/healthz` **不在公开列表**，必须登录。
-- 需要管理员（`role == "admin"`）的接口：`POST /api/sources`、`POST /api/sources/import`、`POST /api/sources/enabled`、`DELETE /api/sources/delete`、`GET /api/admin/users`、`POST /api/admin/users/status`。其余接口任何已登录用户均可访问。
+- 需要管理员（`role == "admin"`）的接口：`POST /api/sources`、`POST /api/sources/import`、`POST /api/sources/enabled`、`DELETE /api/sources/delete`、`GET/POST /api/admin/users`、`POST /api/admin/users/status`、`POST /api/admin/users/role`、`GET/POST /api/admin/users/shelf`。其余接口任何已登录用户均可访问。
+- 只读账号（`role == "readonly"`）不能写书架：`POST /api/bookshelf`、`DELETE /api/bookshelf`、`POST /api/bookshelf/batch` 返回 `403`。`GET /api/library/catalog` 强制只看书架；`GET /api/library/book` 与 `GET /api/book/content` 只放行已分配到书架的书；`GET /api/library/books` 返回 `403`。
 - **令牌实时校验**：每个需要鉴权的请求，除验签外还会按 `sub` 查 `users` 表，要求 `disabled = 0` 且 `token_version == claims.ver`；不满足即 401。因此**禁用账号或改密后，旧 JWT 立即失效**（详见 3.2~3.5）。
 - Kindle 端 `/k/*` 不使用 Bearer，而用 Cookie `k_session`（值为 JWT）；校验规则与 Bearer 相同，失败时返回 `303 Location: /k/login`，不是 401。`/k/login` 本身公开。
 - **HTTP 回归（2026-11-03，`report-20261103-1108.md`，10/10）**：登录成功下发 `k_session`；错误密码 303 回登录页并提示“账号或密码错误”；未登录 `/k` 显示登录页；书架/目录页可访问；正文 `?fs=1/2/3` 的 computed `font-size` 为 28/32/38px，三档均无脚本、无横向溢出。
@@ -358,7 +359,7 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
 | `users` | object[] | 否 | 按 `id` 升序，全量（无分页） |
 | `users[].id` | integer | 否 | 用户 id |
 | `users[].username` | string | 否 | 用户名 |
-| `users[].role` | string | 否 | `"user"` / `"admin"` |
+| `users[].role` | string | 否 | `"user"` / `"readonly"` / `"admin"` |
 | `users[].disabled` | boolean | 否 | 是否已禁用（DB 存 0/1，输出布尔） |
 | `users[].created_at` | string | 否 | 共享库 UTC `datetime('now')` 字符串 |
 | `users[].last_login_at` | string \| null | 是 | 最近一次 `POST /api/auth/login` 成功时间（UTC）；从未网页登录为 `null`。`/k` 表单登录不更新该字段 |
@@ -394,7 +395,51 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
   - **禁用**：若目标原本 `disabled=0`，执行 `disabled=1` 且 `token_version = token_version + 1`；若已禁用则**幂等**，不再递增版本。
   - **启用**：只执行 `disabled=0`，**不**还原 `token_version`。因此被禁用前的旧 JWT 仍然 401，用户必须重新登录。
   - 禁用后目标用户的 Bearer 立即 401；`/k` Cookie 立即 303 回 `/k/login`。
-  - 不能通过本接口修改角色（没有 `role` 字段），也没有删除用户接口（已记入 TODO）。
+  - 不能通过本接口修改角色（没有 `role` 字段），改角色走 3.7；没有删除用户接口（已记入 TODO）。
+
+### 3.6 `POST /api/admin/users`
+
+- 鉴权：登录 + 管理员。
+- 用途：管理员直接新建账号并指定角色；自助注册（3.1）仍固定为 `user`。
+- 请求体：
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `username` | string | 是 | trim 后 2–32 字符，不含空白 |
+| `password` | string | 是 | 6–128 字符 |
+| `role` | string | 否 | `user`（默认）/ `readonly` / `admin` |
+
+- 成功 `200`：`{"ok":true,"user":{"id":2,"username":"alice","role":"readonly"}}`。
+- 错误：用户名已存在或格式不合法 → `400`；密码长度不合法 → `400`；`401`；`403`；`500`。
+- 行为：写入 `shared.db.users`；不创建用户库，首次登录/使用时再初始化。
+
+### 3.7 `POST /api/admin/users/role`
+
+- 鉴权：登录 + 管理员。
+- 请求体：`user_id`（integer，必填）、`role`（string，必填，`user` / `readonly` / `admin`）。
+- 成功 `200`：`{"ok":true,"user_id":2,"role":"readonly","relogin_required":true}`。
+- 错误：
+  - `400 {"error":"用户不存在"}`。
+  - `400 {"error":"不能修改当前登录账号的角色"}`：目标是自己。
+  - `400 {"error":"不能降级最后一个启用中的管理员"}`：目标为 `admin`，且启用中的管理员仅剩 1 个。
+- 行为：更新角色并递增 `token_version`，目标账号需要重新登录才能刷新界面权限；服务端后续请求按数据库实时角色判定。角色未变化时幂等返回。
+
+### 3.8 `GET/POST /api/admin/users/shelf`
+
+- 鉴权：登录 + 管理员。
+- `GET ?user_id=2`：返回目标用户书架里的书 `{"ok":true,"user_id":2,"book_ids":["..."]}`，用于分配弹窗回显。
+- `POST` 请求体：
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `user_id` | integer | 是 | 目标用户 |
+| `add` | string[] | 否 | 加入目标书架的书 `book_url` |
+| `remove` | string[] | 否 | 从目标书架收回的书 `book_url` |
+
+- 成功 `200`：`{"ok":true,"user_id":2,"added":3,"removed":1,"failures":[]}`。
+- `failures[]`：`{book_id,error}`，仅当 `add` 里的书不在馆藏时出现；其余项照常写入。
+- 错误：用户不存在 → `400`；`401`；`403`；`500`。
+- 行为：只写目标用户的 `bookshelf` 与 `book_meta`，不动馆藏内容、阅读进度与阅读状态。只读账号的书籍分配也走本接口。
 
 ---
 
@@ -2606,7 +2651,9 @@ OPF 改名为 `OEBPS/content.opf` 并重写 `container.xml`。只重写 OPF mani
 `{章:04}-{页:03}.{jpg|png|webp|gif}`，并写 `oread.json`（页表）与 `ComicInfo.xml`。
 同一父目录的图片算一章；根目录固定第 1 章，其余目录按自然序排列。非图片条目跳过并
 在 `warnings` 里汇总（最多列 5 个示例）；无法识别或格式不支持的图片同样跳过。图片宽高
-在解压时读取，失败只告警，阅读时再补。CBZ 不生成独立封面文件，阅读器以第一页作封面。
+在解压时读取，失败只告警，阅读时再补。CBZ 不复制独立封面文件：优先取 `ComicInfo.xml`
+的 `<Pages><Page Image="N" Type="FrontCover"/></Pages>`，缺省第一页，入库时写入
+`library_books.cover_url`（`oread-img://` 本地图片地址）。
 
 - 两步导入（EPUB 与 CBZ 共用 commit）：
   1. `POST /api/library/import/epub` 或 `POST /api/library/import/cbz`
@@ -2704,7 +2751,7 @@ OPF 改名为 `OEBPS/content.opf` 并重写 `container.xml`。只重写 OPF mani
 
 | 参数 | 类型 | 必填 | 说明 |
 |---|---|---|---|
-| `status` | string | 否 | `all`（默认）/ `want` / `reading` / `finished` / `none`（未标记） |
+| `status` | string | 否 | `all`（默认）/ `none` 或 `unread`（未读：无状态或历史 `want`）/ `want`（兼容保留，UI 不再提供）/ `reading` / `finished` |
 | `group` | string | 否 | `all`（默认）/ `ungrouped` / 分组名（精确匹配） |
 | `shelf` | string | 否 | `1` / `true` / `yes` 只看书架内的书 |
 | `author` / `series` / `tag` / `publisher` / `language` | string | 否 | 精确匹配；`tag` 走 `library_tags` |
@@ -2767,7 +2814,7 @@ OPF 改名为 `OEBPS/content.opf` 并重写 `container.xml`。只重写 OPF mani
 
 #### `GET /api/library/home`
 
-管理总览 / 书架聚合：`{ok, stats:{collection,shelf,want,reading,finished}, continue[], recent[], want[]}`。首页已移除，管理总览用它显示阅读统计；`continue` / `recent` / `want` 保留给后续书架顶部复用。
+管理总览 / 书架聚合：`{ok, stats:{collection,shelf,want,unread,reading,finished}, continue[], recent[], want[]}`。首页已移除，管理总览用它显示阅读统计；`unread` 是书架里未进入在读/已读的数量（含无状态与历史 `want`）；`continue` / `recent` / `want` 保留给后续书架顶部复用。
 
 - `continue`：有进度且未标记 `finished`，按 `reading_progress.updated_at DESC` 取 8 本。
 - `recent`：最近入藏的 12 本（`collected_at DESC`）。
@@ -2782,7 +2829,7 @@ OPF 改名为 `OEBPS/content.opf` 并重写 `container.xml`。只重写 OPF mani
 |---|---|---|---|
 | `book_id` | string | 二选一 | 单本 |
 | `book_ids` | string[] | 二选一 | 批量；`trim`、去空、去重 |
-| `status` | string | 是 | `want` / `reading` / `finished`；空串或 `null` 清除 |
+| `status` | string | 是 | `reading` / `finished`（UI 只提供这两个）；`want` 兼容旧客户端；空串或 `null` 清除 |
 
 成功 `200`：`{ok, updated, status}`。`updated` 为提交的有效 ID 数（不清除是否存在）。
 错误：无有效 ID → `400`；`status` 非法 → `400`；`401`。
@@ -3938,6 +3985,10 @@ Cookie、本地 BLOB 优先、墨水屏可转码）。相对封面地址按 `boo
 | 86 | GET | `/api/library/facets` | JWT | 否 | — | `{ok,authors[],series[],tags[],publishers[],languages[]}` |
 | 87 | GET | `/api/library/home` | JWT | 否 | — | `{ok,stats,continue[],recent[],want[]}`（管理总览 / 书架聚合；首页已移除） |
 | 88 | POST | `/api/bookshelf/status` | JWT | 否 | `book_id?/book_ids?,status` | `{ok,updated,status}` |
+| 89 | POST | `/api/admin/users` | JWT | **是** | `username,password,role?` | `{ok,user{id,username,role}}` |
+| 90 | POST | `/api/admin/users/role` | JWT | **是** | `user_id,role` | `{ok,user_id,role,relogin_required}` |
+| 91 | GET | `/api/admin/users/shelf` | JWT | **是** | `user_id` | `{ok,user_id,book_ids[]}` |
+| 92 | POST | `/api/admin/users/shelf` | JWT | **是** | `user_id,add[],remove[]` | `{ok,user_id,added,removed,failures[]}` |
 
 ---
 

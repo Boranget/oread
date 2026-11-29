@@ -15,12 +15,12 @@
   export let role = 'user';
   $: isShelf = mode === 'shelf';
   $: isAdmin = role === 'admin';
+  $: isReadonly = role === 'readonly';
   $: basePath = isShelf ? '/shelf' : '/library';
 
   const STATUS_TABS = [
     { id: 'all', label: '全部' },
-    { id: 'none', label: '未标记' },
-    { id: 'want', label: '想读' },
+    { id: 'none', label: '未读' },
     { id: 'reading', label: '在读' },
     { id: 'finished', label: '已读' },
   ];
@@ -40,7 +40,8 @@
     { key: 'language', label: '语言' },
   ];
   const PAGE_SIZE = 24;
-  const STATUS_LABEL = { want: '想读', reading: '在读', finished: '已读' };
+  // want 只作为历史数据保留；UI 统一按「未读」展示。
+  const STATUS_LABEL = { want: '未读', reading: '在读', finished: '已读' };
 
   let data = null;
   let loading = true;
@@ -432,7 +433,9 @@
         <a class="ghost-link" href={href('/acquire')}>入馆 / 采购</a>
       {/if}
     {/if}
-    <button class="ghost" on:click={toggleSelectMode}>{selectMode ? '退出多选' : '批量管理'}</button>
+    {#if !isReadonly}
+      <button class="ghost" on:click={toggleSelectMode}>{selectMode ? '退出多选' : '批量管理'}</button>
+    {/if}
     {#if isShelf}
       <button class="ghost" on:click={openGroups}>分组管理</button>
     {/if}
@@ -446,6 +449,9 @@
       <button class:on={status === t.id} on:click={() => setStatus(t.id)}>{t.label}</button>
     {/each}
   </div>
+  {#if isReadonly}
+    <p class="muted readonly-hint">只读账号：书架由管理员分配，不能自行借阅或归还。</p>
+  {/if}
 {/if}
 
 <div class="toolbar">
@@ -496,26 +502,27 @@
     {#if isShelf}
       <div class="batch-line">
         <span class="muted">状态</span>
-        <button class="ghost mini" on:click={() => batchStatus('want')} disabled={!selected.length || !!batchBusy}>想读</button>
         <button class="ghost mini" on:click={() => batchStatus('reading')} disabled={!selected.length || !!batchBusy}>在读</button>
         <button class="ghost mini" on:click={() => batchStatus('finished')} disabled={!selected.length || !!batchBusy}>已读</button>
         <button class="ghost mini" on:click={() => batchStatus('')} disabled={!selected.length || !!batchBusy}>清除状态</button>
       </div>
     {/if}
-    <div class="batch-line">
-      {#if isShelf}
-        <select bind:value={moveTarget} aria-label="目标分组" class="batch-group">
-          <option value="">未分组</option>
-          {#each groupOptions as g}
-            <option value={g}>{g}</option>
-          {/each}
-        </select>
-        <button class="ghost mini" on:click={batchMove} disabled={!selectedOnShelf.length || !!batchBusy}>移到分组</button>
-        <button class="danger mini" on:click={batchRemove} disabled={!selectedOnShelf.length || !!batchBusy}>归还选中</button>
-      {:else}
-        <button class="ghost mini" on:click={batchAddShelf} disabled={!selectedOffShelf.length || !!batchBusy}>借阅选中</button>
-      {/if}
-    </div>
+    {#if !isReadonly}
+      <div class="batch-line">
+        {#if isShelf}
+          <select bind:value={moveTarget} aria-label="目标分组" class="batch-group">
+            <option value="">未分组</option>
+            {#each groupOptions as g}
+              <option value={g}>{g}</option>
+            {/each}
+          </select>
+          <button class="ghost mini" on:click={batchMove} disabled={!selectedOnShelf.length || !!batchBusy}>移到分组</button>
+          <button class="danger mini" on:click={batchRemove} disabled={!selectedOnShelf.length || !!batchBusy}>归还选中</button>
+        {:else}
+          <button class="ghost mini" on:click={batchAddShelf} disabled={!selectedOffShelf.length || !!batchBusy}>借阅选中</button>
+        {/if}
+      </div>
+    {/if}
   </div>
 {/if}
 
@@ -536,7 +543,10 @@
   <p class="loading">加载中…</p>
 {:else if !items.length}
   <div class="card empty-card">
-    {#if q || dims.length || status !== 'all' || group !== 'all' || shelfOnly}
+    {#if isReadonly && isShelf}
+      <b>书架还是空的</b>
+      <p class="muted">只读账号的书籍由管理员分配；分配后会出现在这里。</p>
+    {:else if q || dims.length || status !== 'all' || group !== 'all' || shelfOnly}
       <b>没有符合条件的书</b>
       <p class="muted">换个筛选条件，或清除全部筛选后再看。</p>
       <button class="ghost" on:click={clearAll}>清除筛选</button>
@@ -659,6 +669,7 @@
   }
   .status-tabs { overflow-x: auto; }
   .status-tabs button { white-space: nowrap; }
+  .readonly-hint { font-size: 12px; margin: -4px 0 12px; }
   .search-form { flex: 2 1 220px; }
   .search-form input { width: 100%; }
   .view-toggle { flex: 0 0 auto; }

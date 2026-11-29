@@ -41,6 +41,22 @@ pub(super) async fn content(
         .ok()
         .flatten(),
     };
+    // 只读账号只能读管理员分配到书架的书；即使直接拼 chapter_url 也不放行。
+    if u.role == "readonly" {
+        let allowed = match book_hint.as_deref() {
+            Some(book_url) => {
+                sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM bookshelf WHERE book_id = ?")
+                    .bind(book_url)
+                    .fetch_one(&db.0)
+                    .await?
+                    > 0
+            }
+            None => false,
+        };
+        if !allowed {
+            return Err(AppError::Forbidden);
+        }
+    }
     let dir_content = match book_hint.as_deref() {
         Some(book_url) => match crate::ebook_source::load_dir_content(
             &s.store(),

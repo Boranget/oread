@@ -9,7 +9,8 @@
   export let selected = false;
 
   const dispatch = createEventDispatcher();
-  const STATUS_LABEL = { want: '想读', reading: '在读', finished: '已读' };
+  // want 只作为历史数据保留；UI 统一按「未读」展示。
+  const STATUS_LABEL = { want: '未读', reading: '在读', finished: '已读' };
 
   $: url = String(book.book_url || '');
   $: detailHref = href(`/book?url=${encodeURIComponent(url)}`);

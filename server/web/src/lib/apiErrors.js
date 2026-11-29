@@ -8,7 +8,7 @@ const KNOWN_ERRORS = {
   'group name required': '分组名不能为空',
   missing_book_url: '缺少书籍地址，请从书架重新打开',
   unauthorized: '登录已失效，请重新登录',
-  forbidden: '没有权限执行该操作（需要管理员）',
+  forbidden: '没有权限执行该操作',
   'internal:': '书源抓取失败',
 };
 

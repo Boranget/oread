@@ -107,8 +107,16 @@ pub fn build_router_with_state(state: AppState) -> Router {
         .route("/api/auth/register", post(auth::register))
         .route("/api/auth/login", post(auth::login))
         .route("/api/auth/password", post(auth::change_password))
-        .route("/api/admin/users", get(auth::admin_list_users))
+        .route(
+            "/api/admin/users",
+            get(auth::admin_list_users).post(auth::admin_create_user),
+        )
         .route("/api/admin/users/status", post(auth::admin_set_user_status))
+        .route("/api/admin/users/role", post(auth::admin_set_user_role))
+        .route(
+            "/api/admin/users/shelf",
+            get(auth::admin_user_shelf).post(auth::admin_assign_shelf),
+        )
         .route("/api/k/metrics", get(crate::k_metrics::metrics))
         .route("/api/k/metrics/export", get(crate::k_metrics::export))
         // 页内自报视口探针：写（任意登录用户）+ 聚合（仅管理员）

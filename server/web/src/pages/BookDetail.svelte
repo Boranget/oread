@@ -9,7 +9,8 @@
   export let role = 'user';
 
   const dispatch = createEventDispatcher();
-  const STATUS_LABEL = { want: '想读', reading: '在读', finished: '已读' };
+  // want 只作为历史数据保留；UI 统一按「未读」展示。
+  const STATUS_LABEL = { want: '未读', reading: '在读', finished: '已读' };
 
   let book = null;
   let loading = true;
@@ -21,6 +22,7 @@
   let tocOpen = false;
 
   $: isAdmin = role === 'admin';
+  $: isReadonly = role === 'readonly';
   $: bookUrl = $route.query.url || $route.query.book_url || '';
   let lastUrl = null;
   $: if (bookUrl !== lastUrl) {
@@ -132,7 +134,7 @@
 <div class="page-head">
   <h2>书籍详情</h2>
   <div class="page-actions">
-    <a class="ghost-link" href={href('/library')}>返回图书馆</a>
+    <a class="ghost-link" href={href(isReadonly ? '/shelf' : '/library')}>{isReadonly ? '返回书架' : '返回图书馆'}</a>
     <button class="ghost" on:click={load} disabled={loading}>{loading ? '读取中…' : '刷新'}</button>
   </div>
 </div>
@@ -181,9 +183,11 @@
 
       <div class="actions">
         <button on:click={read}>{pct > 0 ? '继续阅读' : '开始阅读'}</button>
-        <button class="ghost" on:click={toggleShelf} disabled={!!busy}>
-          {book.on_shelf ? '移出书架' : '加入书架'}
-        </button>
+        {#if !isReadonly}
+          <button class="ghost" on:click={toggleShelf} disabled={!!busy}>
+            {book.on_shelf ? '移出书架' : '加入书架'}
+          </button>
+        {/if}
         <button class="ghost" on:click={() => (showExport = true)}>导出</button>
         {#if isAdmin}
           <button class="ghost" on:click={() => (showEditor = true)}>编辑元数据</button>
@@ -192,7 +196,7 @@
 
       <div class="status-row">
         <span class="muted small">阅读状态</span>
-        {#each ['want', 'reading', 'finished'] as s}
+        {#each ['reading', 'finished'] as s}
           <button
             class="chip status-chip"
             class:on={status === s}

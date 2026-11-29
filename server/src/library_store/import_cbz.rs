@@ -78,8 +78,8 @@ pub async fn stage(
             .count(),
         image_count: page_count,
         page_count,
-        // 漫画没有独立封面文件；第一页在阅读器里就是封面。
-        has_cover: false,
+        // CBZ 没有独立封面文件；优先 ComicInfo 的 FrontCover，否则第一页。
+        has_cover: outcome.meta.cover.is_some(),
         warnings: outcome.warnings,
     };
     let raw = serde_json::to_vec_pretty(&info)
@@ -201,6 +201,11 @@ async fn upsert_library_comic(
     info: &StageInfo,
 ) -> Result<(), ImportError> {
     let now = chrono::Utc::now().timestamp_millis();
+    let book_id = Store::book_id(&meta.book_url);
+    let cover_url = meta
+        .cover
+        .as_deref()
+        .map(|href| comic::local_image_url_v(&book_id, href, meta.revision));
     let chapter_count = meta.chapters.iter().filter(|c| !c.is_volume).count() as i64;
     sqlx::query(
         "INSERT INTO library_books (
@@ -208,7 +213,7 @@ async fn upsert_library_comic(
             series_name, series_index, book_source_type, total_chapter_num, tier,
             collected_at, last_accessed_at, checked_at, file_sha256, content_fingerprint,
             import_filename, origin_name
-         ) VALUES (?1,?2,?3,'comic',NULL,?4,?5,?6,?7,?8,?9,2,?10,'collection',?11,?11,?11,?12,?13,?14,?15)
+         ) VALUES (?1,?2,?3,'comic',?4,?5,?6,?7,?8,?9,?10,2,?11,'collection',?12,?12,?12,?13,?14,?15,?16)
          ON CONFLICT(book_url) DO UPDATE SET
             name = excluded.name,
             author = excluded.author,
@@ -234,6 +239,7 @@ async fn upsert_library_comic(
     .bind(&meta.book_url)
     .bind(&meta.title)
     .bind(&meta.author)
+    .bind(&cover_url)
     .bind(&meta.description)
     .bind(&meta.language)
     .bind(&meta.publisher)
@@ -376,8 +382,10 @@ fn extract_cbz(
     fs::create_dir_all(book_dir)?;
     let title = title_from_file_name(file_name);
     let mut meta = comic::ComicMeta::new(book_url, &title);
+    let mut front_cover = None;
     if let Some(xml) = comic_info.as_deref() {
         let parsed = comic::parse_comic_info(xml);
+        front_cover = parsed.front_cover;
         if let Some(title) = parsed.title.filter(|v| !v.trim().is_empty()) {
             meta.title = title;
         }
@@ -475,6 +483,22 @@ fn extract_cbz(
             "{dim_failures} 张图片无法解析宽高，阅读时再尝试补齐"
         ));
     }
+
+    // 封面：ComicInfo 指定 FrontCover 时优先，否则用第一页。只记录页路径，不复制图片。
+    let cover = front_cover
+        .and_then(|idx| {
+            meta.chapters
+                .iter()
+                .flat_map(|c| c.pages.iter())
+                .nth(idx)
+                .map(|p| p.href.clone())
+        })
+        .or_else(|| {
+            meta.chapters
+                .iter()
+                .find_map(|c| c.pages.first().map(|p| p.href.clone()))
+        });
+    meta.cover = cover;
 
     let json = serde_json::to_vec_pretty(&meta)
         .map_err(|e| ImportError::Internal(format!("序列化 oread.json 失败：{e}")))?;

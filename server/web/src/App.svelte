@@ -12,7 +12,15 @@
   } from './lib/searchJobsStore.js';
 
   let loggedIn = false;
-  let role = 'user';
+  let realRole = 'user';
+  let adminView = true;
+  // 管理视图开关只影响前端导航与操作入口；后端权限始终按真实角色判定。
+  const ADMIN_VIEW_KEY = 'oread_admin_view';
+  $: role = realRole === 'admin' && !adminView ? 'user' : realRole;
+  // 只读账号没有「图书馆」，误入时直接回书架。
+  $: if (loggedIn && realRole === 'readonly' && page === 'library') {
+    navigate('/shelf', { replace: true });
+  }
   // 阅读器通过 {bookUrl, sourceId, name, author, coverUrl, intro, bookType} 打开。
   let reader = null;
 
@@ -47,6 +55,25 @@
       return path.slice(1);
     }
     return 'notfound';
+  }
+
+  function readAdminView() {
+    try {
+      return localStorage.getItem(ADMIN_VIEW_KEY) !== 'off';
+    } catch {
+      return true;
+    }
+  }
+
+  function setAdminView(on) {
+    adminView = !!on;
+    try {
+      localStorage.setItem(ADMIN_VIEW_KEY, adminView ? 'on' : 'off');
+    } catch {
+      /* ignore */
+    }
+    // 关闭管理视图时若正停在管理页，退回书架，避免看到一半的受限页面。
+    if (!adminView && (page === 'admin' || page === 'acquire')) navigate('/shelf', { replace: true });
   }
 
   function ensure(id) {
@@ -126,7 +153,8 @@
     window.addEventListener('unhandledrejection', onWindowRejection);
     if (getToken()) {
       loggedIn = true;
-      role = getRole();
+      realRole = getRole();
+      adminView = readAdminView();
       syncTheme();
       // 任务列表与登录态解耦：关掉页面/重新登录后仍能看到后端仍在跑的任务。
       startSearchJobsPolling();
@@ -141,7 +169,8 @@
 
   function onLogin(r) {
     loggedIn = true;
-    role = r || getRole();
+    realRole = r || getRole();
+    adminView = readAdminView();
     syncTheme();
     startSearchJobsPolling();
   }
@@ -149,7 +178,8 @@
   function onLogout() {
     clearToken();
     loggedIn = false;
-    role = 'user';
+    realRole = 'user';
+    adminView = true;
     reader = null;
     applyTheme('light');
     stopSearchJobsPolling();
@@ -275,14 +305,29 @@
     {/if}
   {/key}
 {:else}
-  <AppShell {role} onLogout={onLogout}>
+  <AppShell
+    {role}
+    realRole={realRole}
+    {adminView}
+    onToggleAdminView={setAdminView}
+    onLogout={onLogout}
+  >
     {#if page === 'library'}
-      <Catalog {role} on:read={(e) => openReader(e.detail)} />
+      {#if role === 'readonly'}
+        <Catalog {role} mode="shelf" on:read={(e) => openReader(e.detail)} />
+      {:else}
+        <Catalog {role} on:read={(e) => openReader(e.detail)} />
+      {/if}
     {:else if page === 'shelf'}
       <Catalog {role} mode="shelf" on:read={(e) => openReader(e.detail)} />
     {:else if (page === 'admin' || page === 'acquire') && role !== 'admin'}
       <div class="card">
-        <p class="err">需要管理员权限。</p>
+        {#if realRole === 'admin' && !adminView}
+          <p>管理视图已关闭。开启后可继续访问管理与入馆页面。</p>
+          <button class="ghost" on:click={() => setAdminView(true)}>开启管理视图</button>
+        {:else}
+          <p class="err">需要管理员权限。</p>
+        {/if}
         <a class="ghost-link" href="#/shelf">返回书架</a>
       </div>
     {:else if page === 'notfound'}
@@ -294,8 +339,11 @@
       <svelte:component
         this={comps[page]}
         {role}
+        realRole={realRole}
+        {adminView}
         on:read={(e) => openReader(e.detail)}
         on:open={(e) => openReader(e.detail)}
+        on:adminview={(e) => setAdminView(e.detail)}
         on:logout={onLogout}
       />
     {:else if errs[page]}

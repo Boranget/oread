@@ -142,7 +142,7 @@ pub(crate) async fn apply_shelf_batch(
 /// 批量移入/移出分组、批量移除；返回逐项成功/失败，不做全有或全无。
 pub async fn batch(
     State(_s): State<AppState>,
-    _u: AuthUser,
+    u: AuthUser,
     db: UserDb,
     Json(q): Json<BatchQ>,
 ) -> AppResult<Json<serde_json::Value>> {
@@ -158,6 +158,8 @@ pub async fn batch(
             )))
         }
     };
+    // 只读账号只能看书架：分组、移除、自动更新等所有批量写操作一律拒绝。
+    crate::auth::ensure_shelf_writable(&u)?;
     if action == "set_update" && q.enabled.is_none() {
         return Err(AppError::BadRequest(
             "set_update 需要 enabled=true/false".into(),

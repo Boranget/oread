@@ -323,6 +323,13 @@ export const api = {
   adminUsers: () => request('GET', '/admin/users'),
   adminSetUserStatus: (userId, disabled) =>
     request('POST', '/admin/users/status', { user_id: userId, disabled: !!disabled }),
+  adminCreateUser: (u) => request('POST', '/admin/users', u),
+  adminSetUserRole: (userId, role) =>
+    request('POST', '/admin/users/role', { user_id: userId, role }),
+  adminUserShelf: (userId) =>
+    request('GET', `/admin/users/shelf?user_id=${encodeURIComponent(userId)}`),
+  adminAssignShelf: (userId, add = [], remove = []) =>
+    request('POST', '/admin/users/shelf', { user_id: userId, add, remove }),
 
   // ---- sources (admin) ----
   sources: () => request('GET', '/sources'),

@@ -51,6 +51,9 @@ pub struct ComicMeta {
     pub series_index: Option<f64>,
     #[serde(default)]
     pub isbn: Option<String>,
+    /// 封面页在书目录里的相对路径（`0001-001.jpg`）。缺省时阅读器/书卡按第一页。
+    #[serde(default)]
+    pub cover: Option<String>,
     /// 与文字书 OPF 的 `oread:revision` 同义：保存时递增，索引可据此判脏。
     #[serde(default)]
     pub revision: u64,
@@ -109,6 +112,7 @@ impl ComicMeta {
             series: None,
             series_index: None,
             isbn: None,
+            cover: None,
             revision: 0,
             modified: super::opf::now_modified(),
             chapters: Vec::new(),
@@ -202,6 +206,18 @@ pub fn to_comic_info(meta: &ComicMeta) -> String {
     }
     let pages: usize = meta.chapters.iter().map(|c| c.pages.len()).sum();
     let _ = writeln!(s, "  <PageCount>{pages}</PageCount>");
+    if let Some(cover) = meta.cover.as_deref() {
+        let found = meta
+            .chapters
+            .iter()
+            .flat_map(|c| c.pages.iter())
+            .position(|page| page.href == cover);
+        if let Some(index) = found {
+            s.push_str("  <Pages>\n");
+            let _ = writeln!(s, "    <Page Image=\"{index}\" Type=\"FrontCover\"/>");
+            s.push_str("  </Pages>\n");
+        }
+    }
     s.push_str("</ComicInfo>\n");
     s
 }
@@ -283,6 +299,21 @@ async fn synth_meta(dir: &Path, book_url: &str) -> io::Result<ComicMeta> {
             pages: files.into_iter().map(page_of).collect(),
         });
     }
+    // 与导入路径保持一致：ComicInfo 指定 FrontCover 时优先，否则第一页。
+    let front_cover = info.front_cover;
+    meta.cover = front_cover
+        .and_then(|idx| {
+            meta.chapters
+                .iter()
+                .flat_map(|c| c.pages.iter())
+                .nth(idx)
+                .map(|p| p.href.clone())
+        })
+        .or_else(|| {
+            meta.chapters
+                .iter()
+                .find_map(|c| c.pages.first().map(|p| p.href.clone()))
+        });
     Ok(meta)
 }
 
@@ -333,6 +364,8 @@ pub(super) struct ComicInfo {
     pub(super) language: Option<String>,
     pub(super) publisher: Option<String>,
     pub(super) pubdate: Option<String>,
+    /// `<Pages><Page Image="0" Type="FrontCover"/></Pages>` 指定的封面页（0 基）。
+    pub(super) front_cover: Option<usize>,
 }
 
 async fn read_comic_info(dir: &Path) -> ComicInfo {
@@ -360,6 +393,27 @@ pub(super) fn parse_comic_info(xml: &str) -> ComicInfo {
     let mut info = ComicInfo::default();
     let (mut year, mut month, mut day) = (None, None, None);
     for child in root.children().into_iter().filter_map(|c| c.element()) {
+        if child.name().local_part() == "Pages" {
+            for page in child.children().into_iter().filter_map(|c| c.element()) {
+                if page.name().local_part() != "Page" {
+                    continue;
+                }
+                let mut image = None;
+                let mut kind = None;
+                for attr in page.attributes() {
+                    match attr.name().local_part() {
+                        "Image" => image = attr.value().trim().parse::<usize>().ok(),
+                        "Type" => kind = Some(attr.value().trim().to_ascii_lowercase()),
+                        _ => {}
+                    }
+                }
+                if kind.as_deref() == Some("frontcover") {
+                    info.front_cover = image;
+                    break;
+                }
+            }
+            continue;
+        }
         let text = text_of(child);
         let text = text.trim();
         if text.is_empty() {
@@ -553,6 +607,30 @@ mod tests {
         let text = serde_json::to_string(&meta).unwrap();
         let back = parse_meta(&text).unwrap();
         assert_eq!(back, meta);
+    }
+
+    #[test]
+    fn parses_and_writes_front_cover() {
+        let xml = r#"<ComicInfo><Title>书名</Title>
+            <Pages><Page Image="2" Type="FrontCover"/></Pages></ComicInfo>"#;
+        let info = parse_comic_info(xml);
+        assert_eq!(info.front_cover, Some(2));
+
+        let mut meta = ComicMeta::new("https://x/book", "漫画");
+        meta.chapters.push(ComicChapter {
+            id: "ch-0001".into(),
+            title: "第一章".into(),
+            url: None,
+            is_volume: false,
+            pages: ["0001-001.jpg", "0001-002.jpg", "0001-003.jpg"]
+                .into_iter()
+                .map(|href| page_of(href.to_string()))
+                .collect(),
+        });
+        meta.cover = Some("0001-003.jpg".into());
+        let out = to_comic_info(&meta);
+        assert!(out.contains(r#"<Page Image="2" Type="FrontCover"/>"#));
+        assert_eq!(parse_comic_info(&out).front_cover, Some(2));
     }
 
     #[test]

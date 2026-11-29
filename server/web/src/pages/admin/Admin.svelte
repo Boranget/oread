@@ -140,7 +140,7 @@
           </div>
           <div class="mini-stats">
             <a href={href('/shelf?status=reading')}><b>{home.stats.reading}</b><span>在读</span></a>
-            <a href={href('/shelf?status=want')}><b>{home.stats.want}</b><span>想读</span></a>
+            <a href={href('/shelf?status=none')}><b>{home.stats.unread || 0}</b><span>未读</span></a>
             <a href={href('/shelf?status=finished')}><b>{home.stats.finished}</b><span>已读</span></a>
             <a href={href('/shelf')}><b>{home.stats.shelf}</b><span>在书架</span></a>
           </div>
@@ -157,7 +157,6 @@
       <div class="card">
         <h3>系统入口</h3>
         <div class="quick-links">
-          <a class="ghost-link" href={href('/acquire')}>入馆 / 采购</a>
           <button class="ghost" on:click={() => setTab('users')}>用户</button>
         </div>
       </div>

@@ -3,33 +3,31 @@
   import { searchJobs } from '../lib/searchJobsStore.js';
 
   export let role = 'user';
+  export let realRole = 'user';
+  export let adminView = true;
+  export let onToggleAdminView = () => {};
   export let onLogout = () => {};
 
   $: isAdmin = role === 'admin';
+  $: realAdmin = realRole === 'admin';
   $: path = $route.path;
   $: active = path === '/' || path.startsWith('/shelf')
     ? 'shelf'
-    : path.startsWith('/library') || path.startsWith('/browse')
+    : path.startsWith('/library') || path.startsWith('/browse') || path.startsWith('/acquire')
       ? 'library'
-      : path.startsWith('/acquire')
-        ? 'acquire'
-        : path.startsWith('/stats')
-          ? 'stats'
-          : path.startsWith('/admin')
-            ? 'admin'
-            : path.startsWith('/me')
-              ? 'me'
-              : '';
+      : path.startsWith('/admin')
+        ? 'admin'
+        : path.startsWith('/me') || path.startsWith('/stats')
+          ? 'me'
+          : '';
 
   $: mainNav = [
-    { id: 'library', label: '图书馆', to: '/library' },
-    ...(isAdmin ? [{ id: 'acquire', label: '入馆 / 采购', to: '/acquire', sub: true }] : []),
+    ...(role === 'readonly' ? [] : [{ id: 'library', label: '图书馆', to: '/library' }]),
     { id: 'shelf', label: '书架', to: '/shelf' },
-    { id: 'stats', label: '统计', to: '/stats' },
     { id: 'me', label: '我的', to: '/me' },
     ...(isAdmin ? [{ id: 'admin', label: '管理', to: '/admin' }] : []),
   ];
-  $: bottomNav = mainNav.filter((item) => !item.sub);
+  $: bottomNav = mainNav;
 </script>
 
 <div class="shell">
@@ -41,7 +39,7 @@
 
     <nav class="nav-main" aria-label="主导航">
       {#each mainNav as item (item.id)}
-        <a class="nav-item" class:on={active === item.id} class:sub={item.sub} href={href(item.to)}>
+        <a class="nav-item" class:on={active === item.id} href={href(item.to)}>
           <span>{item.label}</span>
           {#if item.id === 'admin' && $searchJobs.active > 0}
             <span class="nav-badge" aria-label={`${$searchJobs.active} 个搜索任务运行中`}>{$searchJobs.active}</span>
@@ -57,6 +55,16 @@
     </a>
 
     <div class="side-spacer"></div>
+    {#if realAdmin}
+      <label class="view-switch" title="关闭后界面与普通读者一致，仅保留此开关">
+        <input
+          type="checkbox"
+          checked={adminView}
+          on:change={(e) => onToggleAdminView(e.currentTarget.checked)}
+        />
+        <span>管理视图</span>
+      </label>
+    {/if}
     <button class="ghost logout" on:click={onLogout}>退出登录</button>
   </aside>
 
@@ -126,16 +134,6 @@
   .nav-item:hover { background: var(--soft-bg, #f0f0f2); }
   .nav-item.on { background: var(--accent); color: var(--on-accent, #fff); font-weight: 600; }
   .nav-item.on:hover { background: var(--accent-d); }
-  /* 入馆是图书馆下的二级入口：缩进 + 左侧竖线，桌面侧栏才显示 */
-  .nav-item.sub {
-    margin-left: 14px;
-    min-height: 36px;
-    padding-left: 14px;
-    border-left: 2px solid var(--border);
-    border-radius: 0 9px 9px 0;
-    font-size: 13px;
-  }
-  .nav-item.sub.on { border-left-color: var(--accent); }
   .nav-badge {
     min-width: 16px;
     padding: 0 5px;
@@ -164,6 +162,21 @@
   .side-extra-hint { color: var(--muted); font-size: 11px; }
 
   .side-spacer { flex: 1; }
+  .view-switch {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    margin-bottom: 6px;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    font-size: 13px;
+    color: var(--muted);
+    cursor: pointer;
+    user-select: none;
+  }
+  .view-switch:hover { border-color: var(--accent); color: var(--accent); }
+  .view-switch input { width: auto; margin: 0; accent-color: var(--accent); }
   .logout { width: 100%; }
 
   /* ---------- 主内容：没有顶部通栏，页面自己带标题与搜索 ---------- */

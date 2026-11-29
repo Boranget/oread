@@ -46,7 +46,7 @@ test('errorText 统一 400/422、401、404、5xx 与稳定错误码', () => {
   assert.equal(errorText(400, 'invalid type: string'), '请求参数格式不正确');
   assert.equal(errorText(422, 'Expected request with `Content-Type: application/json`'), '请求体不是合法的 JSON');
   assert.equal(errorText(400, 'plain bad request'), '请求参数有误：plain bad request');
-  assert.equal(errorText(403, ''), '没有权限执行该操作（需要管理员）');
+  assert.equal(errorText(403, ''), '没有权限执行该操作');
   assert.equal(errorText(404, ''), '资源不存在');
   assert.equal(errorText(500, 'db down'), '服务端错误（HTTP 500）：db down');
   assert.equal(errorText(418, ''), '请求失败（HTTP 418）');

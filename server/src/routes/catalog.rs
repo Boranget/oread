@@ -256,7 +256,8 @@ pub struct CatalogQ {
 fn status_matches(actual: &str, want: &str) -> bool {
     match want {
         "" | "all" => true,
-        "none" => actual.is_empty(),
+        // 未读 = 没有阅读状态，或仍停留在历史「想读」；只要没进入在读/已读都算未读
+        "none" | "unread" => actual.is_empty() || actual == "want",
         other => actual == other,
     }
 }
@@ -271,7 +272,7 @@ fn group_matches(actual: &str, want: &str) -> bool {
 
 async fn catalog(
     State(s): State<AppState>,
-    _u: AuthUser,
+    u: AuthUser,
     db: UserDb,
     Query(q): Query<CatalogQ>,
 ) -> AppResult<Json<serde_json::Value>> {
@@ -289,10 +290,10 @@ async fn catalog(
     let status_filter = q.status.as_deref().unwrap_or("all");
     if !matches!(
         status_filter,
-        "all" | "want" | "reading" | "finished" | "none"
+        "all" | "want" | "reading" | "finished" | "none" | "unread"
     ) {
         return Err(AppError::BadRequest(
-            "status 只能是 all/want/reading/finished/none".into(),
+            "status 只能是 all/want/reading/finished/none/unread".into(),
         ));
     }
 
@@ -331,10 +332,12 @@ async fn catalog(
 
     let user = load_user_state(&db.0).await?;
     let group_filter = q.group.as_deref().unwrap_or("all");
-    let shelf_only = matches!(
-        non_empty(q.shelf.as_deref()).as_deref(),
-        Some("1" | "true" | "yes")
-    );
+    // 只读账号只允许看书架，即使直接调用馆藏接口也只返回已分配的书。
+    let shelf_only = u.role == "readonly"
+        || matches!(
+            non_empty(q.shelf.as_deref()).as_deref(),
+            Some("1" | "true" | "yes")
+        );
 
     rows.retain(|row| {
         let status = user
@@ -460,7 +463,7 @@ pub struct BookQ {
 
 async fn book_detail(
     State(s): State<AppState>,
-    _u: AuthUser,
+    u: AuthUser,
     db: UserDb,
     Query(q): Query<BookQ>,
 ) -> AppResult<Json<serde_json::Value>> {
@@ -473,6 +476,9 @@ async fn book_detail(
     let extras = library::load_metadata_extras(&s.library, &book_url).await?;
 
     let user = load_user_state(&db.0).await?;
+    if u.role == "readonly" && !user.on_shelf.contains(&book_url) {
+        return Err(AppError::Forbidden);
+    }
     let (ci, pos, last_read) = user
         .progress
         .get(&book_url)
@@ -702,6 +708,14 @@ async fn home(
     let shelf: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM bookshelf")
         .fetch_one(&db.0)
         .await?;
+    // 未读 = 在书架且没有进入在读/已读（含无状态与历史 want），与 status=none 同口径。
+    let unread: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM bookshelf bs WHERE NOT EXISTS (\
+            SELECT 1 FROM reading_status rs WHERE rs.book_id = bs.book_id \
+            AND rs.status IN ('reading', 'finished'))",
+    )
+    .fetch_one(&db.0)
+    .await?;
 
     Ok(Json(json!({
         "ok": true,
@@ -709,6 +723,7 @@ async fn home(
             "collection": collection_total,
             "shelf": shelf,
             "want": want,
+            "unread": unread,
             "reading": reading,
             "finished": finished,
         },
@@ -781,4 +796,21 @@ async fn set_status(
         "updated": updated,
         "status": status,
     })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::status_matches;
+
+    #[test]
+    fn unread_includes_unset_and_legacy_want() {
+        assert!(status_matches("", "none"));
+        assert!(status_matches("want", "none"));
+        assert!(status_matches("", "unread"));
+        assert!(status_matches("want", "unread"));
+        assert!(!status_matches("reading", "none"));
+        assert!(!status_matches("finished", "none"));
+        assert!(status_matches("reading", "all"));
+        assert!(status_matches("finished", "finished"));
+    }
 }
