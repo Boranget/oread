@@ -155,7 +155,7 @@ pub async fn record(
 
 /// 统计总览：按天/周聚合 + 连续天数 + 单本完成度。
 pub async fn overview(
-    State(_s): State<AppState>,
+    State(s): State<AppState>,
     _u: AuthUser,
     db: UserDb,
     Query(q): Query<OverviewQ>,
@@ -214,24 +214,33 @@ pub async fn overview(
     } else {
         sqlx::query_as(BOOKS_ALL_SQL).fetch_all(&db.0).await?
     };
-    let books_json: Vec<serde_json::Value> = books
-        .into_iter()
-        .map(|(book_id, name, total, read, last)| {
-            let pct = if total > 0 {
-                (read as f64 / total as f64 * 100.0).min(100.0)
-            } else {
-                0.0
-            };
-            json!({
-                "book_id": book_id,
-                "name": name,
-                "total_chapters": total,
-                "read_chapters": read,
-                "completion": pct,
-                "last_read_at": last,
-            })
-        })
-        .collect();
+    let mut books_json: Vec<serde_json::Value> = Vec::with_capacity(books.len());
+    for (book_id, name, total, read, last) in books {
+        // 旧记录 / 漫画阅读可能没有上报书名；用馆藏元数据回填，避免把内部
+        // book_url（如 import:...）直接显示在统计页。
+        let name = match name.filter(|n| !n.trim().is_empty()) {
+            Some(n) => Some(n),
+            None => crate::library::load_book(&s.library, &book_id)
+                .await
+                .ok()
+                .flatten()
+                .and_then(|b| b.name)
+                .filter(|n| !n.trim().is_empty()),
+        };
+        let pct = if total > 0 {
+            (read as f64 / total as f64 * 100.0).min(100.0)
+        } else {
+            0.0
+        };
+        books_json.push(json!({
+            "book_id": book_id,
+            "name": name,
+            "total_chapters": total,
+            "read_chapters": read,
+            "completion": pct,
+            "last_read_at": last,
+        }));
+    }
 
     Ok(Json(json!({
         "days": days,

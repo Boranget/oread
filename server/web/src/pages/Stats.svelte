@@ -181,7 +181,7 @@
       <div class="spacer"></div>
       <span class="muted tiny-note">{books.length} 本有记录</span>
     </div>
-    <p class="muted tiny-note" style="margin-bottom:8px">后端返回全量最近 50 本，不随上方 7/30/90 天区间变化。</p>
+    <p class="muted tiny-note" style="margin-bottom:8px">按上方 7/30/90 天区间筛选，最多显示最近 50 本。</p>
     {#if books.length === 0}
       <p class="muted">暂无书籍维度数据；阅读并保存进度后会出现在这里。</p>
     {:else}
@@ -189,7 +189,7 @@
         {#each books.slice(0, 12) as b (b.book_id)}
           <div class="stat-book">
             <div class="stat-book-main">
-              <div class="stat-book-name">{b.name || b.book_id}</div>
+              <div class="stat-book-name">{b.name || '未命名书籍'}</div>
               <div class="muted tiny-note">
                 已读 {b.read_chapters || 0} / {b.total_chapters ? b.total_chapters : '?'} 章
                 · {pct(b.completion).toFixed(1)}%

@@ -2988,7 +2988,7 @@ Cookie、本地 BLOB 优先、墨水屏可转码）。相对封面地址按 `boo
 | `today_seconds` | integer | 否 | 今日阅读秒数（本地日期） |
 | `books` | object[] | 否 | `book_stats` 按 `last_read_at DESC` 取前 50 |
 | `books[].book_id` | string | 否 | 书籍 URL |
-| `books[].name` | string | 是 | 可能 null |
+| `books[].name` | string | 是 | 可能 null；缺失时服务端用馆藏书名回填 |
 | `books[].total_chapters` | integer | 否 | 0 表示未知 |
 | `books[].read_chapters` | integer | 否 | 已读章节数（可能大于总章节数） |
 | `books[].completion` | number | 否 | 0..100，`read/total`；total=0 时 0 |
@@ -3652,7 +3652,7 @@ Cookie、本地 BLOB 优先、墨水屏可转码）。相对封面地址按 `boo
 | `today_seconds` | integer | 否 | 今日秒数；无数据 0 |
 | `streak_days` | integer | 否 | 当前连续天数；`last_day` 非今天/昨天则 0 |
 | `longest_streak_days` | integer | 否 | 历史最长 |
-| `books` | object[] | 否 | 同 7.5 的 `books`，最多 50；**传 `days` 时仅含该窗口内有阅读记录的书**，不传时为全量最近 50 本 |
+| `books` | object[] | 否 | 同 7.5 的 `books`，最多 50；**传 `days` 时仅含该窗口内有阅读记录的书**，不传时为全量最近 50 本。`name` 缺失时用馆藏书名回填 |
 
 - 错误：`401`；`500`。
 - 行为：

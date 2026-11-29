@@ -148,6 +148,9 @@ pub(super) async fn content(
     }
     // 替换规则开关：请求参数可显式覆盖，缺省沿用账号设置
     let use_replace = resolve_use_replace(q.use_replace.as_deref(), &db.0).await;
+    // 替换规则只服务在线书源：本地导入的 EPUB / CBZ 没有 source，既跳过净化，
+    // 也不要把 replace_applied 报成 true，否则阅读器会显示一条不存在的提示。
+    let apply_replace = replace_applies(use_replace, &q.source);
     if is_image {
         // 图片章节不做正文净化/图片样式注入，避免把 <img> 列表当富文本改写
         let (images, truncated) = decode_cached_images(c.images_json.as_deref());
@@ -181,7 +184,7 @@ pub(super) async fn content(
     let book_name = book_name_of(&s.library, &c.book_url)
         .await
         .unwrap_or_default();
-    if use_replace {
+    if apply_replace {
         let (title, body) = replace::purify(
             &db.0,
             &book_name,
@@ -213,7 +216,7 @@ pub(super) async fn content(
         "images": [],
         "truncated": false,
         "placeholder_suspected": false,
-        "replace_applied": use_replace,
+        "replace_applied": apply_replace,
         // 书目录是唯一正文来源，不再有「回源失败读旧缓存」的状态。
         "stale": false,
     })))
@@ -846,9 +849,22 @@ pub(super) async fn switch_source(
     Ok(Json(out))
 }
 
+/// 替换规则是否真正执行：开关打开且这本书有在线书源。
+fn replace_applies(use_replace: bool, source: &str) -> bool {
+    use_replace && !source.trim().is_empty()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::blocks_json;
+    use super::{blocks_json, replace_applies};
+
+    #[test]
+    fn replace_only_applies_to_online_sources() {
+        assert!(replace_applies(true, "https://source.test"));
+        assert!(!replace_applies(true, ""));
+        assert!(!replace_applies(true, "   "));
+        assert!(!replace_applies(false, "https://source.test"));
+    }
 
     #[test]
     fn blocks_json_maps_heading_paragraph_and_image() {
