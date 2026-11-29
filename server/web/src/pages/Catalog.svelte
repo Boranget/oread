@@ -697,7 +697,7 @@
   .thumb {
     position: relative;
     flex: 0 0 54px;
-    height: 76px;
+    aspect-ratio: 3 / 4;
     border-radius: 6px;
     overflow: hidden;
     background: var(--soft-bg, #eee);
@@ -713,7 +713,6 @@
     font-size: 15px;
     font-weight: 600;
   }
-  .thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
   .row-main { flex: 1; min-width: 0; display: grid; gap: 3px; }
   .row-title { color: var(--fg); text-decoration: none; font-weight: 600; overflow-wrap: anywhere; }
   .row-title:hover { color: var(--accent); }

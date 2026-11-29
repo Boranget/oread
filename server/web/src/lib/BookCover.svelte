@@ -60,3 +60,16 @@
     on:error={() => (failed = true)}
   />
 {/if}
+
+<style>
+  /* 尺寸与裁切方式由封面组件自己负责：父组件的 scoped CSS 作用不到子组件内部。
+     统一 contain，非 3:4 的封面留边，不裁掉书封内容。 */
+  img {
+    position: absolute;
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+  }
+</style>

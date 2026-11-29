@@ -315,7 +315,7 @@
   .cover-wrap {
     position: relative;
     flex: 0 0 150px;
-    height: 214px;
+    aspect-ratio: 3 / 4;
     border-radius: 8px;
     overflow: hidden;
     background: var(--soft-bg, #eee);
@@ -330,7 +330,6 @@
     font-size: 28px;
     font-weight: 600;
   }
-  .cover { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
   .info { flex: 1; min-width: 0; display: grid; gap: 8px; }
   .book-title { margin: 0; font-size: 20px; line-height: 1.35; overflow-wrap: anywhere; }
   .meta-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
@@ -361,7 +360,7 @@
   .small { font-size: 12px; }
   @media (max-width: 760px) {
     .hero { flex-direction: column; }
-    .cover-wrap { flex: 0 0 auto; width: 140px; height: 200px; }
+    .cover-wrap { flex: 0 0 auto; width: 140px; }
     .detail-grid { grid-template-columns: 1fr; }
   }
 </style>

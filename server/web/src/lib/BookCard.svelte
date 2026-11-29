@@ -78,15 +78,15 @@
     cursor: default;
   }
   .cover-link { display: block; color: inherit; }
+  /* 书封按 3:4 展示：常见封面正好铺满，非 3:4 的封面用 contain 留边而不是裁切。 */
   .cover-wrap {
     position: relative;
     display: block;
-    height: 190px;
+    aspect-ratio: 3 / 4;
     border-radius: 8px;
     overflow: hidden;
     background: var(--soft-bg, #eee);
   }
-  .compact .cover-wrap { height: 130px; }
   .cover-ph {
     position: absolute;
     inset: 0;
@@ -96,13 +96,6 @@
     font-size: 24px;
     font-weight: 600;
     color: var(--muted);
-  }
-  .cover {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
   }
   .status-badge {
     position: absolute;
