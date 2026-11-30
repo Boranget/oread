@@ -205,7 +205,7 @@
       <button class="ghost" on:click={() => dispatch('close')}>关闭</button>
     </div>
 
-    <div class="seg" role="tablist">
+    <div class="seg export-tabs" role="tablist">
       <button class:on={format === 'txt'} on:click={() => setFormat('txt')}>TXT 正文</button>
       <button class:on={format === 'epub'} on:click={() => setFormat('epub')}>EPUB 电子书</button>
       <button class:on={format === 'cbz'} on:click={() => setFormat('cbz')}>CBZ 漫画</button>
@@ -368,6 +368,9 @@
 <style>
   .export-modal {
     max-width: 520px;
+  }
+  .export-tabs {
+    margin: 4px 0 12px;
   }
   .exp-name {
     margin: 4px 0 10px;

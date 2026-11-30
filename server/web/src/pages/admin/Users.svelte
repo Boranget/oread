@@ -196,13 +196,11 @@
   }
 </script>
 
-<div class="page-head">
-  <h2>用户</h2>
-  <span class="page-count">{users.length} 个账号</span>
-  <div class="page-actions">
-    <button class="ghost" on:click={load} disabled={loading}>{loading ? '读取中…' : '刷新'}</button>
-    <button on:click={openCreate}>新建用户</button>
-  </div>
+<div class="toolbar">
+  <span class="muted wide">{users.length} 个账号</span>
+  <div class="spacer"></div>
+  <button class="ghost" on:click={load} disabled={loading}>{loading ? '读取中…' : '刷新'}</button>
+  <button on:click={openCreate}>新建用户</button>
 </div>
 
 {#if !isAdmin}
@@ -255,8 +253,8 @@
 {#if showCreate}
   <div class="modal-mask" on:click|self={() => (showCreate = false)}>
     <div class="modal create-modal" role="dialog" aria-modal="true" aria-label="新建用户">
-      <div class="row" style="margin-bottom:14px">
-        <b>新建用户</b>
+      <div class="section-head">
+        <h3>新建用户</h3>
         <div class="spacer"></div>
         <button class="ghost" on:click={() => (showCreate = false)}>关闭</button>
       </div>
@@ -270,7 +268,7 @@
       </div>
       <div class="field">
         <div class="field-label">角色</div>
-        <div class="seg" style="margin:0">
+        <div class="seg">
           {#each ROLES as r (r.id)}
             <button class:on={newUser.role === r.id} on:click={() => (newUser.role = r.id)}>{r.label}</button>
           {/each}
@@ -294,8 +292,8 @@
 {#if assignUser}
   <div class="modal-mask" on:click|self={() => (assignUser = null)}>
     <div class="modal assign-modal" role="dialog" aria-modal="true" aria-label={`为 ${assignUser.username} 分配书籍`}>
-      <div class="row" style="margin-bottom:10px">
-        <b>分配书籍 · {assignUser.username}</b>
+      <div class="section-head">
+        <h3>分配书籍 · {assignUser.username}</h3>
         <div class="spacer"></div>
         <button class="ghost" on:click={() => (assignUser = null)}>关闭</button>
       </div>
@@ -340,9 +338,6 @@
 {/if}
 
 <style>
-  .field-hint { font-size: 11px; margin-top: 8px; line-height: 1.5; }
-  .field { margin-bottom: 14px; }
-  .field-label { font-size: 13px; color: var(--muted); margin-bottom: 6px; }
   .create-modal { max-width: 520px; }
   .assign-modal { max-width: 680px; }
   .assign-list {
@@ -368,7 +363,6 @@
   .assign-author { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .user-op { display: flex; gap: 6px; flex-wrap: wrap; }
   .user-role select { width: 100%; padding: 5px 6px; font-size: 12px; min-height: 30px; }
-  .small { font-size: 12px; }
   @media (min-width: 861px) {
     .user-row { grid-template-columns: minmax(100px, 1.1fr) 104px 70px minmax(110px, 1fr) 210px; }
   }

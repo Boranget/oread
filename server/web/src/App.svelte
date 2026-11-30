@@ -366,14 +366,4 @@
     margin: 16px;
   }
   .load-fail button { margin-right: 8px; margin-top: 4px; }
-  .ghost-link {
-    display: inline-flex;
-    align-items: center;
-    padding: 8px 14px;
-    border: 1px solid var(--accent);
-    border-radius: 8px;
-    color: var(--accent);
-    text-decoration: none;
-    font-size: 14px;
-  }
 </style>

@@ -5,7 +5,7 @@
   import BookEditor from '../lib/BookEditor.svelte';
   import BookCover from '../lib/BookCover.svelte';
   import ExportDialog from '../lib/ExportDialog.svelte';
-  import BackLink from '../lib/BackLink.svelte';
+  import PageHead from '../lib/PageHead.svelte';
 
   export let role = 'user';
 
@@ -132,14 +132,17 @@
   }
 </script>
 
-<div class="page-head">
-  <BackLink to={isReadonly ? '/shelf' : '/library'} label={isReadonly ? '书架' : '图书馆'} />
-  <h2>书籍详情</h2>
-  <div class="page-actions">
+<PageHead
+  backTo={isReadonly ? '/shelf' : '/library'}
+  backLabel={isReadonly ? '书架' : '图书馆'}
+  title="书籍详情"
+>
+  <svelte:fragment slot="actions">
     <button class="ghost" on:click={load} disabled={loading}>{loading ? '读取中…' : '刷新'}</button>
-  </div>
-</div>
+  </svelte:fragment>
+</PageHead>
 
+<div class="page-stack">
 {#if error}
   <div class="card">
     <p class="err">{error}</p>
@@ -253,12 +256,13 @@
     </div>
 
     <div class="card">
-      <div class="row" style="margin-bottom:8px">
-        <h3 style="margin:0">目录</h3>
-        <div class="spacer"></div>
-        <span class="muted small">{toc.length} 章</span>
+      <div class="section-head">
+        <h3>目录</h3>
+        <span class="page-count">{toc.length} 章</span>
         {#if toc.length > 30}
-          <button class="ghost mini" on:click={() => (tocOpen = !tocOpen)}>{tocOpen ? '收起' : '展开'}</button>
+          <div class="page-actions">
+            <button class="ghost mini" on:click={() => (tocOpen = !tocOpen)}>{tocOpen ? '收起' : '展开'}</button>
+          </div>
         {/if}
       </div>
       {#if !toc.length}
@@ -289,6 +293,7 @@
     </div>
   {/if}
 {/if}
+</div>
 
 {#if showEditor && book}
   <BookEditor
@@ -306,7 +311,7 @@
 {/if}
 
 <style>
-  .hero { display: flex; gap: 18px; align-items: flex-start; margin-bottom: 14px; }
+  .hero { display: flex; gap: 18px; align-items: flex-start; }
   .cover-wrap {
     position: relative;
     flex: 0 0 150px;
@@ -337,7 +342,7 @@
   .mini { min-height: 32px; padding: 4px 12px; font-size: 12px; }
   .status-chip { min-height: 32px; padding: 4px 14px; }
   .status-chip.on { background: var(--accent); color: var(--on-accent, #fff); border-color: var(--accent); }
-  .detail-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 14px; }
+  .detail-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   .meta-list { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 0; font-size: 13px; }
   .meta-list dt { color: var(--muted); }
   .meta-list dd { margin: 0; overflow-wrap: anywhere; }
@@ -350,9 +355,7 @@
   .toc li:last-child { border-bottom: 0; }
   .toc-index { color: var(--muted); font-size: 11px; min-width: 2.4em; text-align: right; font-variant-numeric: tabular-nums; }
   .toc-title { overflow-wrap: anywhere; }
-  .intro-card { margin-bottom: 14px; }
   .intro { margin: 0; white-space: pre-wrap; line-height: 1.75; font-size: 14px; }
-  .small { font-size: 12px; }
   @media (max-width: 760px) {
     .hero { flex-direction: column; }
     .cover-wrap { flex: 0 0 auto; width: 140px; }

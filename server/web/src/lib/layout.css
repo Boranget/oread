@@ -25,16 +25,24 @@ html[data-vp='sm'] .grid.cols3 {
 }
 
 /* ---------- 手机：页面骨架折行 ---------- */
-/* .page-head 保持 flex：.page-actions 作为一个整体换行，不会出现「刷新」单独
-   掉到第二行；标题行本身在 app.css 定义。 */
+/* 页头：返回行单独一行；标题行的操作按钮保持自然宽度，多按钮才换行。 */
+html[data-vp='sm'] .page-head-top { min-height: 44px; }
+html[data-vp='sm'] .page-head-main { align-items: flex-start; }
+html[data-vp='sm'] .page-actions { margin-left: auto; }
 /* .toolbar：两列等宽，.wide 占满整行（搜索框、导出范围） */
 html[data-vp='sm'] .toolbar { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 html[data-vp='sm'] .toolbar > * { width: 100%; min-width: 0; }
 html[data-vp='sm'] .toolbar > .wide { grid-column: 1 / -1; }
 html[data-vp='sm'] .toolbar > .spacer { display: none; }
-/* 页面标题右侧操作：手机上两列排布，单个按钮仍占满整行 */
-html[data-vp='sm'] .page-actions { width: 100%; margin-left: 0; }
-html[data-vp='sm'] .page-actions > * { flex: 1 1 calc(50% - 4px); min-width: 0; }
+/* 页面分区 tabs：手机上铺满，按钮可横向滚动，不再被压窄 */
+html[data-vp='sm'] .tabs { width: 100%; }
+html[data-vp='sm'] .tabs button { flex: 1 0 auto; min-width: 64px; justify-content: center; min-height: 40px; padding: 7px 10px; font-size: 13px; }
+html[data-vp='sm'] .subtabs { gap: 16px; }
+html[data-vp='sm'] .subtabs button { min-height: 44px; font-size: 13px; }
+/* 指标卡：手机上固定两列，长数字收一档字号 */
+html[data-vp='sm'] .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+html[data-vp='sm'] .stat-card { padding: 12px; }
+html[data-vp='sm'] .stat-num { font-size: 20px; }
 /* 书源页：手机上「导入/新建」「导出范围」「导出/检查更新」各占一行，主次清楚 */
 html[data-vp='sm'] .source-actions .new-source { order: 0; margin-left: 0; }
 
@@ -60,17 +68,17 @@ html[data-vp='sm'] .user-role { grid-area: role; }
 html[data-vp='sm'] .user-state { grid-area: state; }
 html[data-vp='sm'] .user-login { grid-area: login; }
 html[data-vp='sm'] .user-op { grid-area: op; align-self: center; }
-html[data-vp='sm'] .user-meta { display: flex; gap: 6px; font-size: 12px; }
-html[data-vp='sm'] .user-meta::before { content: attr(data-label) '：'; color: var(--muted); }
+html[data-vp='sm'] .user-meta { display: flex; gap: 6px; font-size: 12px; align-items: center; }
+html[data-vp='sm'] .user-meta::before { content: attr(data-label) '：'; color: var(--muted); flex: 0 0 auto; white-space: nowrap; }
+html[data-vp='sm'] .user-role select { width: auto; flex: 1 1 auto; min-width: 0; }
 
 /* 书源三档汇总：手机上三等分，不再各自缩成小圆球。
    这里带上 .row 提高优先级，压过组件作用域样式里的 flex 声明。 */
 html[data-vp='sm'] .row.tier-summary { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 html[data-vp='sm'] .row.tier-summary > button { width: 100%; }
 
-/* 统计页 KPI：两列卡片里「2 小时 34 分」会折行，收一档字号保持单行。
-   带上 .kpi 提高优先级，压过组件里的 .kpi-num 作用域样式。 */
-html[data-vp='sm'] .kpi .kpi-num { font-size: 22px; }
+/* 统计页 KPI：长数字在窄屏上收一档字号，避免折行。 */
+html[data-vp='sm'] .stat-card .stat-num { font-size: 20px; }
 
 html[data-vp='sm'] .nav .brand {
   display: none;

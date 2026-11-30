@@ -448,11 +448,6 @@
   }
 </script>
 
-<div class="page-head">
-  <h2>书源管理</h2>
-  <span class="page-count">{sources.length} 个书源 · 可搜索 {searchableCount}</span>
-</div>
-
 {#if !isAdmin}
   <div class="warn-box readonly">
     <div class="warn-title">只读模式：书源由管理员维护</div>
@@ -475,6 +470,7 @@
 {/if}
 
 <div class="toolbar">
+  <span class="muted wide">{sources.length} 个书源 · 可搜索 {searchableCount}</span>
   <input class="grow wide" placeholder="搜索名称 / URL" bind:value={keyword} />
   <select bind:value={filterStatus} aria-label="启用状态筛选">
     <option value="all">全部状态</option>

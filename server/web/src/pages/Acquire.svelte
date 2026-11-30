@@ -2,6 +2,7 @@
   import { createEventDispatcher, onMount } from 'svelte';
   import { api } from '../lib/api.js';
   import { route, navigate, buildPath } from '../lib/router.js';
+  import PageHead from '../lib/PageHead.svelte';
   import BackLink from '../lib/BackLink.svelte';
   import { searchJobs } from '../lib/searchJobsStore.js';
   import LocalImport from '../lib/LocalImport.svelte';
@@ -99,16 +100,13 @@
   }
 </script>
 
-<div class="page-head">
-  <BackLink to="/library" label="图书馆" />
-  <h2>入馆</h2>
-  <span class="page-count">图书馆 · 仅管理员</span>
-  <div class="page-actions">
+<PageHead backTo="/library" backLabel="图书馆" title="入馆">
+  <svelte:fragment slot="actions">
     {#if tab === 'overview'}
       <button class="ghost" on:click={loadStats} disabled={statsLoading}>{statsLoading ? '读取中…' : '刷新'}</button>
     {/if}
-  </div>
-</div>
+  </svelte:fragment>
+</PageHead>
 
 {#if !isAdmin}
   <div class="card">
@@ -116,7 +114,8 @@
     <BackLink to="/library" label="图书馆" />
   </div>
 {:else}
-  <div class="seg acquire-tabs">
+<div class="page-stack">
+  <div class="tabs">
     {#each TABS as t (t.id)}
       <button class:on={tab === t.id} on:click={() => setTab(t.id)}>{t.label}</button>
     {/each}
@@ -128,22 +127,22 @@
       <div class="card stat-card">
         <span class="stat-label">永久馆藏</span>
         <span class="stat-num">{stats ? `${stats.collection.books} 本` : '—'}</span>
-        <span class="muted tiny-note">{stats ? `${stats.collection.chapters} 章 · ${fmtBytes(stats.collection.bytes)}` : ''}</span>
+        <span class="stat-note">{stats ? `${stats.collection.chapters} 章 · ${fmtBytes(stats.collection.bytes)}` : ''}</span>
       </div>
       <div class="card stat-card">
         <span class="stat-label">临时缓存</span>
         <span class="stat-num">{stats ? `${stats.temp.books} 本` : '—'}</span>
-        <span class="muted tiny-note">{stats ? `${fmtBytes(stats.temp.bytes)} · ${stats.temp.ttl_days} 天回收` : ''}</span>
+        <span class="stat-note">{stats ? `${fmtBytes(stats.temp.bytes)} · ${stats.temp.ttl_days} 天回收` : ''}</span>
       </div>
       <div class="card stat-card">
         <span class="stat-label">磁盘剩余</span>
         <span class="stat-num">{stats && stats.disk.free_mb != null ? fmtBytes(stats.disk.free_bytes) : '未知'}</span>
-        <span class="muted tiny-note">{stats ? `安全阀 ${stats.disk.floor_mb} MB` : ''}</span>
+        <span class="stat-note">{stats ? `安全阀 ${stats.disk.floor_mb} MB` : ''}</span>
       </div>
       <div class="card stat-card">
         <span class="stat-label">搜索任务</span>
         <span class="stat-num">{$searchJobs.active} 个运行中</span>
-        <span class="muted tiny-note">共 {$searchJobs.jobs.length} 条记录</span>
+        <span class="stat-note">共 {$searchJobs.jobs.length} 条记录</span>
       </div>
     </div>
 
@@ -210,7 +209,7 @@
       </div>
     {/if}
   {:else if tab === 'online'}
-    <div class="seg sub-tabs">
+    <div class="subtabs">
       {#each ONLINE_TABS as t (t.id)}
         <button class:on={sub === t.id} on:click={() => setSub(t.id)}>
           {t.label}{#if t.id === 'discover' && $searchJobs.active > 0}<span class="tab-badge">{$searchJobs.active}</span>{/if}
@@ -234,7 +233,7 @@
     {/if}
   {:else if tab === 'collection'}
     {#if comps.collection}
-      <svelte:component this={comps.collection} {role} embedded={true} />
+      <svelte:component this={comps.collection} />
     {:else if errs.collection}
       <div class="card">
         <p class="err">{errs.collection}</p>
@@ -244,13 +243,10 @@
       <p class="loading">正在加载…</p>
     {/if}
   {/if}
+</div>
 {/if}
 
 <style>
-  .acquire-tabs { margin-bottom: 14px; overflow-x: auto; }
-  .acquire-tabs button { white-space: nowrap; }
-  .sub-tabs { margin-bottom: 12px; overflow-x: auto; }
-  .sub-tabs button { white-space: nowrap; }
   .tab-badge {
     display: inline-block;
     min-width: 16px;
@@ -263,21 +259,11 @@
     line-height: 16px;
     text-align: center;
   }
-  .sub-tabs button.on .tab-badge { background: #fff; color: var(--accent); }
-  .stat-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-    gap: 12px;
-    margin-bottom: 12px;
-  }
-  .stat-card { display: grid; gap: 3px; padding: 14px 16px; }
-  .stat-label { font-size: 12px; color: var(--muted); }
-  .stat-num { font-size: 22px; font-weight: 700; line-height: 1.3; font-variant-numeric: tabular-nums; }
+  .subtabs button.on .tab-badge { background: #fff; color: var(--accent); }
   .entry-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
     gap: 12px;
-    margin: 12px 0;
   }
   .entry-card {
     display: grid;
@@ -298,7 +284,6 @@
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
     gap: 12px;
-    margin-top: 12px;
   }
   .step { display: grid; gap: 4px; padding: 14px 16px; }
   .step-num {
@@ -320,7 +305,6 @@
     justify-content: space-between;
     gap: 16px;
     padding: 14px 16px;
-    margin-top: 12px;
   }
   .after-import .tiny-note { margin: 4px 0 0; }
   @media (max-width: 560px) {

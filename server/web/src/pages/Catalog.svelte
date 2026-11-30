@@ -4,6 +4,7 @@
   import { route, navigate, href, buildPath } from '../lib/router.js';
   import BookCard from '../lib/BookCard.svelte';
   import BookCover from '../lib/BookCover.svelte';
+  import PageHead from '../lib/PageHead.svelte';
 
   const dispatch = createEventDispatcher();
   function dispatchRead(book) {
@@ -423,10 +424,11 @@
   }
 </script>
 
-<div class="page-head">
-  <h2>{isShelf ? '我的书架' : '图书馆'}</h2>
-  <span class="page-count">{data ? (isShelf ? `${total} 本在书架` : `${total} 本`) : ''}</span>
-  <div class="page-actions">
+<PageHead
+  title={isShelf ? '我的书架' : '图书馆'}
+  meta={data ? (isShelf ? `${total} 本在书架` : `${total} 本`) : ''}
+>
+  <svelte:fragment slot="actions">
     {#if !isShelf}
       <a class="ghost-link" href={href('/browse')}>浏览维度</a>
       {#if isAdmin}
@@ -440,11 +442,12 @@
       <button class="ghost" on:click={openGroups}>分组管理</button>
     {/if}
     <button class="ghost" on:click={load} disabled={loading}>{loading ? '读取中…' : '刷新'}</button>
-  </div>
-</div>
+  </svelte:fragment>
+</PageHead>
 
+<div class="page-stack">
 {#if isShelf}
-  <div class="seg status-tabs">
+  <div class="tabs">
     {#each STATUS_TABS as t (t.id)}
       <button class:on={status === t.id} on:click={() => setStatus(t.id)}>{t.label}</button>
     {/each}
@@ -620,6 +623,7 @@
     <button class="ghost mini" on:click={() => goPage(page + 1)} disabled={page >= pages}>下一页</button>
   </div>
 {/if}
+</div>
 
 {#if showGroups}
   <div class="modal-mask" on:click|self={() => (showGroups = false)}>
@@ -657,19 +661,7 @@
 {/if}
 
 <style>
-  .ghost-link {
-    display: inline-flex;
-    align-items: center;
-    padding: 8px 14px;
-    border: 1px solid var(--accent);
-    border-radius: 8px;
-    color: var(--accent);
-    text-decoration: none;
-    font-size: 14px;
-  }
-  .status-tabs { overflow-x: auto; }
-  .status-tabs button { white-space: nowrap; }
-  .readonly-hint { font-size: 12px; margin: -4px 0 12px; }
+  .readonly-hint { font-size: 12px; margin: 0; }
   .search-form { flex: 2 1 220px; }
   .search-form input { width: 100%; }
   .view-toggle { flex: 0 0 auto; }
@@ -691,16 +683,6 @@
   .fail-list li { line-height: 1.5; word-break: break-word; }
   .empty-card { padding: 26px 20px; display: grid; gap: 10px; justify-items: start; }
   .empty-card p { margin: 0; max-width: 560px; line-height: 1.6; }
-  .btn-link {
-    display: inline-flex;
-    align-items: center;
-    padding: 8px 16px;
-    border-radius: 8px;
-    background: var(--accent);
-    color: var(--on-accent, #fff);
-    text-decoration: none;
-    font-size: 14px;
-  }
   .list { display: grid; gap: 10px; }
   .list-row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; }
   .pick { width: auto; margin: 0; }
@@ -743,8 +725,7 @@
     line-height: 1;
   }
   .link-btn:hover { background: var(--accent-weak, rgba(179, 57, 47, 0.08)); }
-  .small { font-size: 12px; }
-  .pager { margin: 14px 0 4px; text-align: center; }
+  .pager { margin: 0; text-align: center; }
   .pager button { margin: 0 4px; }
   .gm-row { padding: 10px 0; border-top: 1px solid var(--border); }
   .gm-name { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; }

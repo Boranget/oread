@@ -33,8 +33,38 @@ button:hover { background: var(--accent-d); }
 button.ghost { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
 button.ghost:hover { background: var(--accent-weak, rgba(179, 57, 47, 0.08)); }
 button.danger { background: #d9534f; }
-/* 链接形式的按钮与 <button> 同高，避免同一行里一高一低 */
-.ghost-link, .btn-link { min-height: var(--control-h, 36px); line-height: 1.3; }
+/* 链接形式的按钮与 <button> 同高、同圆角，避免同一行里一高一低。
+   .btn-link = 主操作（实心），.ghost-link = 次操作（描边），与 button 对齐。 */
+.btn-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--control-h, 36px);
+  padding: 8px 16px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--on-accent, #fff);
+  text-decoration: none;
+  font-size: 14px;
+  line-height: 1.3;
+}
+.btn-link:hover { background: var(--accent-d); }
+.ghost-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--control-h, 36px);
+  padding: 8px 14px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--accent);
+  text-decoration: none;
+  font-size: 14px;
+  line-height: 1.3;
+}
+.ghost-link:hover { background: var(--accent-weak, rgba(179, 57, 47, 0.08)); }
 input, textarea, select {
   padding: 8px 12px;
   border: 1px solid var(--border);
@@ -117,7 +147,10 @@ input[type='file']::file-selector-button {
 .grid.cols2 { grid-template-columns: repeat(2, 1fr); }
 .grid.cols3 { grid-template-columns: repeat(3, 1fr); }
 .grid.auto { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
-.tiny-note { font-size: 11px; margin: 2px 0 10px; }
+.small { font-size: 12px; }
+/* 说明文字只负责字号/颜色，段间距交给容器（.page-stack / .note-block） */
+.tiny-note { font-size: 11px; margin: 0; }
+.note-block { margin: 8px 0 0; }
 /* 书架卡片标题统一占两行高度，卡片底部对齐 */
 .book .title { min-height: 2.6em; line-height: 1.3; }
 .shelf-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 4px; font-size: 12px; }
@@ -135,19 +168,31 @@ h2 { margin: 0 0 12px; font-size: 18px; }
 h3 { margin: 0 0 8px; font-size: 15px; }
 
 /* ---- 页面骨架 ----------------------------------------------------------
-   页面统一用这三类结构，不再各页手写 flex 与换行规则：
-   - .page-head  标题行：h2 + .page-count + .page-actions
-   - .page-actions 标题右侧的操作按钮（手机上折到第二行，见 layout.css）
+   页面统一用这几类结构，不再各页手写 flex 与换行规则：
+   - .page-head  页头：返回行（可选）+ 标题行（h2 + .page-count + .page-actions）
+   - .page-actions 标题右侧的操作按钮（单按钮保持自然宽度，多按钮自然换行）
    - .toolbar    筛选/操作栏：输入、下拉、按钮混合排列，.wide 表示手机上整行
+   - .tabs       页面分区 tabs（一级）
+   - .subtabs    页内子 tabs（下划线式，二级）
+   - .seg        表单分段控件（主题、阅读模式等，不是导航）
+   - .page-stack 页面主体纵向节奏，统一 12px 间距
    响应式规则集中在 lib/layout.css，组件只负责结构。 */
-.page-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.page-head { display: grid; gap: 2px; margin-bottom: 12px; }
+.page-head-top { display: flex; align-items: center; min-height: 32px; }
+.page-head-main { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .page-head h2 { margin: 0; }
 .page-count { color: var(--muted); font-size: 12px; white-space: nowrap; }
 .page-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-left: auto; }
+.page-stack { display: grid; gap: 12px; }
+/* 间距由 .page-stack 的 gap 统一负责，子元素不再各写 margin */
+.page-stack > * { margin-top: 0; margin-bottom: 0; }
+.section-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+.section-head h3 { margin: 0; }
 .toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
 .toolbar > input,
 .toolbar > select { flex: 1 1 160px; width: auto; min-width: 0; }
 .toolbar > input.grow { flex: 2 1 220px; }
+.toolbar > .spacer { flex: 1; }
 
 /* ---- 页面级布局（放全局，layout.css 的断点才能覆盖） ----
    Svelte 的作用域选择器会重复 .svelte-xxx 提高优先级，若把布局写在组件
@@ -224,10 +269,89 @@ h3 { margin: 0 0 8px; font-size: 15px; }
 .modal { background: var(--card); border-radius: 12px; padding: 20px; width: 92vw; max-width: 720px; max-height: 88vh; overflow: auto; }
 .loading { color: var(--muted); padding: 12px 0; }
 
-/* 通用移动端控件 */
-.seg { display: flex; gap: 4px; background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 4px; margin-bottom: 12px; }
-.seg button { flex: 1; background: transparent; color: var(--muted); padding: 8px 12px; border-radius: 8px; }
+/* 通用移动端控件：.seg 只用于表单分段，不再承担页面导航 */
+.seg { display: flex; gap: 4px; background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 4px; }
+.seg button { flex: 1; background: transparent; color: var(--muted); padding: 7px 12px; border-radius: 7px; white-space: nowrap; }
 .seg button.on { background: var(--accent); color: var(--on-accent, #fff); }
+.seg button:hover:not(.on) { color: var(--accent); }
+
+/* 页面分区 tabs：桌面自适应宽度，移动端铺满并横向滚动 */
+.tabs {
+  display: flex;
+  gap: 4px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 4px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.tabs::-webkit-scrollbar { display: none; }
+.tabs button {
+  flex: 0 0 auto;
+  min-height: 32px;
+  padding: 7px 16px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 14px;
+  white-space: nowrap;
+}
+.tabs button.on { background: var(--accent); color: var(--on-accent, #fff); }
+.tabs button:hover:not(.on) { background: var(--accent-weak, rgba(179, 57, 47, 0.08)); color: var(--accent); }
+
+/* 页内子 tabs：下划线式，明确低于 .tabs 一级 */
+.subtabs {
+  display: flex;
+  gap: 18px;
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.subtabs::-webkit-scrollbar { display: none; }
+.subtabs button {
+  flex: 0 0 auto;
+  min-height: 38px;
+  padding: 8px 2px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 14px;
+  white-space: nowrap;
+}
+.subtabs button.on { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+.subtabs button:hover:not(.on) { color: var(--fg); }
+
+/* 指标卡：总览、统计、馆藏共用一套 */
+.stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+.stat-card { display: grid; gap: 3px; padding: 14px 16px; }
+.stat-card.compact { gap: 2px; padding: 10px 12px; }
+.stat-label { font-size: 12px; color: var(--muted); }
+.stat-num { font-size: 22px; font-weight: 700; line-height: 1.3; font-variant-numeric: tabular-nums; }
+.stat-card.compact .stat-num { font-size: 18px; }
+.stat-note { font-size: 11px; color: var(--muted); line-height: 1.4; margin: 0; }
+/* 嵌在卡片里的指标不再套一层卡片边框 */
+.stat-card.flat { background: var(--soft-bg); border-color: transparent; box-shadow: none; }
+
+/* 表单字段：账户、用户、系统状态共用 */
+.field { margin-bottom: 14px; }
+.field:last-child { margin-bottom: 0; }
+.field-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+.field-label .val { color: var(--fg); font-variant-numeric: tabular-nums; font-weight: 600; }
+.field-hint { font-size: 11px; margin-top: 6px; line-height: 1.5; }
 .chips { display: flex; gap: 8px; overflow-x: auto; padding: 10px 0 2px; -webkit-overflow-scrolling: touch; }
 .chip { flex: 0 0 auto; background: var(--card); color: var(--fg); border: 1px solid var(--border); padding: 6px 14px; border-radius: 999px; font-size: 13px; min-height: 34px; }
 .chip.on { background: var(--accent); color: var(--on-accent, #fff); border-color: var(--accent); }

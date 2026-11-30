@@ -274,8 +274,8 @@ Bearer 访问 `/opds*`，便于调试。
   - `pages/Acquire.svelte`：`#/acquire?tab=overview|local|online|collection`，入馆/采购的唯一入口。总览显示馆藏、临时缓存、磁盘与搜索任务；本地导入用 `lib/LocalImport.svelte`；在线书源下再分「发现搜书 / 书源管理 / 正文替换」；馆藏维护复用 `CollectionAdmin.svelte` 的嵌入模式。
   - `pages/Account.svelte`（我的）：个人账户与改密、阅读排版、阅读模式与主题、内联阅读统计卡片（KPI 复用 `lib/StatsKpi.svelte`，区间与 `#/stats` 共用 `oread_stats_days`），并保留「完整统计」入口；管理员额外看到「管理视图」开关。正文净化属于内容生产流程，全局缓存占用/清理属于管理端运维，均不在这里。
   - `pages/admin/Admin.svelte`：`#/admin?tab=overview|users`，只保留总览、用户与只读「系统状态」（`admin/SystemHealth.svelte`）；不再有「系统入口」卡片，用户入口只在 tabs 里。用户页支持新建用户（指定角色）、改角色、停用/启用、分配/收回书籍。入馆、书源、发现与替换规则都移到 `/acquire`，避免两套入口。
-  - **二级页面导航**：`#/book`、`#/browse`、`#/acquire`、`#/admin`、`#/stats` 统一在页头左侧用 `lib/BackLink.svelte`（胶囊形、带箭头、移动端 44px 触控高度）返回上一级，不再用页面各自实现的文字链接。
-  - `pages/admin/CollectionAdmin.svelte`：馆藏维护列表标注来源、入馆时间与下载进度；嵌入 `/acquire` 时隐藏重复的入馆入口与页头。
+  - **二级页面导航**：`#/book`、`#/browse`、`#/acquire`、`#/admin`、`#/stats` 统一在页头左侧用 `lib/BackLink.svelte`（文字 + 箭头，无边框/无底色，桌面 32px、移动端 44px 触控高度）返回上一级，不再用页面各自实现的文字链接。
+  - `pages/admin/CollectionAdmin.svelte`：馆藏维护列表标注来源、入馆时间与下载进度；嵌入 `/acquire` 时由外层 `PageHead` 承担标题与返回，内部不再渲染页头。
   - Kindle / 老设备入口固定在桌面侧栏「主导航」下方，不再占「我的」卡片。
 - **路由是 hash 路由**（`lib/router.js`，无第三方依赖）：`ServeDir` 没有 SPA 回退，hash 刷新 / 分享 / 后退都可用；阅读器仍是 overlay 状态，不进路由。
 - 首屏只静态引入 Login / Catalog；Browse、BookDetail、Stats、Account、Admin、Acquire 与 Reader、ComicReader 均 `import()` 懒加载，失败有可见错误与重试。
@@ -289,6 +289,16 @@ Bearer 访问 `/opds*`，便于调试。
 - 组件间共享 DOM 引用或双向状态用 Svelte 原生 `bind:`（如 `bind:scrollEl`），**不要**用函数 prop 在子组件 `$:` 里回传：函数 prop 每次 `$set` 都会被判定为“已变化”，容易形成「子更新 → 回传 → 父更新 → 重新 `$set` → 子更新」的更新回环；`bind:` 由编译器生成 `updating_*` 标志，结构上阻断反向回写。
 - 渲染期异常兜底：`App.svelte` 监听 `error` / `unhandledrejection`，用原生 DOM 挂出可关闭的提示条与「重新加载」按钮。Svelte 的 `flush()` 抛错后调度器不会复位，之后所有状态更新都不再执行，因此不能依赖 Svelte 自身状态来提示错误。
 - 阅读偏好与 eink 主题走 CSS 变量；墨水屏样式门禁见 [EINK_STYLE.md](EINK_STYLE.md)。
+
+### 5.1 页面骨架与控件规范
+
+- **层级**：一级导航（侧栏/底栏）→ `.tabs`（页面分区）→ `.subtabs`（页内子分区，下划线式）→ `.seg`（表单分段控件，只用于主题/模式等选项，不是导航）。
+- **页头**：所有页面用 `lib/PageHead.svelte`，结构固定为「返回行（可选）+ 标题行」。返回行独立在上，用 `lib/BackLink.svelte`；标题行是 `<h2>` + `.page-count` meta + `.page-actions`。顶级页（图书馆、书架、我的）不传 `backTo`，因此不渲染返回行。
+- **嵌入页**：`Users`、`Sources`、`ReplaceRules`、`CollectionAdmin`、`Discover` 嵌在 `Admin` / `Acquire` 内时不渲染页头或重复 `<h2>`；数量/筛选/刷新等操作放进 `.toolbar`，卡片内标题用 `<h3>` 或 `.section-head`。
+- **纵向节奏**：页面主体统一包 `.page-stack`（`display: grid; gap: 12px`），其直接子元素 margin 归零，间距只由 gap 负责；不要在每个卡片上另写 `margin-bottom`。
+- **指标卡**：统一 `.stat-grid / .stat-card / .stat-label / .stat-num / .stat-note`；嵌在已有卡片内时加 `.flat` 去掉第二层边框。Stats 与 Account 共用 `lib/StatsKpi.svelte`。
+- **控件尺寸**：卡片圆角 12、输入/按钮 8、badge/chip 999；控件高度桌面 36、移动 44，mini 控件 32/36。链接形式的按钮用全局 `.btn-link`（主操作）与 `.ghost-link`（次操作），不再各页复制样式。
+- **移动端**：`.page-actions` 不再强制整行，单操作保持自然宽度、多操作自然换行；`.tabs` 铺满并可横向滚动；`.stat-grid` 固定两列；`.subtabs` 保持下划线式以区分一级 tabs。
 
 ## 6. `/k` 与 SPA 的边界
 

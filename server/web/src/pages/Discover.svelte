@@ -875,10 +875,11 @@
   }
 </script>
 
-<div class="seg" role="tablist">
-  <button role="tab" aria-selected={mode === 'search'} class:on={mode === 'search'} on:click={() => switchMode('search')}>搜索</button>
-  <button role="tab" aria-selected={mode === 'explore'} class:on={mode === 'explore'} on:click={() => switchMode('explore')}>发现</button>
-  <button role="tab" aria-selected={mode === 'import'} class:on={mode === 'import'} on:click={() => switchMode('import')}>按链接打开</button>
+<div class="page-stack">
+<div class="chips" role="tablist">
+  <button class="chip" role="tab" aria-selected={mode === 'search'} class:on={mode === 'search'} on:click={() => switchMode('search')}>搜索</button>
+  <button class="chip" role="tab" aria-selected={mode === 'explore'} class:on={mode === 'explore'} on:click={() => switchMode('explore')}>发现</button>
+  <button class="chip" role="tab" aria-selected={mode === 'import'} class:on={mode === 'import'} on:click={() => switchMode('import')}>按链接打开</button>
 </div>
 
 {#if mode === 'search'}
@@ -1019,3 +1020,4 @@
   on:addShelf={(e) => addShelf(e.detail)}
 />
 {/if}
+</div>

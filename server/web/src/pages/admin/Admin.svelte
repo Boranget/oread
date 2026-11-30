@@ -2,6 +2,7 @@
   import { createEventDispatcher, onMount } from 'svelte';
   import { api } from '../../lib/api.js';
   import { route, navigate, href, buildPath } from '../../lib/router.js';
+  import PageHead from '../../lib/PageHead.svelte';
   import BackLink from '../../lib/BackLink.svelte';
   import { searchJobs } from '../../lib/searchJobsStore.js';
   import SystemHealth from './SystemHealth.svelte';
@@ -79,16 +80,13 @@
   }
 </script>
 
-<div class="page-head">
-  <BackLink to="/library" label="图书馆" />
-  <h2>管理</h2>
-  <span class="page-count">仅管理员</span>
-  <div class="page-actions">
+<PageHead backTo="/library" backLabel="图书馆" title="管理">
+  <svelte:fragment slot="actions">
     {#if tab === 'overview'}
       <button class="ghost" on:click={loadOverview} disabled={overviewLoading}>{overviewLoading ? '读取中…' : '刷新'}</button>
     {/if}
-  </div>
-</div>
+  </svelte:fragment>
+</PageHead>
 
 {#if !isAdmin}
   <div class="card">
@@ -96,7 +94,8 @@
     <BackLink to="/shelf" label="书架" />
   </div>
 {:else}
-  <div class="seg admin-tabs">
+<div class="page-stack">
+  <div class="tabs">
     {#each TABS as t (t.id)}
       <button class:on={tab === t.id} on:click={() => setTab(t.id)}>
         {t.label}
@@ -109,41 +108,42 @@
     {#if overviewLoading && !stats}
       <p class="loading">读取中…</p>
     {:else}
-      <div class="overview-grid">
-        <a class="card ov-card" href={href('/acquire?tab=collection')}>
-          <span class="ov-label">馆藏</span>
-          <span class="ov-num">{stats ? stats.collection.books : '—'} 本</span>
-          <span class="muted small">{stats ? `${stats.collection.chapters} 章 · ${fmtBytes(stats.collection.bytes)}` : ''}</span>
+      <div class="stat-grid">
+        <a class="card stat-card" href={href('/acquire?tab=collection')}>
+          <span class="stat-label">馆藏</span>
+          <span class="stat-num">{stats ? stats.collection.books : '—'} 本</span>
+          <span class="stat-note">{stats ? `${stats.collection.chapters} 章 · ${fmtBytes(stats.collection.bytes)}` : ''}</span>
         </a>
-        <a class="card ov-card" href={href('/acquire?tab=collection')}>
-          <span class="ov-label">临时缓存</span>
-          <span class="ov-num">{stats ? stats.temp.books : '—'} 本</span>
-          <span class="muted small">{stats ? `${fmtBytes(stats.temp.bytes)} · ${stats.temp.ttl_days} 天回收` : ''}</span>
+        <a class="card stat-card" href={href('/acquire?tab=collection')}>
+          <span class="stat-label">临时缓存</span>
+          <span class="stat-num">{stats ? stats.temp.books : '—'} 本</span>
+          <span class="stat-note">{stats ? `${fmtBytes(stats.temp.bytes)} · ${stats.temp.ttl_days} 天回收` : ''}</span>
         </a>
-        <div class="card ov-card">
-          <span class="ov-label">磁盘剩余</span>
-          <span class="ov-num">{stats && stats.disk.free_mb != null ? fmtBytes(stats.disk.free_bytes) : '未知'}</span>
-          <span class="muted small">{stats ? `安全阀 ${stats.disk.floor_mb} MB` : ''}</span>
+        <div class="card stat-card">
+          <span class="stat-label">磁盘剩余</span>
+          <span class="stat-num">{stats && stats.disk.free_mb != null ? fmtBytes(stats.disk.free_bytes) : '未知'}</span>
+          <span class="stat-note">{stats ? `安全阀 ${stats.disk.floor_mb} MB` : ''}</span>
         </div>
-        <a class="card ov-card" href={href('/acquire?tab=online&sub=discover')}>
-          <span class="ov-label">搜索任务</span>
-          <span class="ov-num">{$searchJobs.active} 个运行中</span>
-          <span class="muted small">共 {$searchJobs.jobs.length} 条记录</span>
+        <a class="card stat-card" href={href('/acquire?tab=online&sub=discover')}>
+          <span class="stat-label">搜索任务</span>
+          <span class="stat-num">{$searchJobs.active} 个运行中</span>
+          <span class="stat-note">共 {$searchJobs.jobs.length} 条记录</span>
         </a>
       </div>
 
       {#if home && home.stats}
-        <div class="card my-stats">
-          <div class="row" style="margin-bottom:8px">
-            <b>我的阅读</b>
-            <div class="spacer"></div>
-            <a class="more" href={href('/library')}>去图书馆</a>
+        <div class="card">
+          <div class="section-head">
+            <h3>我的阅读</h3>
+            <div class="page-actions">
+              <a class="ghost-link" href={href('/library')}>去图书馆</a>
+            </div>
           </div>
-          <div class="mini-stats">
-            <a href={href('/shelf?status=reading')}><b>{home.stats.reading}</b><span>在读</span></a>
-            <a href={href('/shelf?status=none')}><b>{home.stats.unread || 0}</b><span>未读</span></a>
-            <a href={href('/shelf?status=finished')}><b>{home.stats.finished}</b><span>已读</span></a>
-            <a href={href('/shelf')}><b>{home.stats.shelf}</b><span>在书架</span></a>
+          <div class="stat-grid">
+            <a class="card stat-card compact flat" href={href('/shelf?status=reading')}><b class="stat-num">{home.stats.reading}</b><span class="stat-label">在读</span></a>
+            <a class="card stat-card compact flat" href={href('/shelf?status=none')}><b class="stat-num">{home.stats.unread || 0}</b><span class="stat-label">未读</span></a>
+            <a class="card stat-card compact flat" href={href('/shelf?status=finished')}><b class="stat-num">{home.stats.finished}</b><span class="stat-label">已读</span></a>
+            <a class="card stat-card compact flat" href={href('/shelf')}><b class="stat-num">{home.stats.shelf}</b><span class="stat-label">在书架</span></a>
           </div>
         </div>
       {/if}
@@ -155,9 +155,7 @@
         </div>
       {/if}
 
-      <div style="margin-top:12px">
-        <SystemHealth />
-      </div>
+      <SystemHealth />
     {/if}
   {:else if comps[tab]}
     <svelte:component
@@ -174,35 +172,10 @@
   {:else}
     <p class="loading">正在加载…</p>
   {/if}
+</div>
 {/if}
 
 <style>
-  .admin-tabs { overflow-x: auto; }
-  .admin-tabs button { white-space: nowrap; }
-  .tab-badge {
-    display: inline-block;
-    min-width: 16px;
-    margin-left: 4px;
-    padding: 0 5px;
-    border-radius: 999px;
-    background: var(--accent);
-    color: var(--on-accent, #fff);
-    font-size: 11px;
-    line-height: 16px;
-    text-align: center;
-  }
-  .admin-tabs button.on .tab-badge { background: #fff; color: var(--accent); }
-  .overview-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 12px; }
-  .ov-card { display: grid; gap: 3px; padding: 14px 16px; color: var(--fg); text-decoration: none; }
-  .ov-card:hover { border-color: var(--accent); }
-  .ov-label { font-size: 12px; color: var(--muted); }
-  .ov-num { font-size: 22px; font-weight: 700; line-height: 1.3; font-variant-numeric: tabular-nums; }
-  .my-stats { margin-bottom: 12px; }
-  .mini-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); gap: 10px; }
-  .mini-stats a { display: grid; gap: 2px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; color: var(--fg); text-decoration: none; }
-  .mini-stats a:hover { border-color: var(--accent); }
-  .mini-stats b { font-size: 18px; font-variant-numeric: tabular-nums; }
-  .mini-stats span { font-size: 12px; color: var(--muted); }
-  .more { font-size: 12px; color: var(--accent); text-decoration: none; }
-  .small { font-size: 12px; }
+  a.stat-card { color: var(--fg); text-decoration: none; }
+  a.stat-card:hover { border-color: var(--accent); }
 </style>

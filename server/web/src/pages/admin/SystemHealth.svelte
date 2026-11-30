@@ -36,10 +36,11 @@
 </script>
 
 <div class="card">
-  <div class="row" style="margin-bottom:10px">
-    <h3 style="margin:0">系统状态</h3>
-    <div class="spacer"></div>
-    <button class="ghost" on:click={load} disabled={loading}>{loading ? '读取中…' : '刷新'}</button>
+  <div class="section-head">
+    <h3>系统状态</h3>
+    <div class="page-actions">
+      <button class="ghost" on:click={load} disabled={loading}>{loading ? '读取中…' : '刷新'}</button>
+    </div>
   </div>
 
   {#if err}<p class="err">{err}</p>{/if}
@@ -69,7 +70,7 @@
 
     {#if health.cache?.books?.length}
       <div class="top-books">
-        <div class="muted field-hint" style="margin-top:14px">占用最多的书（前 5 本）</div>
+        <div class="muted field-hint note-block">占用最多的书（前 5 本）</div>
         <ul>
           {#each health.cache.books as b (b.book_url)}
             <li>
@@ -92,7 +93,6 @@
   .health-grid > div { display: flex; flex-direction: column; gap: 2px; }
   .health-grid span { font-size: 12px; }
   .health-grid b { font-size: 15px; font-variant-numeric: tabular-nums; }
-  .field-hint { font-size: 11px; margin-top: 8px; line-height: 1.5; }
   .top-books ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; font-size: 12px; }
   .top-books li { display: flex; justify-content: space-between; gap: 10px; }
   .top-books .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

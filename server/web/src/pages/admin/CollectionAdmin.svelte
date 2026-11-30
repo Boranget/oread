@@ -4,8 +4,6 @@
   import { describeFailure } from '../../lib/apiErrors.js';
   import BookEditor from '../../lib/BookEditor.svelte';
 
-  export let embedded = false;
-
   // 入馆 / 移出 / 删除 / 回收临时缓存都要管理员；浏览与占用所有登录账号可读。
   const isAdmin = getRole() === 'admin';
 
@@ -351,36 +349,26 @@
   }
 </script>
 
-{#if !embedded}
-  <div class="page-head">
-    <h2>馆藏维护</h2>
-    <span class="page-count">{tier === 'collection' ? '永久馆藏' : tier === 'temp' ? '临时缓存' : '全部'}</span>
-    <div class="page-actions">
-      <button class="ghost" on:click={() => { loadStats(); loadPage(true); }} disabled={loading}>刷新</button>
-    </div>
-  </div>
-{/if}
-
 {#if statsErr}
   <p class="err">{statsErr}</p>
 {/if}
 
 {#if stats}
-  <div class="lib-stats">
-    <div class="card lib-stat">
-      <div class="lib-stat-label">馆藏（永久）</div>
-      <div class="lib-stat-num">{stats.collection.books} 本</div>
-      <div class="muted tiny-note">{stats.collection.chapters} 章 · {fmtBytes(stats.collection.bytes)}</div>
+  <div class="stat-grid">
+    <div class="card stat-card">
+      <div class="stat-label">馆藏（永久）</div>
+      <div class="stat-num">{stats.collection.books} 本</div>
+      <div class="stat-note">{stats.collection.chapters} 章 · {fmtBytes(stats.collection.bytes)}</div>
     </div>
-    <div class="card lib-stat">
-      <div class="lib-stat-label">临时缓存</div>
-      <div class="lib-stat-num">{stats.temp.books} 本</div>
-      <div class="muted tiny-note">{stats.temp.chapters} 章 · {fmtBytes(stats.temp.bytes)} · {stats.temp.ttl_days} 天未访问回收</div>
+    <div class="card stat-card">
+      <div class="stat-label">临时缓存</div>
+      <div class="stat-num">{stats.temp.books} 本</div>
+      <div class="stat-note">{stats.temp.chapters} 章 · {fmtBytes(stats.temp.bytes)} · {stats.temp.ttl_days} 天未访问回收</div>
     </div>
-    <div class="card lib-stat">
-      <div class="lib-stat-label">磁盘剩余</div>
-      <div class="lib-stat-num">{stats.disk.free_mb == null ? '未知' : fmtBytes(stats.disk.free_bytes)}</div>
-      <div class="muted tiny-note">安全阀 {stats.disk.floor_mb} MB</div>
+    <div class="card stat-card">
+      <div class="stat-label">磁盘剩余</div>
+      <div class="stat-num">{stats.disk.free_mb == null ? '未知' : fmtBytes(stats.disk.free_bytes)}</div>
+      <div class="stat-note">安全阀 {stats.disk.floor_mb} MB</div>
     </div>
   </div>
   {#if stats.disk.download_paused}
@@ -394,7 +382,7 @@
   {/if}
 {/if}
 
-<div class="seg lib-tabs">
+<div class="subtabs">
   {#each TIERS as t}
     <button class:on={tier === t.id} on:click={() => setTier(t.id)}>{t.label}</button>
   {/each}
@@ -494,10 +482,11 @@
 
 {#if isAdmin}
   <div class="card lib-jobs">
-    <div class="row" style="margin-bottom:8px">
-      <b>采购单（后台整本下载）</b>
-      <div class="spacer"></div>
-      <button class="ghost" on:click={loadJobs} disabled={jobsLoading}>{jobsLoading ? '读取中…' : '刷新'}</button>
+    <div class="section-head">
+      <h3>采购单（后台整本下载）</h3>
+      <div class="page-actions">
+        <button class="ghost" on:click={loadJobs} disabled={jobsLoading}>{jobsLoading ? '读取中…' : '刷新'}</button>
+      </div>
     </div>
     {#if jobsErr}<p class="err">{jobsErr}</p>{/if}
     {#if jobs.length === 0}
@@ -530,18 +519,8 @@
 {/if}
 
 <style>
-  .lib-stats {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-    gap: 12px;
-    margin-bottom: 12px;
-  }
   .src-badge { font-weight: 600; }
   .badge.ok { border-color: var(--accent); color: var(--accent); }
-  .lib-stat { padding: 14px 16px; }
-  .lib-stat-label { font-size: 12px; color: var(--muted); }
-  .lib-stat-num { font-size: 22px; font-weight: 700; line-height: 1.35; margin: 2px 0; }
-  .lib-tabs { margin-top: 4px; }
   .lib-list { display: grid; gap: 10px; }
   .lib-book {
     display: flex;
@@ -556,8 +535,7 @@
   .lib-book-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
   .lib-meter { height: 6px; border: 1px solid var(--border); background: transparent; }
   .lib-meter div { height: 100%; background: var(--accent); }
-  .lib-more { display: flex; justify-content: center; margin: 12px 0; }
-  .lib-jobs { margin-top: 16px; }
+  .lib-more { display: flex; justify-content: center; }
   .lib-job-list { display: grid; gap: 10px; }
   .lib-job {
     display: flex;
@@ -568,7 +546,6 @@
   }
   .lib-job:first-child { border-top: 0; }
   .lib-job-main { flex: 1; min-width: 0; display: grid; gap: 4px; }
-  .readonly { margin-bottom: 12px; }
   @media (max-width: 560px) {
     .lib-book, .lib-job { flex-direction: column; }
     .lib-book-actions { justify-content: flex-start; }

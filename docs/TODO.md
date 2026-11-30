@@ -34,6 +34,8 @@
 
 ## 三、已完成（保留记录，避免重复设计）
 
+- **统一页面骨架与控件规范**：新增 `lib/PageHead.svelte`（返回行 + 标题行），所有二级页改用 `lib/BackLink.svelte` 文字返回；全局收敛 `.tabs / .subtabs / .seg / .page-stack / .section-head / .stat-* / .field*`，删除各页复制的 `.small`、`.ghost-link`、`.field*` 与局部 tabs/指标卡样式。`Admin`、`Users`、`CollectionAdmin`、`SystemHealth`、`Sources`、`ReplaceRules`、`Discover` 去掉嵌入时的重复页头；馆藏维护的档位切换改为 `.subtabs`，统计区间 `.seg` 不再折行；移动端页头、tabs、指标卡与用户行统一断点规则。
+
 - EPUB 归一化收尾：`<sub>` / `<sup>` 的数字与运算符降级为 Unicode 上下标（字母保持原样，
   避免 `1st` 变成 `1ˢᵗ` 破坏搜索）；`epub:type="pagebreak"` **不整块跳过**——HTML 解析器
   不认非空元素的自闭合写法，整块跳过会把后续文字一起吞掉，页码标记按空内容保留。

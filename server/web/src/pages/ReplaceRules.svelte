@@ -251,16 +251,14 @@
   }
 </script>
 
-<div class="page-head">
-  <h2>正文替换</h2>
-  <span class="page-count">仅在线书源</span>
-  <div class="page-actions">
-    <button on:click={openNew}>新建规则</button>
-    <button class="ghost" on:click={openPreview}>预览</button>
-    <button class="ghost" disabled={exportBusy} on:click={exportRules}>
-      {exportBusy ? '导出中…' : '导出'}
-    </button>
-  </div>
+<div class="toolbar">
+  <span class="muted wide">仅在线书源</span>
+  <div class="spacer"></div>
+  <button on:click={openNew}>新建规则</button>
+  <button class="ghost" on:click={openPreview}>预览</button>
+  <button class="ghost" disabled={exportBusy} on:click={exportRules}>
+    {exportBusy ? '导出中…' : '导出'}
+  </button>
 </div>
 
 <div class="card rule-scope">

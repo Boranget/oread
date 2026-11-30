@@ -1,7 +1,7 @@
 <script>
   import { href } from './router.js';
 
-  // 统一的二级页返回入口：比文字链接更高的触控目标，移动端也容易点中。
+  // 统一的二级页返回入口：文字导航，不使用描边/胶囊，避免和操作按钮抢视觉。
   export let to = '/shelf';
   export let label = '返回';
 </script>
@@ -16,29 +16,24 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    min-height: 40px;
-    padding: 7px 14px 7px 11px;
-    border: 1px solid var(--border);
-    border-radius: 999px;
-    background: var(--card);
-    color: var(--fg);
+    min-height: 32px;
+    padding: 4px 8px 4px 0;
+    color: var(--muted);
     text-decoration: none;
-    font-size: 14px;
+    font-size: 13px;
     line-height: 1.2;
     white-space: nowrap;
   }
   .back-link:hover {
-    border-color: var(--accent);
     color: var(--accent);
   }
   .arrow {
-    font-size: 16px;
+    font-size: 15px;
     line-height: 1;
   }
   @media (max-width: 560px) {
     .back-link {
       min-height: 44px;
-      padding-right: 16px;
     }
   }
 </style>

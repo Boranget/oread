@@ -2,6 +2,7 @@
   import { createEventDispatcher, onMount } from 'svelte';
   import { api, describeFailure, getRole, getToken, parseJwt, clearToken } from '../lib/api.js';
   import { href } from '../lib/router.js';
+  import PageHead from '../lib/PageHead.svelte';
   import StatsKpi from '../lib/StatsKpi.svelte';
   import { hasReadingStats } from '../lib/statsFormat.js';
   import { THEMES, THEME_LABELS, setTheme } from '../lib/theme.js';
@@ -225,24 +226,20 @@
 </script>
 
 <div class="me-page">
-  <div class="page-head">
-    <h2>我的</h2>
-    <span class="page-count">设置按账号保存</span>
-  </div>
+  <PageHead title="我的" meta="设置按账号保存" />
 
   {#if error}<p class="err">{error}</p>{/if}
   {#if notice}<p class="ok-line">{notice}</p>{/if}
   {#if loading}<p class="loading">读取设置…</p>{/if}
 
   <div class="settings-wrap">
-  <div class="card quick-card stats-card">
-    <div class="row">
-      <div>
-        <b>阅读统计</b>
-        <div class="muted small">最近 {statsDays} 天 · 按账号统计</div>
+  <div class="card stats-card">
+    <div class="section-head">
+      <h3>阅读统计</h3>
+      <span class="page-count">最近 {statsDays} 天 · 按账号统计</span>
+      <div class="page-actions">
+        <a class="ghost-link" href={href('/stats')}>完整统计</a>
       </div>
-      <div class="spacer"></div>
-      <a class="ghost-link" href={href('/stats')}>完整统计</a>
     </div>
     {#if statsErr}
       <p class="stats-note err-text">
@@ -254,7 +251,7 @@
     {:else if !hasReadingStats(statsOverview)}
       <p class="stats-note muted">还没有阅读记录，打开一本书读一会儿就会出现在这里。</p>
     {:else}
-      <StatsKpi overview={statsOverview} days={statsDays} compact />
+      <StatsKpi overview={statsOverview} days={statsDays} compact flat />
     {/if}
   </div>
 
@@ -348,7 +345,7 @@
         页宽
         {#if layoutBusy === '页宽'}<span class="val">同步中…</span>{/if}
       </div>
-      <div class="seg" style="margin:0">
+      <div class="seg">
         {#each WIDTH_OPTIONS as w}
           <button class:on={widthId === w.id} on:click={() => pickWidth(w.id)}>{w.label}</button>
         {/each}
@@ -361,7 +358,7 @@
         字体族
         {#if layoutBusy === '字体族'}<span class="val">同步中…</span>{/if}
       </div>
-      <div class="seg" style="margin:0">
+      <div class="seg">
         {#each FONT_OPTIONS as f}
           <button class:on={fontId === f.id} on:click={() => pickFont(f.id)}>{f.label}</button>
         {/each}
@@ -371,7 +368,7 @@
 
     <div class="field">
       <div class="field-label">配色主题</div>
-      <div class="seg" style="margin:0">
+      <div class="seg">
         {#each THEMES as t}
           <button class:on={settings.theme === t} on:click={() => pickTheme(t)}>{THEME_LABELS[t]}</button>
         {/each}
@@ -399,14 +396,12 @@
 
 <style>
   .me-page { max-width: 960px; margin: 0 auto; }
-  .settings-wrap { display: grid; gap: 14px; }
-  .settings-wrap h3 { margin-bottom: 12px; }
-  .quick-card .row { gap: 12px; }
+  .settings-wrap { display: grid; gap: 12px; }
   .stats-card { grid-column: 1 / -1; }
   .stats-note { margin: 10px 0 0; font-size: 13px; line-height: 1.5; }
-  .err-text { color: #b3261e; }
+  .err-text { color: var(--err); }
   .stats-note .mini { margin-left: 6px; }
-  .quick-card :global(.kpi-grid) { margin-top: 10px; }
+  .stats-card :global(.stat-grid) { margin-top: 10px; }
   .view-row {
     display: flex;
     align-items: center;
@@ -418,18 +413,7 @@
     border-bottom: 1px solid var(--border);
   }
   .view-row > div:first-child { flex: 1; min-width: 200px; }
-  .view-row .small { font-size: 12px; margin-top: 2px; }
-  .quick-card .small { font-size: 12px; margin-top: 2px; }
-  .ghost-link {
-    display: inline-flex;
-    align-items: center;
-    padding: 8px 14px;
-    border: 1px solid var(--accent);
-    border-radius: 8px;
-    color: var(--accent);
-    text-decoration: none;
-    font-size: 14px;
-  }
+  .view-row .small { margin-top: 2px; }
   .view-switch {
     display: inline-flex;
     align-items: center;
@@ -445,12 +429,7 @@
   .view-switch input { width: auto; margin: 0; accent-color: var(--accent); }
   .account-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
   .account-head b { font-size: 15px; }
-  .field { margin-bottom: 16px; }
-  .field:last-child { margin-bottom: 0; }
-  .field-label { display: flex; align-items: center; justify-content: space-between; font-size: 13px; color: var(--muted); margin-bottom: 6px; }
-  .field-label .val { color: var(--fg); font-variant-numeric: tabular-nums; font-weight: 600; }
   .field input[type='range'] { width: 100%; accent-color: var(--accent); padding: 0; }
   .range-scale { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); margin-top: 2px; }
-  .field-hint { font-size: 11px; margin-top: 6px; line-height: 1.5; }
   .form-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0 4px; }
 </style>
