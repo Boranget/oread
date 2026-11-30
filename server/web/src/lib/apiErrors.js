@@ -33,7 +33,7 @@ export function describeSourceError(raw) {
 }
 
 // 统一失败提示：先说“发生了什么”，再说“能做什么”。
-// scene 是动作名（搜索/发现/读取目录/加载正文/换源），拼成 “搜索失败：…。请…”。
+// scene 是动作名（搜索/发现/读取目录/加载正文），拼成 “搜索失败：…。请…”。
 export function describeFailure(e, scene = '操作') {
   const status = e && e.status;
   const msg = shortText(e && e.message) || '未知错误';
@@ -53,10 +53,10 @@ export function describeFailure(e, scene = '操作') {
     return scene + '失败：服务端出错（HTTP ' + status + '）。请稍后重试；持续出现可到「设置」页查看服务状态。';
   }
   if (/missing_book_url|缺少书籍地址/.test(msg)) {
-    return scene + '失败：缺少书籍地址。请从书架重新打开这本书，或点「换源」换一个可用书源。';
+    return scene + '失败：缺少书籍地址。请从书架重新打开这本书，或联系管理员重新导入。';
   }
   if (/目录为空/.test(msg)) {
-    return scene + '失败：书源没有返回章节，目录规则可能失效。请点「换源」改用其他书源。';
+    return scene + '失败：书源没有返回章节，目录规则可能失效。请联系管理员检查书源或重新导入这本书。';
   }
   if (status === 400 || status === 422) {
     return scene + '失败：' + msg + '。请按提示修改后重试。';

@@ -489,12 +489,6 @@ export const api = {
   // 单图代理（Bearer + Blob），返回 objectUrl/bytes/cache(width,height)
   comicImage: (source, url, chapterUrl = '', bookUrl = '') =>
     fetchComicImage(source, url, chapterUrl, bookUrl),
-  switchSource: (name, author = '', excludeSource = '') =>
-    request('POST', '/book/switch-source', {
-      name,
-      author: author || undefined,
-      exclude_source: excludeSource || undefined,
-    }),
   // 书签：position 与阅读进度同一套 0..1 章内比例
   bookmarks: (bookId) => request('GET', `/bookmarks?${buildQuery({ book_id: bookId })}`),
   addBookmark: (b) => request('POST', '/bookmarks', b),
@@ -549,33 +543,14 @@ export const api = {
   exportEpub: (bookUrl) => downloadEpub(bookUrl),
 
   // ---- bookshelf ----
-  bookshelf: (group = '') => request('GET', `/bookshelf?${buildQuery({ group })}`),
+  bookshelf: () => request('GET', '/bookshelf'),
   addToShelf: (b) => request('POST', '/bookshelf', b),
   removeFromShelf: (bookId) => request('DELETE', `/bookshelf?book_id=${encodeURIComponent(bookId)}`),
-  moveToGroup: (bookIds, group) =>
-    request('POST', '/bookshelf/group', {
-      ...(Array.isArray(bookIds) ? { book_ids: bookIds } : { book_id: bookIds }),
-      group: group || '',
-    }),
-  // 批量操作：action=remove/set_group/remove_group/set_update；返回逐项结果与 updated/failed
-  shelfBatch: (action, bookIds, opts = {}) =>
+  // 批量归还：返回逐项结果与 updated/failed
+  shelfBatch: (bookIds) =>
     request('POST', '/bookshelf/batch', {
-      action,
       book_ids: Array.isArray(bookIds) ? bookIds : [bookIds],
-      ...(opts.group !== undefined ? { group: opts.group || '' } : {}),
-      ...(opts.enabled !== undefined ? { enabled: !!opts.enabled } : {}),
     }),
-  // 打开章节后清除新章节角标
-  markShelfSeen: (bookId) => request('POST', '/bookshelf/seen', { book_id: bookId }),
-  // 批量刷新目录：返回每本的 before/after/added/removed 与逐本状态
-  tocBatch: (bookUrls, source = '') =>
-    request(
-      'POST',
-      '/book/toc/batch',
-      { book_urls: Array.isArray(bookUrls) ? bookUrls : [bookUrls], ...(source ? { source } : {}) },
-      { timeout: 180000 }
-    ),
-  shelfStats: () => request('GET', '/bookshelf/stats'),
   // 进度是纯本地库查询；短超时即可，失败时阅读器会回退 localStorage。
   progress: (bookId) =>
     request('GET', `/bookshelf/progress?book_id=${encodeURIComponent(bookId)}`, undefined, {
@@ -583,11 +558,6 @@ export const api = {
     }),
   // keepalive=true 用于 pagehide / visibilitychange 时的兜底上报
   setProgress: (p, keepalive = false) => request('POST', '/bookshelf/progress', p, { keepalive }),
-  groups: () => request('GET', '/bookshelf/groups'),
-  saveGroup: (g) => request('POST', '/bookshelf/groups', g),
-  addGroup: (nameOrGroup) =>
-    request('POST', '/bookshelf/groups', typeof nameOrGroup === 'string' ? { name: nameOrGroup } : nameOrGroup),
-  deleteGroup: (id) => request('DELETE', `/bookshelf/groups?id=${encodeURIComponent(id)}`),
 
   // ---- replace rules + settings ----
   replaceRules: () => request('GET', '/replace-rules'),
@@ -611,14 +581,13 @@ export const api = {
   healthz: () => request('GET', '/healthz'),
 
   // ---- 个人图书馆读接口（目录 / 详情 / 分面 / 管理总览统计）----
-  // 目录：status=all|want|reading|finished|none，group=all|ungrouped|<分组名>，
+  // 目录：status=all|want|reading|finished|none，
   // 维度 author/series/tag/publisher/language 为精确匹配，q 为模糊搜索。
   libraryCatalog: (opts = {}) =>
     request(
       'GET',
       `/library/catalog?${buildQuery({
         status: opts.status,
-        group: opts.group,
         author: opts.author,
         series: opts.series,
         tag: opts.tag,

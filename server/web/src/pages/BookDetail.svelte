@@ -95,7 +95,7 @@
     try {
       if (book.on_shelf) {
         await api.removeFromShelf(book.book_url);
-        book = { ...book, on_shelf: false, group: '' };
+        book = { ...book, on_shelf: false };
         notice = '已移出书架；馆藏内容与阅读记录保留';
       } else {
         await api.addToShelf({
@@ -165,7 +165,6 @@
       <div class="meta-line">
         {#if status}<span class="badge status-badge">{STATUS_LABEL[status] || status}</span>{/if}
         {#if book.on_shelf}<span class="badge">在书架</span>{/if}
-        {#if book.group}<span class="badge">{book.group}</span>{/if}
         {#if book.language}<span class="badge">{book.language}</span>{/if}
         {#if book.series_name}
           <a class="badge link-badge" href={href(buildPath('/library', { series: book.series_name }))}>

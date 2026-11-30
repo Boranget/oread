@@ -44,7 +44,6 @@
   export let currentRatio = () => 0;
   export let retryImage = () => {};
   export let onImgError = () => {};
-  export let toggleSwitch = () => {};
   export let toggleToc = () => {};
   export let stopAuto = () => {};
   export let prevPage = () => {};
@@ -126,7 +125,6 @@
             <p class="rd-error">{contentError}</p>
             <div class="err-actions">
               <button class="rd-btn solid" on:click={() => openChapter(currentPos, { ratio: currentRatio() })}>重试本章</button>
-              <button class="rd-btn" on:click={toggleSwitch}>换源</button>
             </div>
           </div>
         {:else if current}
@@ -142,7 +140,6 @@
               <p class="rd-muted">{emptyHint}</p>
               <div class="err-actions">
                 <button class="rd-btn solid" on:click={retryChapter}>重试本章</button>
-                <button class="rd-btn" on:click={toggleSwitch}>换源</button>
                 {#if nextPos >= 0}
                   <button class="rd-btn" on:click={() => openChapter(nextPos, { ratio: 0 })}>下一章</button>
                 {/if}

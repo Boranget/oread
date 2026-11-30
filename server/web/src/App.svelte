@@ -272,7 +272,7 @@
 {#if !loggedIn}
   <Login on:loggedin={(e) => onLogin(e.detail)} />
 {:else if reader}
-  <!-- 换源后 bookUrl/sourceId 变化，用 key 强制重建 Reader，避免沿用旧目录与缓存 -->
+  <!-- 打开另一本书时 bookUrl/sourceId 变化，用 key 强制重建 Reader，避免沿用上一本的目录与缓存 -->
   {#key reader.sourceId + '|' + reader.bookUrl + '|' + reader.bookType}
     {#if reader.bookType === 'image'}
       {#if ComicReader}
@@ -292,7 +292,6 @@
         book={reader}
         on:close={closeReader}
         on:logout={onLogout}
-        on:switch={(e) => openReader(e.detail)}
       />
     {:else if readerError}
       <div class="load-fail">

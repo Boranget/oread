@@ -132,14 +132,6 @@
             on:click={() => dispatch('choose', it.i)}
           >
             <span class="toc-title">{it.c.title || '(无标题)'}</span>
-            {#if !it.c.is_volume && (it.c.is_vip || it.c.is_pay)}
-              <span
-                class="pay-badge"
-                class:pay={!it.c.is_vip && it.c.is_pay}
-                title={it.c.is_vip && it.c.is_pay ? 'VIP 且付费' : it.c.is_vip ? 'VIP 章节' : '付费章节'}
-              >{it.c.is_vip ? 'V' : 'P'}</span>
-              {#if it.c.is_vip && it.c.is_pay}<span class="pay-both">VIP·付费</span>{/if}
-            {/if}
           </button>
         {/each}
       </div>
@@ -224,36 +216,4 @@
   .toc-row:hover { background: var(--rd-border); }
   .toc-row.active { color: var(--rd-accent); font-weight: 600; }
   .toc-row.vol { color: var(--rd-muted); font-weight: 600; }
-  /* 付费/VIP 角标：V=VIP，P=付费；同时为真只显示 V 并另加文字说明 */
-  .pay-badge {
-    flex: 0 0 auto;
-    min-width: 18px;
-    height: 18px;
-    padding: 0 4px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 11px;
-    font-weight: 700;
-    line-height: 1;
-    color: #fff;
-    background: var(--rd-accent);
-    border-radius: 4px;
-  }
-  .pay-badge.pay {
-    background: var(--rd-muted);
-  }
-  .pay-both {
-    flex: 0 0 auto;
-    font-size: 10px;
-    color: var(--rd-muted);
-  }
-  /* 墨水屏主题：纯文字 [V]/[P]，不用彩色块（只改配色，不动布局） */
-  :global(html[data-theme='eink']) .pay-badge {
-    background: none;
-    color: #000;
-    font-weight: 700;
-  }
-  :global(html[data-theme='eink']) .pay-badge::before { content: '['; }
-  :global(html[data-theme='eink']) .pay-badge::after { content: ']'; }
 </style>

@@ -56,20 +56,6 @@
   let batchMsg = '';
   let batchErr = '';
   let batchFailures = [];
-  let moveTarget = '';
-
-  let groups = [];
-  let showGroups = false;
-  let groupBusy = false;
-  let groupErr = '';
-  let groupMsg = '';
-  let newGroupName = '';
-  let renameDraft = {};
-
-  // 自动刷新（对应设置页 auto_refresh；Legado 语义是“打开软件时自动更新书籍”）。
-  // 打开图书馆即在本机检查一次，24 小时内最多触发一次，只刷新未停更的书。
-  const AUTO_REFRESH_KEY = 'oread_autorefresh_last';
-  const AUTO_REFRESH_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
   let view = 'grid';
   onMount(() => {
@@ -79,39 +65,13 @@
     } catch {
       /* ignore */
     }
-    maybeAutoRefresh();
   });
-
-  async function maybeAutoRefresh() {
-    try {
-      const s = await api.settings();
-      if (!s || !s.auto_refresh) return;
-      const last = Number(localStorage.getItem(AUTO_REFRESH_KEY) || 0);
-      if (last > 0 && Date.now() - last < AUTO_REFRESH_INTERVAL_MS) return;
-      const shelf = (await api.bookshelf()) || [];
-      const targets = shelf.filter((b) => b.enable_update !== false);
-      if (!targets.length) return;
-      // 先落时间戳，避免多标签页同时打开时重复刷新。
-      localStorage.setItem(AUTO_REFRESH_KEY, String(Date.now()));
-      for (const b of targets) {
-        try {
-          await api.tocBatch([b.book_id]);
-        } catch {
-          /* 单本失败不打断，下次打开再试 */
-        }
-      }
-      await load();
-    } catch {
-      // 自动刷新属于后台行为，失败不打断浏览
-    }
-  }
 
   $: query = $route.query;
   // 个人阅读状态只在书架页生效；图书馆只负责全局馆藏。
   $: status = isShelf ? query.status || 'all' : 'all';
   $: page = Math.max(1, Number(query.page) || 1);
   $: sort = query.sort || 'recent';
-  $: group = isShelf ? query.group || 'all' : 'all';
   $: q = query.q || '';
   $: shelfOnly = isShelf;
   $: dims = DIMS.map((d) => ({ ...d, value: query[d.key] || '' })).filter((d) => d.value);
@@ -122,7 +82,6 @@
     status,
     page,
     sort,
-    group,
     q,
     author: query.author || '',
     series: query.series || '',
@@ -147,7 +106,6 @@
   $: selectedBooks = items.filter((b) => selected.includes(b.book_url));
   $: selectedOnShelf = selectedBooks.filter((b) => b.on_shelf);
   $: selectedOffShelf = selectedBooks.filter((b) => !b.on_shelf);
-  $: groupOptions = [...new Set([...groups.map((g) => g.group_name), ...items.map((b) => b.group)].filter(Boolean))];
 
   async function load() {
     loading = true;
@@ -155,7 +113,6 @@
     try {
       data = await api.libraryCatalog({
         status,
-        group,
         author: query.author,
         series: query.series,
         tag: query.tag,
@@ -192,10 +149,6 @@
 
   function setSort(value) {
     apply({ sort: value === 'recent' ? undefined : value });
-  }
-
-  function setGroup(value) {
-    apply({ group: value === 'all' ? undefined : value });
   }
 
   function clearDim(key) {
@@ -306,31 +259,6 @@
     await load();
   }
 
-  async function batchMove() {
-    const targets = selectedOnShelf;
-    if (!targets.length) return;
-    const target = moveTarget;
-    const label = target ? `移入「${target}」` : '移出分组';
-    if (!confirm(`将选中的 ${targets.length} 本书${label}？`)) return;
-    batchBusy = 'move';
-    batchMsg = '';
-    batchErr = '';
-    batchFailures = [];
-    try {
-      const r = await api.shelfBatch(
-        target ? 'set_group' : 'remove_group',
-        targets.map((b) => b.book_url),
-        { group: target }
-      );
-      applyBatchResult(`移动 ${targets.length} 本`, r);
-      await load();
-    } catch (e) {
-      batchErr = `批量移动失败：${e.message}`;
-    } finally {
-      batchBusy = '';
-    }
-  }
-
   async function batchRemove() {
     const targets = selectedOnShelf;
     if (!targets.length) return;
@@ -340,7 +268,7 @@
     batchErr = '';
     batchFailures = [];
     try {
-      const r = await api.shelfBatch('remove', targets.map((b) => b.book_url));
+      const r = await api.shelfBatch(targets.map((b) => b.book_url));
       applyBatchResult(`归还 ${targets.length} 本`, r);
       await load();
     } catch (e) {
@@ -350,78 +278,6 @@
     }
   }
 
-  async function loadGroups() {
-    try {
-      groups = (await api.groups()) || [];
-    } catch (e) {
-      groupErr = e.message;
-    }
-  }
-
-  function openGroups() {
-    showGroups = true;
-    groupErr = '';
-    groupMsg = '';
-    loadGroups();
-  }
-
-  async function createGroup() {
-    const name = newGroupName.trim();
-    if (!name) return;
-    groupBusy = true;
-    groupErr = '';
-    groupMsg = '';
-    try {
-      await api.addGroup({ name });
-      newGroupName = '';
-      groupMsg = `已新建「${name}」`;
-      await Promise.all([loadGroups(), load()]);
-    } catch (e) {
-      groupErr = e.message;
-    } finally {
-      groupBusy = false;
-    }
-  }
-
-  async function renameGroup(g) {
-    const name = (renameDraft[g.group_id] || '').trim();
-    if (!name || name === g.group_name) return;
-    groupBusy = true;
-    groupErr = '';
-    groupMsg = '';
-    try {
-      await api.saveGroup({ id: g.group_id, name });
-      delete renameDraft[g.group_id];
-      groupMsg = `已改名为「${name}」`;
-      await Promise.all([loadGroups(), load()]);
-    } catch (e) {
-      groupErr = e.message;
-    } finally {
-      groupBusy = false;
-    }
-  }
-
-  async function removeGroup(g) {
-    const inGroup = items.filter((b) => (b.group || '') === g.group_name);
-    const ok = confirm(
-      `删除分组「${g.group_name}」？\n书不会丢失，只会移出该分组。` +
-        (inGroup.length ? `\n本页有 ${inGroup.length} 本书在该分组。` : '')
-    );
-    if (!ok) return;
-    groupBusy = true;
-    groupErr = '';
-    groupMsg = '';
-    try {
-      if (inGroup.length) await api.moveToGroup(inGroup.map((b) => b.book_url), '');
-      await api.deleteGroup(g.group_id);
-      groupMsg = `已删除「${g.group_name}」`;
-      await Promise.all([loadGroups(), load()]);
-    } catch (e) {
-      groupErr = e.message;
-    } finally {
-      groupBusy = false;
-    }
-  }
 </script>
 
 <PageHead
@@ -437,9 +293,6 @@
     {/if}
     {#if !isReadonly}
       <button class="ghost" on:click={toggleSelectMode}>{selectMode ? '退出多选' : '批量管理'}</button>
-    {/if}
-    {#if isShelf}
-      <button class="ghost" on:click={openGroups}>分组管理</button>
     {/if}
     <button class="ghost" on:click={load} disabled={loading}>{loading ? '读取中…' : '刷新'}</button>
   </svelte:fragment>
@@ -470,15 +323,6 @@
       <option value={s.id}>{s.label}</option>
     {/each}
   </select>
-  {#if isShelf}
-    <select value={group} on:change={(e) => setGroup(e.currentTarget.value)} aria-label="分组">
-      <option value="all">全部分组</option>
-      <option value="ungrouped">未分组</option>
-      {#each groupOptions as g}
-        <option value={g}>{g}</option>
-      {/each}
-    </select>
-  {/if}
   <button class="ghost view-toggle" on:click={toggleView}>{view === 'grid' ? '列表' : '网格'}</button>
 </div>
 
@@ -513,13 +357,6 @@
     {#if !isReadonly}
       <div class="batch-line">
         {#if isShelf}
-          <select bind:value={moveTarget} aria-label="目标分组" class="batch-group">
-            <option value="">未分组</option>
-            {#each groupOptions as g}
-              <option value={g}>{g}</option>
-            {/each}
-          </select>
-          <button class="ghost mini" on:click={batchMove} disabled={!selectedOnShelf.length || !!batchBusy}>移到分组</button>
           <button class="danger mini" on:click={batchRemove} disabled={!selectedOnShelf.length || !!batchBusy}>归还选中</button>
         {:else}
           <button class="ghost mini" on:click={batchAddShelf} disabled={!selectedOffShelf.length || !!batchBusy}>借阅选中</button>
@@ -549,7 +386,7 @@
     {#if isReadonly && isShelf}
       <b>书架还是空的</b>
       <p class="muted">只读账号的书籍由管理员分配；分配后会出现在这里。</p>
-    {:else if q || dims.length || status !== 'all' || group !== 'all' || shelfOnly}
+    {:else if q || dims.length || status !== 'all' || shelfOnly}
       <b>没有符合条件的书</b>
       <p class="muted">换个筛选条件，或清除全部筛选后再看。</p>
       <button class="ghost" on:click={clearAll}>清除筛选</button>
@@ -602,7 +439,6 @@
           </div>
           <div class="row-meta">
             {#if book.status}<span class="badge">{STATUS_LABEL[book.status] || book.status}</span>{/if}
-            {#if book.group}<span class="badge">{book.group}</span>{/if}
             {#if book.on_shelf}<span class="badge">在书架</span>{/if}
             <span class="muted small">{pct > 0 ? `已读 ${pct.toFixed(0)}%` : '未开始'}</span>
           </div>
@@ -625,41 +461,6 @@
 {/if}
 </div>
 
-{#if showGroups}
-  <div class="modal-mask" on:click|self={() => (showGroups = false)}>
-    <div class="modal" role="dialog" aria-modal="true" aria-label="分组管理">
-      <div class="row" style="margin-bottom:12px">
-        <b>分组管理</b>
-        <div class="spacer"></div>
-        <button class="ghost" on:click={() => (showGroups = false)}>关闭</button>
-      </div>
-      <div class="row" style="margin-bottom:10px">
-        <input placeholder="新分组名" bind:value={newGroupName} on:keydown={(e) => e.key === 'Enter' && createGroup()} />
-        <button on:click={createGroup} disabled={groupBusy || !newGroupName.trim()}>新建</button>
-      </div>
-      {#if groupErr}<p class="err">{groupErr}</p>{/if}
-      {#if groupMsg}<p class="ok-line">{groupMsg}</p>{/if}
-      {#if !groups.length}
-        <p class="muted">还没有分组。新建后，可在批量管理里把书架上的书移入分组。</p>
-      {/if}
-      {#each groups as g (g.group_id)}
-        {@const count = items.filter((b) => (b.group || '') === g.group_name).length}
-        <div class="gm-row">
-          <div class="gm-name">
-            <b>{g.group_name}</b>
-            <span class="muted small">本页 {count} 本</span>
-          </div>
-          <div class="row">
-            <input placeholder={`改名为…（当前 ${g.group_name}）`} bind:value={renameDraft[g.group_id]} />
-            <button class="ghost" on:click={() => renameGroup(g)} disabled={groupBusy}>改名</button>
-            <button class="ghost" on:click={() => removeGroup(g)} disabled={groupBusy}>删除</button>
-          </div>
-        </div>
-      {/each}
-    </div>
-  </div>
-{/if}
-
 <style>
   .readonly-hint { font-size: 12px; margin: 0; }
   .search-form { flex: 2 1 220px; }
@@ -678,7 +479,6 @@
   .batch-line { margin: 0 0 8px; line-height: 1.9; }
   .batch-line:last-child { margin-bottom: 0; }
   .batch-line > * { margin: 4px 6px 0 0; }
-  .batch-group { width: auto; min-width: 116px; display: inline-block; padding: 6px 8px; vertical-align: middle; }
   .fail-list { margin: 6px 0 0; padding-left: 20px; font-size: 12px; color: var(--err, #b3392f); }
   .fail-list li { line-height: 1.5; word-break: break-word; }
   .empty-card { padding: 26px 20px; display: grid; gap: 10px; justify-items: start; }
@@ -727,8 +527,4 @@
   .link-btn:hover { background: var(--accent-weak, rgba(179, 57, 47, 0.08)); }
   .pager { margin: 0; text-align: center; }
   .pager button { margin: 0 4px; }
-  .gm-row { padding: 10px 0; border-top: 1px solid var(--border); }
-  .gm-name { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; }
-  .gm-row .row { gap: 6px; }
-  .gm-row input { flex: 1; min-width: 0; }
 </style>

@@ -485,7 +485,7 @@
       const list = await api.toc(book.sourceId || '', book.bookUrl, seed);
       chapters = Array.isArray(list) ? list : [];
       if (!chapters.length) {
-        tocError = '目录为空：书源目录规则可能失效，请换源或稍后重试。';
+        tocError = '目录为空：这本书可能没有可读章节，请联系管理员重新导入或稍后重试。';
         return;
       }
       let start = 0;

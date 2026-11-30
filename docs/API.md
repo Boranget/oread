@@ -3551,7 +3551,7 @@ Cookie、本地 BLOB 优先、墨水屏可转码）。相对封面地址按 `boo
 | `theme` | string | `"light"` | 阅读器主题；设置页与阅读器共用 |
 | `font_size` | integer | `18` | 阅读器字号，写回 `user_settings` |
 | `line_height` | number | `1.8` | 阅读器行距，写回 `user_settings` |
-| `auto_refresh` | boolean | `true` | 打开书架时自动检查更新（前端 `Bookshelf.svelte` 消费；24h 本机节流，只刷新 `enable_update` 未关闭的书） |
+| `auto_refresh` | boolean | `true` | 接口保留；前端当前不再消费（书架不再自动刷新目录） |
 | `read_mode` | string | `"scroll"` | `scroll` / `paged` / `fade`（POST 白名单）；`paged` 无分页数据支撑 |
 | `page_width` | integer | `800` | 阅读页宽（CSS px），POST 范围 **320–2000** |
 | `font_family` | string | `"serif"` | 字体族，POST 白名单见 9.2 |
@@ -3605,7 +3605,7 @@ Cookie、本地 BLOB 优先、墨水屏可转码）。相对封面地址按 `boo
   - 错误文案固定，例如 `theme 必须是 light/dark/sepia`、`font_size 必须在 12–30 之间`、`page_width 必须在 320–2000 之间`、`font_family 必须是 serif/sans/kai/song/hei/mono/system 等枚举值`。
   - `use_replace_rule`/`builtin_clean`/`auto_refresh` 为布尔，无额外校验。
   - GET（9.1）**不再校验**库内旧值：若历史数据写了非法 `font_family`，会原样返回。
-  - `theme`/`font_size`/`line_height`/`page_width`/`font_family` 已由阅读器消费；`auto_refresh` 已由书架页消费：打开书架时若为 true 且距上次自动刷新超过 24h，则后台调用 `/api/book/toc/batch` 刷新未停更的书（本机 localStorage 节流，`Bookshelf.svelte`）。
+  - `theme`/`font_size`/`line_height`/`page_width`/`font_family` 已由阅读器消费；`auto_refresh` 仍可读写，但前端当前未消费（书架不再自动刷新目录）。
   - 验证状态：**已验证**（回归报告 `report-20261103-1108.md` B9，4/4）：默认 `page_width=800`/`font_family=serif`；写入 `640`/`mono` 读回一致；`300`/`2100`/`comic` → 400 且不覆盖已存值；`320`/`2000` 与 `songti`/`kaiti`/`system` 均接受。
 
 ---
@@ -4003,7 +4003,7 @@ Cookie、本地 BLOB 优先、墨水屏可转码）。相对封面地址按 `boo
    - 路径方法不匹配：`405`（Axum 默认，可能为空 body）。
 3. 前端处理建议：
    - 先按 `res.ok` 判断，再尝试 `JSON.parse`；失败则用文本作为错误文案（现有 `api.js` 已这样做）。
-   - `401`：清除 token 并跳登录；`403`：提示“需要管理员”；`404`：提示“书源不存在/资源不存在”；`400` 且文案以 `internal:` 开头：提示“书源站点抓取失败”，可换源重试。
+   - `401`：清除 token 并跳登录；`403`：提示“需要管理员”；`404`：提示“书源不存在/资源不存在”；`400` 且文案以 `internal:` 开头：提示“书源站点抓取失败”，可稍后重试或联系管理员重新导入。
    - 不要假设错误总是 JSON。
 
 ### 13.2 成功状态码

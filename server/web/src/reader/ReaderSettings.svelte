@@ -157,7 +157,6 @@
         <div class="row-actions">
           <button class="rd-btn" on:click={() => dispatch('bookmarks')}>书签</button>
           <button class="rd-btn" on:click={() => dispatch('search')}>书内搜索</button>
-          <button class="rd-btn" on:click={() => dispatch('switch')}>换源</button>
           {#if canEdit}
             <button class="rd-btn" on:click={() => dispatch('edit')}>编辑本章</button>
           {/if}

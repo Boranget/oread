@@ -8,7 +8,6 @@
   import ReaderJump from './ReaderJump.svelte';
   import ReaderSearch from './ReaderSearch.svelte';
   import ReaderSettings from './ReaderSettings.svelte';
-  import ReaderSwitch from './ReaderSwitch.svelte';
   import ReaderToc from './ReaderToc.svelte';
   import ReaderToolbar from './ReaderToolbar.svelte';
   import { convertZh } from '../lib/zhconvert.js';
@@ -44,7 +43,6 @@
   let tocError = '';
 
   // 搜索结果 / 书架带来的 name、author、cover、intro 作为详情与目录的 seed。
-  // 换源后 App 会用新源的 book 重建 Reader，seed 只可能来自新源，不会沿用旧源。
   $: seed = {
     name: book.name || '',
     author: book.author || '',
@@ -66,15 +64,8 @@
   });
   const imgState = imageLoader.state;
 
-  // 付费/VIP 章节来自 /api/book/toc 的 is_vip / is_pay；同时为真只按 V 展示
-  let payNoticeClosed = -1;
-  $: payChapter = currentPos >= 0 ? chapters[currentPos] || null : null;
-  $: payKind = payChapter ? (payChapter.is_vip ? 'vip' : payChapter.is_pay ? 'pay' : '') : '';
-  $: showPayNotice = !!payKind && payNoticeClosed !== currentPos;
-
   let showToc = false;
   let showPanel = false;
-  let showSwitch = false;
   let showExport = false;
   let showEditor = false;
   let editorSaved = false;
@@ -82,7 +73,6 @@
   let toast = '';
   // 正文替换规则：账号设置 use_replace_rule 控制的显式开关
   let useReplaceRules = true;
-  let seenMarked = false;
 
   // 排版偏好：初始来自后端 user_settings，宽度/亮度/字形/速度仅存本机
   let font = 18;
@@ -195,7 +185,6 @@
     isExportOpen: () => showExport,
     onEscape: () => {
       if (showExport) showExport = false;
-      else if (showSwitch) showSwitch = false;
       else if (showSearch) showSearch = false;
       else if (showBookmarks) showBookmarks = false;
       else if (showJump) showJump = false;
@@ -404,15 +393,15 @@
     }
     return p;
   });
-  // 空正文不再渲染成“只有标题的空白页”：给出明确原因与可操作入口（重试/换源/下一章/目录）。
+  // 空正文不再渲染成“只有标题的空白页”：给出明确原因与可操作入口（重试/下一章/目录）。
   $: chapterEmpty = !!current && !contentError && !contentLoading && displayParas.length === 0 && isEmptyChapter(current);
   $: emptyIsVolume = chapterEmpty && isVolumeTitle(displayTitle);
   $: emptyTitle = emptyIsVolume ? '这是分卷标题' : '本章内容为空';
   $: emptyHint = emptyIsVolume
     ? '该目录项只用于分卷分组，没有正文。请跳到下一章，或从目录选择正文。'
     : current?.placeholder_suspected
-      ? '源站返回的是付费/占位内容，没有解析到正文。可以重试本章或换一个书源。'
-      : '可能是书源规则失效、源站返回占位页，或上一次抓取失败。可以重试本章、换源，或先阅读其他章节。';
+      ? '源站返回的是付费/占位内容，没有解析到正文。可以重试本章，或联系管理员重新导入这本书。'
+      : '可能是书源规则失效、源站返回占位页，或上一次抓取失败。可以重试本章，或先阅读其他章节。';
   $: dimOpacity = ((100 - brightness) / 100) * 0.82;
   $: contentStyle = isPaged && viewW > 0 && viewH > 0
     ? `width:${viewW}px;height:${viewH}px;max-width:none;margin:0;padding:0;column-width:${viewW}px;column-gap:0;column-fill:auto;font-size:${effFont}px;line-height:${effLine};font-family:${FONT_STACKS[fontFamily]}`
@@ -460,11 +449,6 @@
       pos = i;
     }
     if (!opts.initial) stats.flush();
-    // 打开本书任一章节即视为已看到最新目录，清空书架新章节角标（每次阅读会话只发一次）
-    if (!seenMarked && book.bookUrl) {
-      seenMarked = true;
-      api.markShelfSeen(book.bookUrl).catch(() => {});
-    }
     const myReq = ++reqId;
     currentPos = pos;
     // 先渲染标题与加载态，正文接口返回后再填充：慢源（1–5s）下不再是整页空白。
@@ -809,37 +793,6 @@
     stats.flush(true);
     dispatch('close');
   }
-
-  // ---- 换源 ----
-  function toggleSwitch() {
-    if (!showSwitch) {
-      showPanel = false;
-      showToc = false;
-      showBookmarks = false;
-      showSearch = false;
-      showJump = false;
-    }
-    showSwitch = !showSwitch;
-  }
-
-  function useCandidate(c) {
-    // 候选校验在子组件内完成；这里只带候选自己的地址、书源与书名/作者/封面，
-    // 旧源 seed 全部作废，避免“看似换源、实际还在旧源”。
-    const nextUrl = c.book_url || c.bookUrl || '';
-    const nextSource = c.origin || c.source_id || '';
-    auto.stop();
-    progress.flushSave();
-    stats.flush(true);
-    showSwitch = false;
-    dispatch('switch', {
-      bookUrl: nextUrl,
-      sourceId: nextSource,
-      name: c.name || '',
-      author: c.author || '',
-      coverUrl: c.cover_url || c.coverUrl || '',
-      intro: c.intro || '',
-    });
-  }
 </script>
 
 <div class="rd-root theme-{theme}">
@@ -848,16 +801,11 @@
     title={info?.name || book.name || '阅读'}
     {showToc}
     {showBookmarks}
-    {showSwitch}
-    showPayNotice={showPayNotice && !tocLoading && !tocError}
-    {payKind}
     on:back={close}
     on:toc={toggleToc}
     on:bookmarks={toggleBookmarks}
     on:export={() => (showExport = true)}
-    on:switch={toggleSwitch}
     on:settings={togglePanel}
-    on:dismiss-pay={() => (payNoticeClosed = currentPos)}
   />
 
   <ReaderContent
@@ -900,7 +848,6 @@
     currentRatio={progress.currentRatio}
     retryImage={imageLoader.retry}
     onImgError={imageLoader.markError}
-    {toggleSwitch}
     {toggleToc}
     stopAuto={auto.stop}
     {prevPage}
@@ -948,10 +895,6 @@
       editorSaved = false;
       showEditor = true;
     }}
-    on:switch={() => {
-      showPanel = false;
-      toggleSwitch();
-    }}
   />
 
   <ReaderBookmarks
@@ -981,14 +924,6 @@
     isPaged={isPaged}
     parasCount={paras.length}
     on:jump={(e) => gotoJump(e.detail)}
-  />
-
-  <ReaderSwitch
-    bind:show={showSwitch}
-    title={info?.name || seed.name || ''}
-    author={info?.author || seed.author || ''}
-    sourceId={book.sourceId}
-    on:choose={(e) => useCandidate(e.detail)}
   />
 
   {#if showExport}
