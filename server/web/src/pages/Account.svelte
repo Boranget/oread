@@ -2,6 +2,8 @@
   import { createEventDispatcher, onMount } from 'svelte';
   import { api, describeFailure, getRole, getToken, parseJwt, clearToken } from '../lib/api.js';
   import { href } from '../lib/router.js';
+  import StatsKpi from '../lib/StatsKpi.svelte';
+  import { hasReadingStats } from '../lib/statsFormat.js';
   import { THEMES, THEME_LABELS, setTheme } from '../lib/theme.js';
   import {
     FONT_OPTIONS,
@@ -49,6 +51,30 @@
   let pwBusy = false;
   let pwErr = '';
   let pwNotice = '';
+
+  // 「我的」里直接展示阅读统计；区间与统计页共用 localStorage。
+  const STATS_DAYS = [7, 30, 90];
+  let statsDays = STATS_DAYS.includes(Number(localStorage.getItem('oread_stats_days')))
+    ? Number(localStorage.getItem('oread_stats_days'))
+    : 7;
+  let statsOverview = null;
+  let statsLoading = true;
+  let statsErr = '';
+
+  async function loadStats() {
+    statsLoading = true;
+    statsErr = '';
+    try {
+      statsOverview = await api.statsOverview(statsDays);
+    } catch (e) {
+      statsErr = describeFailure(e, '读取阅读统计');
+      statsOverview = null;
+    } finally {
+      statsLoading = false;
+    }
+  }
+
+  onMount(loadStats);
 
   function roleText(r) {
     if (r === 'admin') return '管理员';
@@ -209,25 +235,43 @@
   {#if loading}<p class="loading">读取设置…</p>{/if}
 
   <div class="settings-wrap">
-  <div class="card quick-card" class:solo={!isRealAdmin}>
+  <div class="card quick-card stats-card">
     <div class="row">
       <div>
         <b>阅读统计</b>
-        <div class="muted small">阅读时长、连续天数与单本完成度</div>
+        <div class="muted small">最近 {statsDays} 天 · 按账号统计</div>
       </div>
       <div class="spacer"></div>
-      <a class="ghost-link" href={href('/stats')}>查看统计</a>
+      <a class="ghost-link" href={href('/stats')}>完整统计</a>
     </div>
+    {#if statsErr}
+      <p class="stats-note err-text">
+        {statsErr}
+        <button class="ghost mini" on:click={loadStats}>重试</button>
+      </p>
+    {:else if statsLoading && !statsOverview}
+      <p class="stats-note muted">读取中…</p>
+    {:else if !hasReadingStats(statsOverview)}
+      <p class="stats-note muted">还没有阅读记录，打开一本书读一会儿就会出现在这里。</p>
+    {:else}
+      <StatsKpi overview={statsOverview} days={statsDays} compact />
+    {/if}
   </div>
 
-  {#if isRealAdmin}
-    <div class="card quick-card">
-      <div class="row">
+  <div class="card">
+    <h3>账户</h3>
+    <div class="account-head">
+      <span class="muted">当前账号</span>
+      <b>{accountName || '未记录'}</b>
+      <span class="badge">{roleText(accountRole)}</span>
+    </div>
+
+    {#if isRealAdmin}
+      <div class="view-row">
         <div>
           <b>管理视图</b>
           <div class="muted small">关闭后界面与普通读者一致，仅保留此开关；服务端权限不变。</div>
         </div>
-        <div class="spacer"></div>
         <label class="view-switch">
           <input
             type="checkbox"
@@ -237,16 +281,7 @@
           <span>{adminView ? '已开启' : '已关闭'}</span>
         </label>
       </div>
-    </div>
-  {/if}
-
-  <div class="card">
-    <h3>账户</h3>
-    <div class="account-head">
-      <span class="muted">当前账号</span>
-      <b>{accountName || '未记录'}</b>
-      <span class="badge">{roleText(accountRole)}</span>
-    </div>
+    {/if}
 
     {#if accountRole === 'admin'}
       <div class="warn-box">
@@ -367,7 +402,23 @@
   .settings-wrap { display: grid; gap: 14px; }
   .settings-wrap h3 { margin-bottom: 12px; }
   .quick-card .row { gap: 12px; }
-  .quick-card.solo { grid-column: 1 / -1; }
+  .stats-card { grid-column: 1 / -1; }
+  .stats-note { margin: 10px 0 0; font-size: 13px; line-height: 1.5; }
+  .err-text { color: #b3261e; }
+  .stats-note .mini { margin-left: 6px; }
+  .quick-card :global(.kpi-grid) { margin-top: 10px; }
+  .view-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 12px 0;
+    margin: 4px 0 8px;
+    border-top: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+  }
+  .view-row > div:first-child { flex: 1; min-width: 200px; }
+  .view-row .small { font-size: 12px; margin-top: 2px; }
   .quick-card .small { font-size: 12px; margin-top: 2px; }
   .ghost-link {
     display: inline-flex;

@@ -5,6 +5,7 @@
   import BookEditor from '../lib/BookEditor.svelte';
   import BookCover from '../lib/BookCover.svelte';
   import ExportDialog from '../lib/ExportDialog.svelte';
+  import BackLink from '../lib/BackLink.svelte';
 
   export let role = 'user';
 
@@ -132,9 +133,9 @@
 </script>
 
 <div class="page-head">
+  <BackLink to={isReadonly ? '/shelf' : '/library'} label={isReadonly ? '书架' : '图书馆'} />
   <h2>书籍详情</h2>
   <div class="page-actions">
-    <a class="ghost-link" href={href(isReadonly ? '/shelf' : '/library')}>{isReadonly ? '返回书架' : '返回图书馆'}</a>
     <button class="ghost" on:click={load} disabled={loading}>{loading ? '读取中…' : '刷新'}</button>
   </div>
 </div>
@@ -305,16 +306,6 @@
 {/if}
 
 <style>
-  .ghost-link {
-    display: inline-flex;
-    align-items: center;
-    padding: 8px 14px;
-    border: 1px solid var(--accent);
-    border-radius: 8px;
-    color: var(--accent);
-    text-decoration: none;
-    font-size: 14px;
-  }
   .hero { display: flex; gap: 18px; align-items: flex-start; margin-bottom: 14px; }
   .cover-wrap {
     position: relative;

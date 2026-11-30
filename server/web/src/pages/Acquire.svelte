@@ -1,7 +1,8 @@
 <script>
   import { createEventDispatcher, onMount } from 'svelte';
   import { api } from '../lib/api.js';
-  import { route, navigate, href, buildPath } from '../lib/router.js';
+  import { route, navigate, buildPath } from '../lib/router.js';
+  import BackLink from '../lib/BackLink.svelte';
   import { searchJobs } from '../lib/searchJobsStore.js';
   import LocalImport from '../lib/LocalImport.svelte';
 
@@ -99,10 +100,10 @@
 </script>
 
 <div class="page-head">
+  <BackLink to="/library" label="图书馆" />
   <h2>入馆</h2>
   <span class="page-count">图书馆 · 仅管理员</span>
   <div class="page-actions">
-    <a class="ghost-link" href={href('/library')}>返回图书馆</a>
     {#if tab === 'overview'}
       <button class="ghost" on:click={loadStats} disabled={statsLoading}>{statsLoading ? '读取中…' : '刷新'}</button>
     {/if}
@@ -112,7 +113,7 @@
 {#if !isAdmin}
   <div class="card">
     <p class="err">入馆、书源与馆藏维护需要管理员权限。</p>
-    <a class="ghost-link" href={href('/library')}>返回图书馆</a>
+    <BackLink to="/library" label="图书馆" />
   </div>
 {:else}
   <div class="seg acquire-tabs">

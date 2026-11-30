@@ -2,6 +2,7 @@
   import { createEventDispatcher, onMount } from 'svelte';
   import { api } from '../../lib/api.js';
   import { route, navigate, href, buildPath } from '../../lib/router.js';
+  import BackLink from '../../lib/BackLink.svelte';
   import { searchJobs } from '../../lib/searchJobsStore.js';
   import SystemHealth from './SystemHealth.svelte';
 
@@ -79,10 +80,10 @@
 </script>
 
 <div class="page-head">
+  <BackLink to="/library" label="图书馆" />
   <h2>管理</h2>
   <span class="page-count">仅管理员</span>
   <div class="page-actions">
-    <a class="ghost-link" href={href('/library')}>返回图书馆</a>
     {#if tab === 'overview'}
       <button class="ghost" on:click={loadOverview} disabled={overviewLoading}>{overviewLoading ? '读取中…' : '刷新'}</button>
     {/if}
@@ -92,7 +93,7 @@
 {#if !isAdmin}
   <div class="card">
     <p class="err">需要管理员权限。</p>
-    <a class="ghost-link" href={href('/shelf')}>返回书架</a>
+    <BackLink to="/shelf" label="书架" />
   </div>
 {:else}
   <div class="seg admin-tabs">
@@ -154,13 +155,6 @@
         </div>
       {/if}
 
-      <div class="card">
-        <h3>系统入口</h3>
-        <div class="quick-links">
-          <button class="ghost" on:click={() => setTab('users')}>用户</button>
-        </div>
-      </div>
-
       <div style="margin-top:12px">
         <SystemHealth />
       </div>
@@ -183,16 +177,6 @@
 {/if}
 
 <style>
-  .ghost-link {
-    display: inline-flex;
-    align-items: center;
-    padding: 8px 14px;
-    border: 1px solid var(--accent);
-    border-radius: 8px;
-    color: var(--accent);
-    text-decoration: none;
-    font-size: 14px;
-  }
   .admin-tabs { overflow-x: auto; }
   .admin-tabs button { white-space: nowrap; }
   .tab-badge {
@@ -219,7 +203,6 @@
   .mini-stats a:hover { border-color: var(--accent); }
   .mini-stats b { font-size: 18px; font-variant-numeric: tabular-nums; }
   .mini-stats span { font-size: 12px; color: var(--muted); }
-  .quick-links { display: flex; gap: 8px; flex-wrap: wrap; }
   .more { font-size: 12px; color: var(--accent); text-decoration: none; }
   .small { font-size: 12px; }
 </style>

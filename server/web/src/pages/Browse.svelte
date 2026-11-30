@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { api } from '../lib/api.js';
   import { href, buildPath } from '../lib/router.js';
+  import BackLink from '../lib/BackLink.svelte';
 
   const DIMS = [
     { key: 'author', label: '作者', facet: 'authors' },
@@ -45,10 +46,10 @@
 </script>
 
 <div class="page-head">
+  <BackLink to="/library" label="图书馆" />
   <h2>浏览维度</h2>
   <span class="page-count">{values.length} 个{current.label}</span>
   <div class="page-actions">
-    <a class="ghost-link" href={href('/library')}>返回图书馆</a>
     <button class="ghost" on:click={load} disabled={loading}>{loading ? '读取中…' : '刷新'}</button>
   </div>
 </div>
@@ -93,16 +94,6 @@
 {/if}
 
 <style>
-  .ghost-link {
-    display: inline-flex;
-    align-items: center;
-    padding: 8px 14px;
-    border: 1px solid var(--accent);
-    border-radius: 8px;
-    color: var(--accent);
-    text-decoration: none;
-    font-size: 14px;
-  }
   .dim-tabs { overflow-x: auto; }
   .dim-tabs button { white-space: nowrap; }
   .summary { margin: 0 0 10px; font-size: 12px; }

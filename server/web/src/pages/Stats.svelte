@@ -2,6 +2,9 @@
   import { onMount } from 'svelte';
   import { api } from '../lib/api.js';
   import { navigate } from '../lib/router.js';
+  import BackLink from '../lib/BackLink.svelte';
+  import StatsKpi from '../lib/StatsKpi.svelte';
+  import { fmtDuration, hasReadingStats } from '../lib/statsFormat.js';
 
   export let role = 'user';
   $: isReadonly = role === 'readonly';
@@ -66,8 +69,7 @@
 
   $: maxSec = Math.max(1, ...axis.map((a) => a.seconds));
   $: books = (overview && overview.books) || [];
-  $: hasData = !!overview && ((overview.daily && overview.daily.length > 0) || books.length > 0 || overview.total_seconds > 0);
-  $: rangeSeconds = (overview && overview.total_seconds) || 0;
+  $: hasData = hasReadingStats(overview);
 
   function barHeight(sec) {
     return sec > 0 ? Math.max(3, Math.round((sec / maxSec) * 100)) + '%' : '0%';
@@ -78,28 +80,13 @@
     return i === 0 || i === axis.length - 1 || i % Math.ceil(days / 7) === 0;
   }
 
-  function fmtDuration(sec) {
-    const s = Math.max(0, Number(sec) || 0);
-    if (s < 60) return s ? `${s} 秒` : '0';
-    const min = Math.round(s / 60);
-    if (min < 60) return `${min} 分钟`;
-    const h = Math.floor(min / 60);
-    const m = min % 60;
-    return m ? `${h} 小时 ${m} 分` : `${h} 小时`;
-  }
-
-  function fmtChars(n) {
-    const v = Math.max(0, Number(n) || 0);
-    if (v >= 10000) return (v / 10000).toFixed(1) + ' 万字';
-    return v.toLocaleString('zh-CN') + ' 字';
-  }
-
   function pct(n) {
     return Math.min(100, Math.max(0, Number(n) || 0));
   }
 </script>
 
 <div class="page-head">
+  <BackLink to="/me" label="我的" />
   <h2>阅读统计</h2>
   <div class="page-actions">
     <button class="ghost" on:click={load} disabled={loading}>{loading ? '读取中…' : '刷新'}</button>
@@ -135,28 +122,7 @@
     </button>
   </div>
 {:else}
-  <div class="kpi-grid">
-    <div class="card kpi">
-      <div class="kpi-label">阅读时长</div>
-      <div class="kpi-num">{fmtDuration(rangeSeconds)}</div>
-      <div class="muted tiny-note">最近 {days} 天</div>
-    </div>
-    <div class="card kpi">
-      <div class="kpi-label">阅读字数</div>
-      <div class="kpi-num">{fmtChars(overview.total_chars)}</div>
-      <div class="muted tiny-note">最近 {days} 天</div>
-    </div>
-    <div class="card kpi">
-      <div class="kpi-label">连续阅读</div>
-      <div class="kpi-num">{overview.streak_days || 0} 天</div>
-      <div class="muted tiny-note">最长 {overview.longest_streak_days || 0} 天</div>
-    </div>
-    <div class="card kpi">
-      <div class="kpi-label">今日阅读</div>
-      <div class="kpi-num">{fmtDuration(overview.today_seconds)}</div>
-      <div class="muted tiny-note">按本机日期统计</div>
-    </div>
-  </div>
+  <StatsKpi {overview} {days} />
 
   <div class="card chart-card">
     <div class="row" style="margin-bottom:6px">
@@ -209,16 +175,7 @@
 {/if}
 
 <style>
-  .kpi-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-    gap: 12px;
-    margin-bottom: 12px;
-  }
-  .kpi { padding: 14px 16px; }
   .seg button { white-space: nowrap; padding: 8px 14px; }
-  .kpi-label { font-size: 12px; color: var(--muted); }
-  .kpi-num { font-size: 26px; font-weight: 700; line-height: 1.3; margin: 2px 0; }
   .chart-card { margin-bottom: 12px; }
   .chart {
     display: flex;
