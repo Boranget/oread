@@ -74,7 +74,7 @@ Authorization: Bearer <jwt>
 
 | HTTP | 触发条件（源码依据） |
 |---|---|
-| 400 | 业务参数错误、书源 JSON 反序列化失败、`url or urls required`、`book_id or book_ids required`、`group name required`、上游抓取/解析失败（`anyhow` 被映射为 400，文案前缀 `internal:`） |
+| 400 | 业务参数错误、书源 JSON 反序列化失败、`url or urls required`、`book_id or book_ids required`、上游抓取/解析失败（`anyhow` 被映射为 400，文案前缀 `internal:`） |
 | 401 | 无 Bearer、JWT 无效/过期（`{"error":"unauthorized"}` 或 `{"error":"jwt: ..."}`） |
 | 403 | 非 admin 调用管理员接口（`{"error":"forbidden"}`） |
 | 404 | 书源不存在（`source not found`）、`GET /api/sources/detail` 找不到 |
@@ -181,7 +181,7 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
 
 - `bookshelf.book_id` 与 `reading_progress.book_id`、`book_stats.book_id`、`book_meta.book_url` 是同一个值（书籍 URL）。
 - 书架列表用 `LEFT JOIN book_meta` 与 `LEFT JOIN reading_progress` 组合展示，因此即使 `book_meta` 不存在也能返回，但 `total_chapter_num` 为 0、`reading_progress` 为 0（[bookshelf.rs](../server/src/routes/bookshelf.rs#L84-L101)）。
-- 分组有两个来源：`bookshelf."group"` 与 `book_meta."group"`；读取用 `COALESCE(bs."group", bm."group")`（书架优先）。写入 `POST /api/bookshelf`、`POST /api/bookshelf/group` 时会尽量同步两表。
+- 书架不再有分组：`bookshelf` 只记录借阅关系与展示摘要，个人阅读状态在 `reading_status`。
 - `book_meta` 是按 `book_url` 的唯一缓存；`GET /api/book/info`、`POST /api/bookshelf` 会 upsert。
 
 ### 2.7 书源 JSON 的命名映射与 通用书源格式
@@ -1462,8 +1462,8 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
 - 错误：缺参 → 400 纯文本；`404 source not found`（在全部书源中找，含 disabled）；上游抓取/规则失败 → `400 internal: ...`；`401`。
 - 行为：
   - 书源没有 `ruleBookInfo` 时**不报错**，直接返回只填了 `book_url`/`origin`/`origin_name` 的对象（`web_book::book_info` 立即返回）。
-  - 成功后 upsert `book_meta`（`ON CONFLICT(book_url)` 更新解析字段），但 `can_update` 会被写成 `false`，`group` 会被写成 `null`——即**可能清空已有分组**（[books.rs](../server/src/routes/books.rs#L333-L383)、[entities.rs](../server/crates/rule-core/src/entities.rs#L221-L284)）。这是当前实际行为，见 TODO。
-  - `POST /api/bookshelf` 之后调本接口可覆盖书架展示数据；前端若先加书架再取详情，注意分组可能丢失。
+  - 成功后 upsert `book_meta`（`ON CONFLICT(book_url)` 更新解析字段），`can_update` 会被写成 `false`；书架展示字段不会被清空。
+  - `POST /api/bookshelf` 之后调本接口可覆盖书架展示数据。
 
 ### 6.2 `GET /api/book/toc`
 
@@ -1546,7 +1546,7 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
   - 未命中：读取 `library_books.toc_url`（若有）作为目录页，解析 `ruleToc`；支持 `nextTocUrl`，最多 10 页。
   - **回源失败兜底**：抓取失败但库中仍有旧目录时，直接返回旧目录并记 warning；完全无缓存才把原错误返回前端。
   - 落库策略：在单事务内先 `DELETE FROM library_chapters WHERE book_url=?` 再逐条插入（整本替换），失败不会留下半份目录。若解析结果为 0 章，会保存 0 行，下次仍会重新抓取。
-  - **缓存按 `book_url` 而非 `source` 或 `origin`**：换源后同一 `book_url` 会返回旧源目录；不同书源的同名 URL 也会串数据。见 TODO。
+  - **缓存按 `book_url` 而非 `source` 或 `origin`**：不同书源下的同名 URL 会共用同一份目录缓存。
   - `chapter_index` 使用返回数组下标（`index`），见 2.2。
   - **新字段来源**：`is_volume` / `is_vip` / `update_time` 由 `ruleToc.isVolume` / `isVip` / `updateTime` 解析；`update_time` 原样保存，**不保证是标准时间格式**，前端不要直接当时间戳解析。
   - **分卷 URL 生成**：`is_volume = true` 的行，`url` 固定为 `volume:{book_url}#{index}`；普通章节若站点给出的 URL 为空，则拼 `{book_url}{index}`。前者**只作主键/分组用途**，不能抓正文（见上方警告）。
@@ -1673,31 +1673,6 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
   - `size_bytes` 用 `content.len()`（UTF-8 字节数）近似。
   - 若书源 `ruleContent` 使用了 `@js:` 且调用了不支持的内置（`java.ajax`/`post`/`getCookie`/`webView*` 等），规则求值抛错，本章抓取失败，返回 `400 internal: ...`；不再像旧版那样返回空正文。
   - `java.getElements`/`getString`/`getStringList` 在正文规则中可用，但只支持**字面量选择器**，且只作用于当前页 HTML；上限与失败语义见 2.7。JS 超过 `JS_TIMEOUT_MS`（默认 3000ms）预算同样会导致本章抓取失败。
-
-### 6.5 `POST /api/book/switch-source`
-
-- 鉴权：登录
-- 请求体（**JSON，不是 query**）：
-
-| 字段 | 类型 | 必填 | 说明 |
-|---|---|---|---|
-| `name` | string | 是 | 书名（用于搜索） |
-| `author` | string | 否 | 作者；提供时要求候选作者完全相等（小写后） |
-| `exclude_source` | string | 否 | 排除的书源 ID |
-
-示例（伪造值）：
-
-```json
-{ "name": "示例小说", "author": "张三", "exclude_source": "https://old.example" }
-```
-
-- 成功 `200`：`SearchBook[]`（同 5.1），**只返回候选，不自动切换**。
-- 错误：缺 `name` 或 JSON 非法 → 422/400（Axum 纯文本）；`401`；无 `source not found` 之类错误。
-- 行为：
-  - 用 `name` 在所有书源搜索**第 1 页**（同 `/api/search` 的源条件、去重、排序）。
-  - 过滤：候选书名小写后 `== name` 或 `contains(name)`；作者有值时要求 `== author`；`exclude_source` 精确排除 `origin`（[books.rs](../server/src/routes/books.rs#L307-L329)）。
-  - 单源失败静默忽略。
-  - 不存在分页；候选数量受各源首页限制。
 
 ### 6.6 书签：`GET/POST /api/bookmarks`、`DELETE /api/bookmarks/delete`
 
@@ -2752,7 +2727,6 @@ OPF 改名为 `OEBPS/content.opf` 并重写 `container.xml`。只重写 OPF mani
 | 参数 | 类型 | 必填 | 说明 |
 |---|---|---|---|
 | `status` | string | 否 | `all`（默认）/ `none` 或 `unread`（未读：无状态或历史 `want`）/ `want`（兼容保留，UI 不再提供）/ `reading` / `finished` |
-| `group` | string | 否 | `all`（默认）/ `ungrouped` / 分组名（精确匹配） |
 | `shelf` | string | 否 | `1` / `true` / `yes` 只看书架内的书 |
 | `author` / `series` / `tag` / `publisher` / `language` | string | 否 | 精确匹配；`tag` 走 `library_tags` |
 | `q` | string | 否 | 模糊搜索书名、作者、系列、标签（`LIKE`，`%`/`_` 已转义） |
@@ -2760,14 +2734,13 @@ OPF 改名为 `OEBPS/content.opf` 并重写 `container.xml`。只重写 OPF mani
 | `page` | integer | 否 | 从 1 开始，默认 1 |
 | `limit` | integer | 否 | 默认 24，范围 1–200 |
 
-成功 `200`：`{ok, items[], total, page, pages, limit, sort, status, group}`。
+成功 `200`：`{ok, items[], total, page, pages, limit, sort, status}`。
 
 `items[]` 每行包含馆藏元数据（`book_url/name/author/cover_url/language/publisher/pubdate/series_name/series_index/total_chapter_num/cached_chapters/collected_at/kind/book_source_type/tags`）与个人覆盖层：
 
 | 字段 | 类型 | 可空 | 说明 |
 |---|---|---|---|
 | `status` | string | 否 | `want` / `reading` / `finished`，未标记为空串 |
-| `group` | string | 否 | 分组名，未分组为空串 |
 | `on_shelf` | boolean | 否 | 是否在书架 |
 | `added_at` | string | 是 | 加入书架时间 |
 | `chapter_index` | integer | 否 | 当前章下标，无进度为 0 |
@@ -2796,7 +2769,7 @@ OPF 改名为 `OEBPS/content.opf` 并重写 `container.xml`。只重写 OPF mani
     "collected_at": 1700000000000, "total_chapter_num": 120,
     "cached_chapters": 120, "content_bytes": 123456, "image_bytes": 0,
     "tags": ["..."], "identifiers": [{ "scheme": "isbn", "value": "..." }],
-    "status": "reading", "group": "", "on_shelf": true, "added_at": "...",
+    "status": "reading", "on_shelf": true, "added_at": "...",
     "chapter_index": 3, "position": 0.42, "total_chapters": 120,
     "reading_progress": 2.85, "last_read_at": "...",
     "toc": [{ "url": "...", "title": "...", "index": 0 }]
@@ -2834,7 +2807,7 @@ OPF 改名为 `OEBPS/content.opf` 并重写 `container.xml`。只重写 OPF mani
 成功 `200`：`{ok, updated, status}`。`updated` 为提交的有效 ID 数（不清除是否存在）。
 错误：无有效 ID → `400`；`status` 非法 → `400`；`401`。
 
-- 阅读进度写入（7.10）会自动推进状态：无记录 → `reading`；`want` → `reading`；
+- 阅读进度写入（7.5）会自动推进状态：无记录 → `reading`；`want` → `reading`；
   `finished` 不回退。手动清除状态后再次阅读会重新进入 `reading`。
 
 ### 6.13 OPDS 1.2 目录（`/opds*`）
@@ -2907,8 +2880,7 @@ Cookie、本地 BLOB 优先、墨水屏可转码）。相对封面地址按 `boo
 
 | 参数 | 类型 | 必填 | 说明 |
 |---|---|---|---|
-| `group` | string | 否 | 精确匹配分组；空串视为未传（返回全部） |
-| `book_id` | string | 否 | **当前被忽略**（`let _ = q.book_id;`），见 TODO |
+| `book_id` | string | 否 | 精确筛选单本；缺省/空白返回全部 |
 
 - 成功 `200`：`BookshelfItem[]`
 
@@ -2919,7 +2891,6 @@ Cookie、本地 BLOB 优先、墨水屏可转码）。相对封面地址按 `boo
 | `author` | string | 是 | 优先 `book_meta.author`，否则 `bookshelf.author` |
 | `cover` | string | 是 | 优先 `book_meta.cover_url`，否则 `bookshelf.cover` |
 | `source_id` | string | 是 | 加架时记录的书源 ID |
-| `group` | string | 是 | `COALESCE(bookshelf.group, book_meta.group)` |
 | `chapter_index` | integer | 否 | 最近章节下标；无进度为 0 |
 | `position` | number | 否 | 章内位置 0..1；无进度为 0 |
 | `total_chapter_num` | integer | 否 | 优先 `book_meta.total_chapter_num`，为 0 时回退 `book_stats.total_chapters`，都无则 0 |
@@ -2937,7 +2908,6 @@ Cookie、本地 BLOB 优先、墨水屏可转码）。相对封面地址按 `boo
     "author": "张三",
     "cover": "https://example.com/cover/123.jpg",
     "source_id": "https://example.com",
-    "group": "默认",
     "chapter_index": 12,
     "position": 0.6,
     "total_chapter_num": 300,
@@ -2950,8 +2920,7 @@ Cookie、本地 BLOB 优先、墨水屏可转码）。相对封面地址按 `boo
 
 - 错误：`401`；`500`。
 - 行为：
-  - 排序：`COALESCE(reading_progress.updated_at, bookshelf.added_at) DESC`（最近读/最近加在前），**没有置顶、没有自定义排序**（[bookshelf.rs](../server/src/routes/bookshelf.rs#L76-L103)）。
-  - 分组筛选用 `COALESCE(bs.group, bm.group) = ?`，因此只在 `book_meta` 上设置了分组的书也能按该分组命中。
+  - 排序：`COALESCE(reading_progress.updated_at, bookshelf.added_at) DESC`（最近读/最近加在前），**没有置顶、没有自定义排序**（[bookshelf.rs](../server/src/routes/bookshelf.rs#L53-L69)）。
   - `total_chapter_num` 只有调用过 `/api/book/info` 或进度上报后才会被写入，刚加架的书通常为 0。
   - 不返回 `can_update`、最新章节、自定义封面/简介等字段（已记入 TODO）。
 
@@ -2964,19 +2933,17 @@ Cookie、本地 BLOB 优先、墨水屏可转码）。相对封面地址按 `boo
 |---|---|---|---|
 | `book_id` | string | 是 | 书籍 URL |
 | `source_id` | string | 否 | 书源 ID |
-| `name` | string | 否 | 书名，写入 `bookshelf.title`（该列 NOT NULL，但缺失时会被拒绝） |
+| `name` | string | 否 | 书名，写入 `bookshelf.title`；缺省时用 `book_id` 兜底（该列 NOT NULL） |
 | `author` | string | 否 | 作者 |
 | `cover` | string | 否 | 封面 |
-| `group` | string | 否 | 分组 |
 
-- 注意：`bookshelf.title` 是 `NOT NULL` 且无默认值。首次插入若缺 `name`，SQLite 会报 500（`NOT NULL constraint failed`）。**首次加架必须传 `name`**。
 - 成功 `200`：`{"ok": true}`
-- 错误：缺 `book_id`/`name`（首次）→ 500 DB 错误；`401`；`500`。
+- 错误：缺 `book_id` → 400/422；`401`；`500`。
 - 行为：
-  - 按 `book_id` upsert；**冲突时只更新 `group`**（`COALESCE(excluded.group, 现有 group)`），`title/author/cover/source_id` 不会被新值覆盖（[bookshelf.rs](../server/src/routes/bookshelf.rs#L105-L141)）。
-  - 同时 upsert `book_meta`，用 `COALESCE` 填充 `name/author/cover_url/group`，不覆盖已有值。
+  - 按 `book_id` 插入；**已存在则不做任何修改**（`ON CONFLICT DO NOTHING`），重复加架安全。
+  - 同时 upsert `book_meta`，用 `COALESCE` 填充 `name/author/cover_url`，不覆盖已有值。
   - 不创建 `reading_progress` 记录。
-  - 不存在“阅读时自动加入”的独立开关；前端打开阅读器自行调用本接口（现有 `Reader.svelte` 即如此）。
+  - 前端打开阅读器时自行调用本接口。
 
 ### 7.3 `DELETE /api/bookshelf`
 
@@ -2986,128 +2953,7 @@ Cookie、本地 BLOB 优先、墨水屏可转码）。相对封面地址按 `boo
 - 错误：缺参 → 400 纯文本；`401`；`500`。
 - 行为：只删 `bookshelf` 行，**不删** `book_meta`、`reading_progress`、`book_stats`、正文缓存；删不存在的书也返回 `ok:true`。
 
-### 7.4 `POST /api/bookshelf/group`
-
-- 鉴权：登录
-- 请求体：
-
-| 字段 | 类型 | 必填 | 说明 |
-|---|---|---|---|
-| `book_id` | string | 否（与 `book_ids` 至少一个） | 单本 |
-| `book_ids` | string[] | 否（与 `book_id` 至少一个） | 批量 |
-| `group` | string | 否 | 目标分组；缺省/空串/空白 → 移出分组（写 `NULL`） |
-
-- 成功 `200`：`{"ok": true, "updated": 2}`
-- 错误：两个 ID 字段都空 → `400 {"error":"book_id or book_ids required"}`；`401`；`500`。
-- 行为：
-  - 逐本更新 `bookshelf.group` 与 `book_meta.group`；`updated` 是**请求 ID 数**，不校验是否真的存在（可能大于实际行数）。
-  - 非事务；重复 ID 会重复更新。
-  - 不校验分组是否存在于 `book_groups`。
-
-### 7.5 `GET /api/bookshelf/stats`
-
-- 鉴权：登录
-- 参数：无
-- 成功 `200`：
-
-```json
-{
-  "streak_days": 3,
-  "longest_streak_days": 9,
-  "today_seconds": 1260,
-  "books": [
-    {
-      "book_id": "https://example.com/book/123",
-      "name": "示例小说",
-      "total_chapters": 300,
-      "read_chapters": 13,
-      "completion": 4.33,
-      "last_read_at": "2026-11-02 11:30:00"
-    }
-  ]
-}
-```
-
-| 字段 | 类型 | 可空 | 说明 |
-|---|---|---|---|
-| `streak_days` | integer | 否 | 当前连续天数；`last_day` 不是今天/昨天则 0 |
-| `longest_streak_days` | integer | 否 | 历史最长 |
-| `today_seconds` | integer | 否 | 今日阅读秒数（本地日期） |
-| `books` | object[] | 否 | `book_stats` 按 `last_read_at DESC` 取前 50 |
-| `books[].book_id` | string | 否 | 书籍 URL |
-| `books[].name` | string | 是 | 可能 null；缺失时服务端用馆藏书名回填 |
-| `books[].total_chapters` | integer | 否 | 0 表示未知 |
-| `books[].read_chapters` | integer | 否 | 已读章节数（可能大于总章节数） |
-| `books[].completion` | number | 否 | 0..100，`read/total`；total=0 时 0 |
-| `books[].last_read_at` | string | 否 | UTC 时间字符串 |
-
-- 错误：`401`；`500`。
-- 行为：只读聚合，供书架页内联展示；数据源是 `reading_streak` / `reading_stats` / `book_stats`（[bookshelf.rs](../server/src/routes/bookshelf.rs#L188-L244)）。不返回阅读时长（`book_stats` 没有 seconds 列）。
-
-### 7.6 `GET /api/bookshelf/groups`
-
-- 鉴权：登录
-- 参数：无
-- 成功 `200`：数组，按 `order, id` 升序：
-
-```json
-[
-  {
-    "group_id": 1,
-    "group_name": "默认",
-    "cover": null,
-    "order": 0,
-    "book_sort": 0,
-    "enable_refresh": true,
-    "show": true
-  }
-]
-```
-
-| 字段 | 类型 | 可空 | 说明 |
-|---|---|---|---|
-| `group_id` | integer | 否 | 分组 id |
-| `group_name` | string | 否 | DB `name`（NOT NULL） |
-| `cover` | string | 是 | 分组封面（可用 `POST /api/bookshelf/groups` 写入） |
-| `order` | integer | 否 | 分组排序 |
-| `book_sort` | integer | 否 | 组内排序方式（语义未定义） |
-| `enable_refresh` | boolean | 否 | 当前无写入接口 |
-| `show` | boolean | 否 | 是否展示（可用 `POST /api/bookshelf/groups` 写入） |
-
-- 错误：`401`；`500`。
-- 行为：`SELECT id,name,cover,order,book_sort,enable_refresh,show,order`（`order` 查了两次但只输出一次）。
-
-### 7.7 `POST /api/bookshelf/groups`
-
-- 鉴权：登录
-- 验证状态：**仅单测**（`cover`/`show` 的 `COALESCE` 局部更新有单测）；**该接口无 HTTP 冒烟证据**。
-- 请求体：
-
-| 字段 | 类型 | 必填 | 说明 |
-|---|---|---|---|
-| `id` | integer | 否 | 有值 = 更新；无值 = 新增 |
-| `name` | string | 新增时必填 | 分组名 |
-| `order` | integer | 否 | 排序，新增默认 0；更新时未传保持原值 |
-| `book_sort` | integer | 否 | 组内排序，新增默认 0；更新时未传保持原值 |
-| `cover` | string | 否 | 分组封面；更新时未传/空串保持原值，传非空覆盖 |
-| `show` | boolean | 否 | 是否展示；新增默认 `true`，更新时未传保持原值 |
-
-- 成功 `200`：`{"ok": true, "id": 3}`
-- 错误：新增但 `name` 为空 → `400 {"error":"group name required"}`；更新时 `id` 不存在 → 仍返回 `ok:true`（更新 0 行）；`401`；`500`。
-- 行为：
-  - 更新全部用 `COALESCE(?, 原值)`：请求里没给的字段保持原值；`name`/`cover` 空串被当作“不更新”，不会清空。
-  - **仍不能更新** `enable_refresh`（请求结构里没有该字段）。
-  - 不校验重名；允许同名分组。
-
-### 7.8 `DELETE /api/bookshelf/groups` 与 `DELETE /api/bookshelf/groups/delete`
-
-- 鉴权：登录
-- 查询参数：`id`（integer，必填）
-- 成功 `200`：`{"ok": true}`
-- 错误：缺参/类型不符 → 400 纯文本；`401`；`500`。
-- 行为：**两个路径同一个 handler**（别名）。只删 `book_groups` 行，**不清空**书籍的 `group` 字段（Legado 行为，[bookshelf.rs](../server/src/routes/bookshelf.rs#L313-L325)）。删除不存在的 id 仍返回 `ok:true`。
-
-### 7.9 `GET /api/bookshelf/progress`
+### 7.4 `GET /api/bookshelf/progress`
 
 - 鉴权：登录
 - 查询参数：`book_id`（string，必填）
@@ -3142,7 +2988,7 @@ Cookie、本地 BLOB 优先、墨水屏可转码）。相对封面地址按 `boo
 - 错误：缺参 → 400 纯文本；`401`；`500`。
 - 行为：`percent` 恒在 `0..100`（服务端钳制），`chapter_index > total_chapters` 也不会超过 100。
 
-### 7.10 `POST /api/bookshelf/progress`
+### 7.5 `POST /api/bookshelf/progress`
 
 - 鉴权：登录
 - 请求体：
@@ -3170,22 +3016,19 @@ Cookie、本地 BLOB 优先、墨水屏可转码）。相对封面地址按 `boo
   - 若 `book_meta` 不存在，`total_chapters` 取 0，`book_stats` 仍会写入。
   - 非事务，两次 upsert 之间失败可能只写进度不写统计。
 
-### 7.11 `POST /api/bookshelf/batch`
+### 7.6 `POST /api/bookshelf/batch`
 
 - 鉴权：登录
-- 验证状态：**已验证**（回归报告 `report-20261103-1108.md` B6，4/4）：`set_group updated=2 failed=1`，不存在项 `ok=false`「不在书架」；`remove_group`/`remove` 均逐项返回；非法 action/空 ids 400。
 - 请求体（**JSON**）：
 
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
-| `action` | string | 是 | `set_group` / `remove_group` / `remove`；大小写不敏感，前后空白被裁剪 |
 | `book_ids` | string[] | 是 | 书籍 URL 列表；逐项 `trim`、去空、去重（重复项静默丢弃） |
-| `group` | string | 否 | 仅 `set_group` 使用；缺省/空串/全空白 → 移出分组（写 `NULL`） |
 
 - 示例（伪造值）：
 
 ```json
-{ "action": "set_group", "book_ids": ["https://example.com/book/123", "https://example.com/book/456"], "group": "在追" }
+{ "book_ids": ["https://example.com/book/123", "https://example.com/book/456"] }
 ```
 
 - 成功 `200`：
@@ -3193,13 +3036,11 @@ Cookie、本地 BLOB 优先、墨水屏可转码）。相对封面地址按 `boo
 ```json
 {
   "ok": true,
-  "action": "set_group",
-  "group": "在追",
-  "updated": 1,
-  "failed": 1,
+  "updated": 2,
+  "failed": 0,
   "results": [
     { "book_id": "https://example.com/book/123", "ok": true, "error": null },
-    { "book_id": "https://example.com/book/456", "ok": false, "error": "书籍不在书架" }
+    { "book_id": "https://example.com/book/456", "ok": true, "error": null }
   ]
 }
 ```
@@ -3207,8 +3048,6 @@ Cookie、本地 BLOB 优先、墨水屏可转码）。相对封面地址按 `boo
 | 字段 | 类型 | 可空 | 说明 |
 |---|---|---|---|
 | `ok` | boolean | 否 | 恒 true |
-| `action` | string | 否 | 归一化后的动作（`add_group` 会变成 `set_group`） |
-| `group` | string | 是 | 生效的分组：`remove_group` 强制 `null`；`set_group` 空/空白 → `null`；`remove` 原样透传请求里的 `group`（通常不传） |
 | `updated` | integer | 否 | 成功项数 |
 | `failed` | integer | 否 | 失败项数 |
 | `results[]` | object[] | 否 | **逐项结果**，顺序与去重后的 `book_ids` 一致 |
@@ -3217,19 +3056,14 @@ Cookie、本地 BLOB 优先、墨水屏可转码）。相对封面地址按 `boo
 | `results[].error` | string | 是 | 失败原因；成功为 `null` |
 
 - 错误：
-  - `action` 不支持 → `400 {"error":"不支持的 action：xxx（可用 set_group/remove_group/remove）"}`。
   - 去重后无有效 ID → `400 {"error":"book_ids 不能为空"}`。
   - 超过 **500** 本 → `400 {"error":"单次最多 500 本，请分批调用"}`。
   - JSON 非法 → 400/422 纯文本；`401`；`500`。
 - 行为：
   - **逐项独立事务，不是全有或全无**；某一项失败不影响其他项，最终由 `results` 表达。
-  - `add_group` 是 `set_group` 的别名（Legado 习惯），不单独处理。
-  - `set_group`：同时更新 `bookshelf.group` 与 `book_meta.group`；`group` 为空/空白 → 写 `NULL`（移出分组）。
-  - `remove_group`：**强制忽略**请求里的 `group`，按“移出分组”处理。
-  - `remove`：只删 `bookshelf` 行；**不删** `book_meta`、`reading_progress`、`book_stats`、正文缓存（与 7.3 一致）。
-  - 书架中不存在的 `book_id` → `ok:false`、`error:"书籍不在书架"`（`UPDATE`/`DELETE` 影响 0 行）。
+  - 只删 `bookshelf` 行（批量归还）；**不删** `book_meta`、`reading_progress`、`book_stats`、正文缓存（与 7.3 一致）。
+  - 删除幂等：书已不在书架也返回 `ok:true`，可安全重试。
   - 其他 DB 错误以该项 `error` 的原文返回，不影响其他项。
-  - 不校验分组是否存在于 `book_groups`（与 7.4 一致）。
 
 ---
 
@@ -3551,7 +3385,6 @@ Cookie、本地 BLOB 优先、墨水屏可转码）。相对封面地址按 `boo
 | `theme` | string | `"light"` | 阅读器主题；设置页与阅读器共用 |
 | `font_size` | integer | `18` | 阅读器字号，写回 `user_settings` |
 | `line_height` | number | `1.8` | 阅读器行距，写回 `user_settings` |
-| `auto_refresh` | boolean | `true` | 接口保留；前端当前不再消费（书架不再自动刷新目录） |
 | `read_mode` | string | `"scroll"` | `scroll` / `paged` / `fade`（POST 白名单）；`paged` 无分页数据支撑 |
 | `page_width` | integer | `800` | 阅读页宽（CSS px），POST 范围 **320–2000** |
 | `font_family` | string | `"serif"` | 字体族，POST 白名单见 9.2 |
@@ -3566,7 +3399,6 @@ Cookie、本地 BLOB 优先、墨水屏可转码）。相对封面地址按 `boo
   "theme": "light",
   "font_size": 18,
   "line_height": 1.8,
-  "auto_refresh": true,
   "read_mode": "scroll",
   "page_width": 800,
   "font_family": "serif"
@@ -3603,9 +3435,9 @@ Cookie、本地 BLOB 优先、墨水屏可转码）。相对封面地址按 `boo
     - `page_width`：320–2000。
     - `font_family`：`serif` / `sans` / `sans-serif` / `kai` / `kaiti` / `song` / `songti` / `hei` / `heiti` / `mono` / `system`（共 11 个值）。
   - 错误文案固定，例如 `theme 必须是 light/dark/sepia`、`font_size 必须在 12–30 之间`、`page_width 必须在 320–2000 之间`、`font_family 必须是 serif/sans/kai/song/hei/mono/system 等枚举值`。
-  - `use_replace_rule`/`builtin_clean`/`auto_refresh` 为布尔，无额外校验。
+  - `use_replace_rule`/`builtin_clean` 为布尔，无额外校验。
   - GET（9.1）**不再校验**库内旧值：若历史数据写了非法 `font_family`，会原样返回。
-  - `theme`/`font_size`/`line_height`/`page_width`/`font_family` 已由阅读器消费；`auto_refresh` 仍可读写，但前端当前未消费（书架不再自动刷新目录）。
+  - `theme`/`font_size`/`line_height`/`page_width`/`font_family` 已由阅读器消费。
   - 验证状态：**已验证**（回归报告 `report-20261103-1108.md` B9，4/4）：默认 `page_width=800`/`font_family=serif`；写入 `640`/`mono` 读回一致；`300`/`2100`/`comic` → 400 且不覆盖已存值；`320`/`2000` 与 `songti`/`kaiti`/`system` 均接受。
 
 ---
@@ -3645,7 +3477,7 @@ Cookie、本地 BLOB 优先、墨水屏可转码）。相对封面地址按 `boo
   - `reading_stats` 按 `day` upsert，`seconds`/`chars` **累加**（不是覆盖）。
   - `book_stats` 按 `book_id` upsert，`read_chapters` 取 `MAX(旧, chapter_index+1)`；`chapter_index` 缺省时 `read=0`，不会降低旧值。
   - 连续天数：`last_day` 不等于今天时，若等于昨天则 `+1`，否则重置为 1；同一天重复上报不增加；`longest_days = max(longest, current)`（[stats.rs](../server/src/routes/stats.rs#L114-L139)）。
-  - **不更新** `reading_progress`；进度由 7.10 维护。
+  - **不更新** `reading_progress`；进度由 7.5 维护。
   - 前端应在阅读页按心跳/离开页时上报增量，避免一次传超大值（会被 86400 钳制）。
 
 ### 10.2 `GET /api/stats/overview`
@@ -3699,7 +3531,7 @@ Cookie、本地 BLOB 优先、墨水屏可转码）。相对封面地址按 `boo
 | `today_seconds` | integer | 否 | 今日秒数；无数据 0 |
 | `streak_days` | integer | 否 | 当前连续天数；`last_day` 非今天/昨天则 0 |
 | `longest_streak_days` | integer | 否 | 历史最长 |
-| `books` | object[] | 否 | 同 7.5 的 `books`，最多 50；**传 `days` 时仅含该窗口内有阅读记录的书**，不传时为全量最近 50 本。`name` 缺失时用馆藏书名回填 |
+| `books` | object[] | 否 | `{book_id,name,total_chapters,read_chapters,completion,last_read_at}`，最多 50；**传 `days` 时仅含该窗口内有阅读记录的书**，不传时为全量最近 50 本。`name` 缺失时用馆藏书名回填 |
 
 - 错误：`401`；`500`。
 - 行为：
@@ -3874,13 +3706,13 @@ Cookie、本地 BLOB 优先、墨水屏可转码）。相对封面地址按 `boo
 
 ### 12.1 覆盖统计
 
-- **实际存在并已注册的 JSON HTTP 接口：83 个**（另有 `/k/*` 8 个 HTML 路由，不计入）
+- **实际存在并已注册的 JSON HTTP 接口：79 个**（另有 `/k/*` 8 个 HTML 路由与 5 个 OPDS 路由，不计入）
   - 鉴权 3 个（register / login / **password**）
-  - 管理员 2 个（**users / users/status**）
+  - 管理员 5 个（users / users/status / users/role / users/shelf GET/POST）
   - 书源 14 个（原 9 个 + **health/check、health、health/reset、prune、quarantine**）
   - 搜索与发现 6 个（含两段式 **search/start** 与 **search/result**）
-  - 书籍与正文 14 个（info / toc / **toc/batch** / content / **book/search** / **cache-all** / **cache/clear** / switch-source / **export/info** / **export/txt** / **export/cbz{,/info}** / **export/epub{,/info}**）
-  - 书架/分组/进度/批量/阅读状态 13 个（含 **bookshelf/batch** 与 **bookshelf/status**；`DELETE /api/bookshelf/groups` 与 `/groups/delete` 是两个注册路径、同一 handler）
+  - 书籍与正文 13 个（info / toc / **toc/batch** / content / **book/search** / **cache-all** / **cache/clear** / **export/info** / **export/txt** / **export/cbz{,/info}** / **export/epub{,/info}**）
+  - 书架/进度/批量/阅读状态 7 个（含 **bookshelf/batch** 与 **bookshelf/status**）
   - 书签 3 个（**GET/POST `/api/bookmarks`、DELETE `/api/bookmarks/delete`**）
   - 替换规则 6 个（CRUD + 导出/导入/预览）
   - 设置 2 个
@@ -3917,78 +3749,71 @@ Cookie、本地 BLOB 优先、墨水屏可转码）。相对封面地址按 `boo
 | 18 | GET | `/api/book/info` | JWT | 否 | `source,book_url` | `Book` |
 | 19 | GET | `/api/book/toc` | JWT | 否 | `source,book_url` | `BookChapter[]` |
 | 20 | GET | `/api/book/content` | JWT | 否 | `source,chapter_url` | `BookContent` |
-| 21 | POST | `/api/book/switch-source` | JWT | 否 | `name,author?,exclude_source?` | `SearchBook[]` |
-| 22 | GET | `/api/bookshelf` | JWT | 否 | `group?` | `BookshelfItem[]` |
-| 23 | POST | `/api/bookshelf` | JWT | 否 | `book_id,source_id?,name?,author?,cover?,group?` | `{ok}` |
-| 24 | DELETE | `/api/bookshelf` | JWT | 否 | `book_id` | `{ok}` |
-| 25 | POST | `/api/bookshelf/group` | JWT | 否 | `book_id?/book_ids?,group?` | `{ok,updated}` |
-| 26 | GET | `/api/bookshelf/stats` | JWT | 否 | — | 书架统计对象 |
-| 27 | GET | `/api/bookshelf/groups` | JWT | 否 | — | 分组数组 |
-| 28 | POST | `/api/bookshelf/groups` | JWT | 否 | `id?,name?,order?,book_sort?,cover?,show?` | `{ok,id}` |
-| 29 | DELETE | `/api/bookshelf/groups` | JWT | 否 | `id` | `{ok}` |
-| 30 | DELETE | `/api/bookshelf/groups/delete` | JWT | 否 | `id` | `{ok}` |
-| 31 | GET | `/api/bookshelf/progress` | JWT | 否 | `book_id` | 进度对象 |
-| 32 | POST | `/api/bookshelf/progress` | JWT | 否 | `book_id,chapter_index?,position?,total_chapters?` | `{ok,chapter_index,position}` |
-| 33 | GET | `/api/replace-rules` | JWT | 否 | — | `ReplaceRule[]` |
-| 34 | POST | `/api/replace-rules` | JWT | 否 | `ReplaceRule` | `{ok,id}` |
-| 35 | DELETE | `/api/replace-rules/delete` | JWT | 否 | `id` | `{ok}` |
-| 36 | GET | `/api/settings` | JWT | 否 | — | 设置对象 |
-| 37 | POST | `/api/settings` | JWT | 否 | 设置子集 | `{ok}` |
-| 38 | POST | `/api/stats/reading` | JWT | 否 | `book_id,...` | `{ok,day,streak_days}` |
-| 39 | GET | `/api/stats/overview` | JWT | 否 | `days?` | 统计总览对象 |
-| 40 | GET | `/api/replace-rules/export` | JWT | 否 | `id?` | 单对象/裸数组（camelCase，无 id） |
-| 41 | POST | `/api/replace-rules/import` | JWT | 否 | 裸数组 / `{name,rules}` / 单条对象 | `{ok,inserted,skipped}` |
-| 42 | POST | `/api/replace-rules/preview` | JWT | 否 | `rules?/rule?,input?/url?,headers?,book?,origin?,for_title?` | `{ok,fetched,input_length,final,output_length,final_truncated,steps[]}` |
-| 43 | POST | `/api/sources/check-updates` | JWT | 否 | 裸数组 / `{sources:[]}` / 单条对象 | `{ok,checked,errors,updated,new,local_newer,same,has_updates}` |
-| 44 | POST | `/api/auth/password` | JWT | 否 | `old_password,new_password`（6–128） | `{ok,relogin_required,previous_token_version}` |
-| 45 | GET | `/api/admin/users` | JWT | **是** | — | `{ok,users[]}` |
-| 46 | POST | `/api/admin/users/status` | JWT | **是** | `user_id,disabled` | `{ok,user_id,disabled}` |
-| 47 | POST | `/api/book/toc/batch` | JWT | 否 | `book_urls`（别名 `book_ids`）`,source?` | `{ok,total,updated,failed,skipped,results[],elapsed_ms}` |
-| 48 | GET | `/api/book/search` | JWT | 否 | `book_id,q,limit?` | `{ok,book_id,query,limit,truncated,hits[],total_chapters,cached_chapters,uncached_chapters,complete,note,elapsed_ms}` |
-| 49 | POST | `/api/book/cache-all` | JWT | **是** | `book_url`（别名 `book_id`）`,source?,limit?` | 缓存统计对象（`cached/failed/limited/...`） |
-| 50 | POST | `/api/book/cache/clear` | JWT | **是** | `book_id?`（别名 `book_url`） | `{ok,scope,book_id,deleted,bytes_freed,trashed}`（只清临时层，目录移回收站） |
-| 51 | GET | `/api/bookmarks` | JWT | 否 | `book_id?` | `Bookmark[]`（裸数组） |
-| 52 | POST | `/api/bookmarks` | JWT | 否 | `book_id,chapter_index?,position?,chapter_title?,note?` | `Bookmark` |
-| 53 | DELETE | `/api/bookmarks/delete` | JWT | 否 | `id` | `{ok,deleted}` |
-| 54 | POST | `/api/bookshelf/batch` | JWT | 否 | `action,book_ids,group?` | `{ok,action,group,updated,failed,results[]}` |
-| 55 | GET | `/api/search/start` | JWT | 否 | `key`/`q`（别名）,`source_ids?`,`include_cooled?`,`scope?` | `{job_id,scope,source_total,skipped_cooldown,cooldown_total,include_cooled,deadline_ms,total_budget_ms,phase,partial,scheduled_sources,attempted_sources,pending_sources,source_ids_requested,ignored_source_ids,warning}` |
-| 56 | GET | `/api/search/result` | JWT | 否 | `job_id,page?,page_size?` | `{books,errors,page,page_size,total,has_more,done,phase,partial,scheduled_sources,attempted_sources,pending_sources,scope,finished,pending,source_total,source_failed,source_skipped,skipped_cooldown,cooldown_total,deadline_ms,total_budget_ms}` |
-| 57 | GET | `/api/book/export/info` | JWT | 否 | `book_url` | `{book_url,name,author,source,total_chapters,cached_chapters,missing_chapters,cached_bytes,complete,export_url}` |
-| 58 | GET | `/api/book/export/txt` | JWT | 否 | `book_url` | `text/plain` 附件 + `x-total/cached/missing/written-chapters`、`x-file-bytes` |
-| 59 | POST | `/api/sources/health/check` | JWT | 否 | `source_ids?,only_due?,key?` | `{ok,selected,checked,elapsed_ms,budget_secs,cooldown_secs,fail_threshold,results[]}` |
-| 60 | GET | `/api/sources/health` | JWT | 否 | `detail?` | `{ok,total,distinct_hosts,active,quarantined,ok,partial,fail,cooling,never,detail,sources[]?}` |
-| 61 | POST | `/api/sources/health/reset` | JWT | **是** | `{source_ids?/url?}` | `{ok,cleared,scope}` |
-| 62 | POST | `/api/sources/prune` | JWT | **是** | `within_days?,action?,confirm?` | 预览 `{confirm_required,would_affect,affected_hosts,sources[]}`；确认 `{affected,failed,physical_delete:false}` |
-| 63 | POST | `/api/sources/quarantine` | JWT | **是** | `{source_ids,reason?}` | `{ok,affected,missing[],reason}` |
-| 64 | GET | `/api/k/metrics` | JWT | **是** | `date?` | 按路径聚合的埋点统计 |
-| 65 | GET | `/api/k/metrics/export` | JWT | **是** | `date?` | 该日 JSONL 原文 |
-| 66 | POST | `/api/book/cache/trim` | JWT | **是** | — | `{ok,used_bytes_before,used_bytes_after,deleted,books_deleted,bytes_freed}`（回收过期临时缓存） |
-| 67 | GET | `/api/library/stats` | JWT | 否 | — | `{ok,collection,temp,total,disk}` |
-| 68 | GET | `/api/library/books` | JWT | 否 | `tier?,sort?,q?,cursor?,limit?` | `{ok,tier,sort,limit,items[],next_cursor}` |
-| 69 | POST | `/api/library/collect` | JWT | **是** | `book_url`（别名 `book_id`）`,source?` | `{ok,book_url,newly_collected,job_id,queued}` |
-| 70 | POST | `/api/library/release` | JWT | **是** | `book_url`（别名 `book_id`） | `{ok,book_url,released,tier}` |
-| 71 | POST | `/api/library/delete` | JWT | **是** | `book_url`（别名 `book_id`） | `{ok,book_url,deleted_books,deleted_chapters,deleted_contents,bytes_freed}` |
-| 72 | POST | `/api/library/temp/clean` | JWT | **是** | — | `{ok,books,chapters,contents,bytes_freed,ttl_days}` |
-| 73 | GET | `/api/library/jobs` | JWT | **是** | `status?,limit?` | `{ok,items[]}` |
-| 74 | POST | `/api/library/jobs/cancel` | JWT | **是** | `id` | `{ok,id,cancelled}` |
-| 75 | GET | `/api/book/export/cbz/info` | JWT | 否 | `book_url` | `{book_url,name,author,source,image_chapters,total_pages,available_pages,missing_pages,available_bytes,complete,export_url}` |
-| 76 | GET | `/api/book/export/cbz` | JWT | 否 | `book_url` | `application/vnd.comicbook+zip` 附件 + `x-total-pages`、`x-available-pages`、`x-missing-pages`、`x-written-chapters`、`x-written-pages`、`x-file-bytes` |
-| 77 | GET | `/api/book/export/epub/info` | JWT | 否 | `book_url` | `{book_url,name,author,source,text_chapters,cached_chapters,missing_chapters,cached_bytes,complete,export_url}` |
-| 78 | GET | `/api/book/export/epub` | JWT | 否 | `book_url` | `application/epub+zip` 附件 + `x-text/cached/missing/written-chapters`、`x-file-bytes` |
-| 79 | GET | `/opds` | Basic / JWT | 否 | — | Atom 导航 feed（`kind=navigation`） |
-| 80 | GET | `/opds/books` | Basic / JWT | 否 | `kind?,sort?,cursor?,limit?` | Atom acquisition feed（`kind=acquisition`） |
-| 81 | GET | `/opds/download/epub` | Basic / JWT | 否 | `book_url` | 同 #78（EPUB 附件） |
-| 82 | GET | `/opds/download/cbz` | Basic / JWT | 否 | `book_url` | 同 #76（CBZ 附件） |
-| 83 | GET | `/opds/cover` | Basic / JWT | 否 | `book_url` | 封面图片 / `302` 源站 / `404` |
-| 84 | GET | `/api/library/catalog` | JWT | 否 | `status?,group?,shelf?,author?,series?,tag?,publisher?,language?,q?,sort?,page?,limit?` | `{ok,items[],total,page,pages,limit,sort,status,group}` |
-| 85 | GET | `/api/library/book` | JWT | 否 | `book_url`（别名 `url`） | `{ok,book{...toc[]}}` |
-| 86 | GET | `/api/library/facets` | JWT | 否 | — | `{ok,authors[],series[],tags[],publishers[],languages[]}` |
-| 87 | GET | `/api/library/home` | JWT | 否 | — | `{ok,stats,continue[],recent[],want[]}`（管理总览 / 书架聚合；首页已移除） |
-| 88 | POST | `/api/bookshelf/status` | JWT | 否 | `book_id?/book_ids?,status` | `{ok,updated,status}` |
-| 89 | POST | `/api/admin/users` | JWT | **是** | `username,password,role?` | `{ok,user{id,username,role}}` |
-| 90 | POST | `/api/admin/users/role` | JWT | **是** | `user_id,role` | `{ok,user_id,role,relogin_required}` |
-| 91 | GET | `/api/admin/users/shelf` | JWT | **是** | `user_id` | `{ok,user_id,book_ids[]}` |
-| 92 | POST | `/api/admin/users/shelf` | JWT | **是** | `user_id,add[],remove[]` | `{ok,user_id,added,removed,failures[]}` |
+| 21 | GET | `/api/bookshelf` | JWT | 否 | `book_id?` | `BookshelfItem[]` |
+| 22 | POST | `/api/bookshelf` | JWT | 否 | `book_id,source_id?,name?,author?,cover?` | `{ok}` |
+| 23 | DELETE | `/api/bookshelf` | JWT | 否 | `book_id` | `{ok}` |
+| 24 | GET | `/api/bookshelf/progress` | JWT | 否 | `book_id` | 进度对象 |
+| 25 | POST | `/api/bookshelf/progress` | JWT | 否 | `book_id,chapter_index?,position?,total_chapters?` | `{ok,chapter_index,position}` |
+| 26 | GET | `/api/replace-rules` | JWT | 否 | — | `ReplaceRule[]` |
+| 27 | POST | `/api/replace-rules` | JWT | 否 | `ReplaceRule` | `{ok,id}` |
+| 28 | DELETE | `/api/replace-rules/delete` | JWT | 否 | `id` | `{ok}` |
+| 29 | GET | `/api/settings` | JWT | 否 | — | 设置对象 |
+| 30 | POST | `/api/settings` | JWT | 否 | 设置子集 | `{ok}` |
+| 31 | POST | `/api/stats/reading` | JWT | 否 | `book_id,...` | `{ok,day,streak_days}` |
+| 32 | GET | `/api/stats/overview` | JWT | 否 | `days?` | 统计总览对象 |
+| 33 | GET | `/api/replace-rules/export` | JWT | 否 | `id?` | 单对象/裸数组（camelCase，无 id） |
+| 34 | POST | `/api/replace-rules/import` | JWT | 否 | 裸数组 / `{name,rules}` / 单条对象 | `{ok,inserted,skipped}` |
+| 35 | POST | `/api/replace-rules/preview` | JWT | 否 | `rules?/rule?,input?/url?,headers?,book?,origin?,for_title?` | `{ok,fetched,input_length,final,output_length,final_truncated,steps[]}` |
+| 36 | POST | `/api/sources/check-updates` | JWT | 否 | 裸数组 / `{sources:[]}` / 单条对象 | `{ok,checked,errors,updated,new,local_newer,same,has_updates}` |
+| 37 | POST | `/api/auth/password` | JWT | 否 | `old_password,new_password`（6–128） | `{ok,relogin_required,previous_token_version}` |
+| 38 | GET | `/api/admin/users` | JWT | **是** | — | `{ok,users[]}` |
+| 39 | POST | `/api/admin/users/status` | JWT | **是** | `user_id,disabled` | `{ok,user_id,disabled}` |
+| 40 | POST | `/api/book/toc/batch` | JWT | 否 | `book_urls`（别名 `book_ids`）`,source?` | `{ok,total,updated,failed,skipped,results[],elapsed_ms}` |
+| 41 | GET | `/api/book/search` | JWT | 否 | `book_id,q,limit?` | `{ok,book_id,query,limit,truncated,hits[],total_chapters,cached_chapters,uncached_chapters,complete,note,elapsed_ms}` |
+| 42 | POST | `/api/book/cache-all` | JWT | **是** | `book_url`（别名 `book_id`）`,source?,limit?` | 缓存统计对象（`cached/failed/limited/...`） |
+| 43 | POST | `/api/book/cache/clear` | JWT | **是** | `book_id?`（别名 `book_url`） | `{ok,scope,book_id,deleted,bytes_freed,trashed}`（只清临时层，目录移回收站） |
+| 44 | GET | `/api/bookmarks` | JWT | 否 | `book_id?` | `Bookmark[]`（裸数组） |
+| 45 | POST | `/api/bookmarks` | JWT | 否 | `book_id,chapter_index?,position?,chapter_title?,note?` | `Bookmark` |
+| 46 | DELETE | `/api/bookmarks/delete` | JWT | 否 | `id` | `{ok,deleted}` |
+| POST | `/api/bookshelf/batch` | JWT | 否 | `book_ids` | `{ok,updated,failed,results[]}` |
+| 47 | GET | `/api/search/start` | JWT | 否 | `key`/`q`（别名）,`source_ids?`,`include_cooled?`,`scope?` | `{job_id,scope,source_total,skipped_cooldown,cooldown_total,include_cooled,deadline_ms,total_budget_ms,phase,partial,scheduled_sources,attempted_sources,pending_sources,source_ids_requested,ignored_source_ids,warning}` |
+| 48 | GET | `/api/search/result` | JWT | 否 | `job_id,page?,page_size?` | `{books,errors,page,page_size,total,has_more,done,phase,partial,scheduled_sources,attempted_sources,pending_sources,scope,finished,pending,source_total,source_failed,source_skipped,skipped_cooldown,cooldown_total,deadline_ms,total_budget_ms}` |
+| 49 | GET | `/api/book/export/info` | JWT | 否 | `book_url` | `{book_url,name,author,source,total_chapters,cached_chapters,missing_chapters,cached_bytes,complete,export_url}` |
+| 50 | GET | `/api/book/export/txt` | JWT | 否 | `book_url` | `text/plain` 附件 + `x-total/cached/missing/written-chapters`、`x-file-bytes` |
+| 51 | POST | `/api/sources/health/check` | JWT | 否 | `source_ids?,only_due?,key?` | `{ok,selected,checked,elapsed_ms,budget_secs,cooldown_secs,fail_threshold,results[]}` |
+| 52 | GET | `/api/sources/health` | JWT | 否 | `detail?` | `{ok,total,distinct_hosts,active,quarantined,ok,partial,fail,cooling,never,detail,sources[]?}` |
+| 53 | POST | `/api/sources/health/reset` | JWT | **是** | `{source_ids?/url?}` | `{ok,cleared,scope}` |
+| 54 | POST | `/api/sources/prune` | JWT | **是** | `within_days?,action?,confirm?` | 预览 `{confirm_required,would_affect,affected_hosts,sources[]}`；确认 `{affected,failed,physical_delete:false}` |
+| 55 | POST | `/api/sources/quarantine` | JWT | **是** | `{source_ids,reason?}` | `{ok,affected,missing[],reason}` |
+| 56 | GET | `/api/k/metrics` | JWT | **是** | `date?` | 按路径聚合的埋点统计 |
+| 57 | GET | `/api/k/metrics/export` | JWT | **是** | `date?` | 该日 JSONL 原文 |
+| 58 | POST | `/api/book/cache/trim` | JWT | **是** | — | `{ok,used_bytes_before,used_bytes_after,deleted,books_deleted,bytes_freed}`（回收过期临时缓存） |
+| 59 | GET | `/api/library/stats` | JWT | 否 | — | `{ok,collection,temp,total,disk}` |
+| 60 | GET | `/api/library/books` | JWT | 否 | `tier?,sort?,q?,cursor?,limit?` | `{ok,tier,sort,limit,items[],next_cursor}` |
+| 61 | POST | `/api/library/collect` | JWT | **是** | `book_url`（别名 `book_id`）`,source?` | `{ok,book_url,newly_collected,job_id,queued}` |
+| 62 | POST | `/api/library/release` | JWT | **是** | `book_url`（别名 `book_id`） | `{ok,book_url,released,tier}` |
+| 63 | POST | `/api/library/delete` | JWT | **是** | `book_url`（别名 `book_id`） | `{ok,book_url,deleted_books,deleted_chapters,deleted_contents,bytes_freed}` |
+| 64 | POST | `/api/library/temp/clean` | JWT | **是** | — | `{ok,books,chapters,contents,bytes_freed,ttl_days}` |
+| 65 | GET | `/api/library/jobs` | JWT | **是** | `status?,limit?` | `{ok,items[]}` |
+| 66 | POST | `/api/library/jobs/cancel` | JWT | **是** | `id` | `{ok,id,cancelled}` |
+| 67 | GET | `/api/book/export/cbz/info` | JWT | 否 | `book_url` | `{book_url,name,author,source,image_chapters,total_pages,available_pages,missing_pages,available_bytes,complete,export_url}` |
+| 68 | GET | `/api/book/export/cbz` | JWT | 否 | `book_url` | `application/vnd.comicbook+zip` 附件 + `x-total-pages`、`x-available-pages`、`x-missing-pages`、`x-written-chapters`、`x-written-pages`、`x-file-bytes` |
+| 69 | GET | `/api/book/export/epub/info` | JWT | 否 | `book_url` | `{book_url,name,author,source,text_chapters,cached_chapters,missing_chapters,cached_bytes,complete,export_url}` |
+| 70 | GET | `/api/book/export/epub` | JWT | 否 | `book_url` | `application/epub+zip` 附件 + `x-text/cached/missing/written-chapters`、`x-file-bytes` |
+| 71 | GET | `/opds` | Basic / JWT | 否 | — | Atom 导航 feed（`kind=navigation`） |
+| 72 | GET | `/opds/books` | Basic / JWT | 否 | `kind?,sort?,cursor?,limit?` | Atom acquisition feed（`kind=acquisition`） |
+| 73 | GET | `/opds/download/epub` | Basic / JWT | 否 | `book_url` | 同 #78（EPUB 附件） |
+| 74 | GET | `/opds/download/cbz` | Basic / JWT | 否 | `book_url` | 同 #76（CBZ 附件） |
+| 75 | GET | `/opds/cover` | Basic / JWT | 否 | `book_url` | 封面图片 / `302` 源站 / `404` |
+| 76 | GET | `/api/library/catalog` | JWT | 否 | `status?,shelf?,author?,series?,tag?,publisher?,language?,q?,sort?,page?,limit?` | `{ok,items[],total,page,pages,limit,sort,status}` |
+| 77 | GET | `/api/library/book` | JWT | 否 | `book_url`（别名 `url`） | `{ok,book{...toc[]}}` |
+| 78 | GET | `/api/library/facets` | JWT | 否 | — | `{ok,authors[],series[],tags[],publishers[],languages[]}` |
+| 79 | GET | `/api/library/home` | JWT | 否 | — | `{ok,stats,continue[],recent[],want[]}`（管理总览 / 书架聚合；首页已移除） |
+| 80 | POST | `/api/bookshelf/status` | JWT | 否 | `book_id?/book_ids?,status` | `{ok,updated,status}` |
+| 81 | POST | `/api/admin/users` | JWT | **是** | `username,password,role?` | `{ok,user{id,username,role}}` |
+| 82 | POST | `/api/admin/users/role` | JWT | **是** | `user_id,role` | `{ok,user_id,role,relogin_required}` |
+| 83 | GET | `/api/admin/users/shelf` | JWT | **是** | `user_id` | `{ok,user_id,book_ids[]}` |
+| 84 | POST | `/api/admin/users/shelf` | JWT | **是** | `user_id,add[],remove[]` | `{ok,user_id,added,removed,failures[]}` |
 
 ---
 

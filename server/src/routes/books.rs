@@ -43,7 +43,6 @@ pub fn routes() -> Router<AppState> {
         .route("/api/book/cache-all", post(cache_all))
         .route("/api/book/cache/clear", post(cache_clear))
         .route("/api/book/cache/trim", post(cache_trim))
-        .route("/api/book/switch-source", post(switch_source))
 }
 
 #[derive(Deserialize)]
@@ -160,13 +159,6 @@ pub struct ContentQ {
     /// 是否应用替换规则：`1`/`0` 显式覆盖用户设置；缺省沿用账号设置
     pub(super) use_replace: Option<String>,
 }
-#[derive(Deserialize)]
-pub struct SwitchQ {
-    pub(super) name: String,
-    pub(super) author: Option<String>,
-    pub(super) exclude_source: Option<String>,
-}
-
 /// 每一页最多返回的书籍数（聚合后统一分页）
 pub(super) const DEFAULT_PAGE_SIZE: usize = 30;
 

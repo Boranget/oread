@@ -34,7 +34,7 @@
 
 ## 三、已完成（保留记录，避免重复设计）
 
-- **阅读器 / 书架功能减法**：移除阅读器「换源」（`ReaderSwitch.svelte`）、目录 VIP/付费角标与提示条；移除书架分组、自动刷新目录、新章节角标及对应批量操作；`api.js` 同步删除死接口封装，失败文案改为「联系管理员重新导入」。后端旧接口暂留，前端不再调用。
+- **阅读器 / 书架功能减法**：移除阅读器「换源」（`ReaderSwitch.svelte`）、目录 VIP/付费角标与提示条；移除书架分组、自动刷新目录、新章节角标及对应批量操作；`api.js` 同步删除死接口封装，失败文案改为「联系管理员重新导入」。后端路由、handler、字段与测试已删；旧 SQLite 物理列不再引用，不做迁移。
 
 - **统一页面骨架与控件规范**：新增 `lib/PageHead.svelte`（返回行 + 标题行），所有二级页改用 `lib/BackLink.svelte` 文字返回；全局收敛 `.tabs / .subtabs / .seg / .page-stack / .section-head / .stat-* / .field*`，删除各页复制的 `.small`、`.ghost-link`、`.field*` 与局部 tabs/指标卡样式。`Admin`、`Users`、`CollectionAdmin`、`SystemHealth`、`Sources`、`ReplaceRules`、`Discover` 去掉嵌入时的重复页头；馆藏维护的档位切换改为 `.subtabs`，统计区间 `.seg` 不再折行；移动端页头、tabs、指标卡与用户行统一断点规则。
 

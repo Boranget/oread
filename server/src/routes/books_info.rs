@@ -191,13 +191,6 @@ pub(super) async fn toc(
                             chapters.len() as i64,
                         )
                         .await?;
-                        // 记录目录总数变化（首次建基线不出角标）
-                        crate::routes::bookshelf::record_toc_delta(
-                            &db.0,
-                            &q.book_url,
-                            chapters.len() as i64,
-                        )
-                        .await;
                         chapters
                     }
                     // 回源失败：库里还有旧目录就先返回，避免书源失效后整本书打不开。
@@ -386,22 +379,6 @@ pub(super) async fn toc_batch(
                     }
                 }
             };
-            // 书架上标记为"停用更新"的书不参与批量刷新（手动点单本目录仍可刷新）
-            let shelf_flag: Option<i64> =
-                sqlx::query_scalar("SELECT enable_update FROM bookshelf WHERE book_id = ?1")
-                    .bind(&book_url)
-                    .fetch_optional(&pool)
-                    .await
-                    .unwrap_or(None);
-            if matches!(shelf_flag, Some(0)) {
-                return TocBatchOutcome {
-                    book_url,
-                    status: "skipped",
-                    chapters: 0,
-                    error: Some("已停用更新".into()),
-                    ..Default::default()
-                };
-            }
             let source_id = match source_override
                 .clone()
                 .or_else(|| meta.as_ref().and_then(|m| m.origin.clone()))
@@ -497,7 +474,6 @@ pub(super) async fn toc_batch(
                 .iter()
                 .filter(|u| !new_urls.contains(u.as_str()))
                 .count() as i64;
-            crate::routes::bookshelf::record_toc_delta(&pool, &book_url, after_total).await;
             TocBatchOutcome {
                 book_url,
                 status: "updated",

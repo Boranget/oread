@@ -247,7 +247,7 @@ Bearer 访问 `/opds*`，便于调试。
   - `tier=collection`：馆藏，永久保存，不自动淘汰；只有管理员能移出或删除。
   - `tier=temp`：临时缓存，按 `last_accessed_at` 做 TTL 回收（默认 30 天），每小时后台清理。
   - **不设容量上限**，只做占用监控；`/api/healthz` 与 `/api/library/stats` 暴露分层占用。
-  - **元数据分层**：系列、语言、出版社、出版日期、标识（ISBN 等）、标签属于「谁抓到都一样」的全局字段，写在 `library_books` / `library_identifiers` / `library_tags`；星级、分组、私人标签留在用户库。读写接口见 [API.md](API.md) 6.12.3。
+  - **元数据分层**：系列、语言、出版社、出版日期、标识（ISBN 等）、标签属于「谁抓到都一样」的全局字段，写在 `library_books` / `library_identifiers` / `library_tags`；星级、私人标签留在用户库。读写接口见 [API.md](API.md) 6.12.3。
   - **详情页自动映射**：书源可选配 `seriesName` / `seriesIndex` / `tags` 详情规则（非 Legado 标准字段）；未配 `tags` 时把 `kind` 按 `,，、/;` 拆成标签。只填馆藏层空缺，管理员改过的值不会被书源覆盖；写入后同步书目录的 OPF/ComicInfo，导出直接带上。
 - **`users/<uid>.db`**：书架、阅读状态（`reading_status`）、阅读进度、设置、书签、替换规则、书源登录态（`book_vars`/`book_cache`）、个人覆盖字段。物理分桶，连接池有 LRU 上限。`book_meta.total_chapter_num` 保留为馆藏权威值的副本，书架进度口径不变。
   - `reading_status`（`book_id` 主键，`status ∈ want/reading/finished`）与书架解耦。UI 只提供在读 / 已读；`want` 保留在数据层兼容旧数据，并在「未读」筛选里与无状态同组。阅读进度写入会自动把未标记/想读推进到在读，已读不回退。
@@ -281,7 +281,7 @@ Bearer 访问 `/opds*`，便于调试。
 - 首屏只静态引入 Login / Catalog；Browse、BookDetail、Stats、Account、Admin、Acquire 与 Reader、ComicReader 均 `import()` 懒加载，失败有可见错误与重试。
 - **阅读器独立目录 `src/reader/`**：`Reader.svelte`、`ComicReader.svelte`、`Reader*.svelte`、`reader*.js` 与其单测都在这里。硬规则：`reader/` 只能 import `./` 与 `../lib/`，**不许 import `pages/`**——管理端组件里的 `object-fit`/`transform`/`vw` 会让 KPW3 阅读页白屏，而故障现场在别处。门禁 `node scripts/check-reader-boundary.mjs`（CI 的 web job 已接入）。
 - **PC 与移动端共用同一阅读器**：不按 UA 分叉，只按视口/触控/键盘调整页宽、手势与控制栏；`/k` 是唯一的第二套前端（服务端渲染，无业务 JS）。
-- **阅读器与书架的功能边界**：阅读器不再提供「换源」与 VIP/付费角标——馆藏是导入后固定的一份内容，坏了由管理员重新导入；书架不再有分组、自动刷新目录与「新章节」角标，批量操作只保留阅读状态、借阅与归还。后端旧接口暂留，前端不再调用。
+- **阅读器与书架的功能边界**：阅读器不再提供「换源」与 VIP/付费角标——馆藏是导入后固定的一份内容，坏了由管理员重新导入；书架不再有分组、自动刷新目录与「新章节」角标，批量操作只保留借阅与归还。前后端相关接口、字段与测试已一并删除。
 - **正文长期模型是语义块**（标题 / 段落 / 列表 / 代码块 / 分隔线 / 图片 / 表格 / 公式）：Web 与 `/k` 从同一份块数据各自渲染，不把书源 HTML 直接注入 DOM——插值天然防注入，分页与墨水屏布局也可预测。真表格保留表头与 `colspan` / `rowspan`，单格公式包装表与 1 行 2 图版式表仍走段落 / 图片；独立公式保留清理后的 MathML，`/k`、TXT 导出与搜索使用回退文本。Ruby 只保留底字（`rt` / `rp` 注音丢弃），`<hr>` 成为分隔块，`<sub>` / `<sup>` 的数字与运算符降级为 Unicode 上下标。`/api/book/content` 同时下发 `content`（HTML，给 `/k` 与旧客户端）和 `blocks`（Web 阅读器优先使用）；旧数据没有 `blocks` 时前端回退解析 HTML。
 - 馆藏维护页（`pages/admin/CollectionAdmin.svelte`）嵌入 `/acquire?tab=collection`，`#/acquire` 仅管理员可进入；入馆/移出/删除/回收临时缓存按 `getRole() === 'admin'` 收口。管理页只是前端归类，后端每个管理接口的权限校验保持原样：`POST /api/book/cache-all`、`POST /api/book/cache/clear` 与 `/api/book/cache/trim` 同样要求管理员。
 - 书卡统一用 `lib/BookCard.svelte`；封面统一走 `lib/BookCover.svelte`：`oread-img://` 本地封面用带 Bearer 的图片代理取 Blob 后渲染，在线书源的 http(s) 封面直连。页面只向上抛 `read`（或发现页的 `open`），由 `App.svelte` 的 `openReader(book)` 统一打开阅读器。

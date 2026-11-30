@@ -213,7 +213,6 @@ pub(super) async fn shelf(
     let vp = vp_of(&s, &headers, q.vw, q.vh);
     let (fs, explicit) = resolve_fs(&headers, q.fs);
     let rows: Vec<BookshelfItem> = match sqlx::query_as::<_, BookshelfItem>(SHELF_LIST_SQL)
-        .bind(None::<String>)
         .fetch_all(&db.0)
         .await
     {

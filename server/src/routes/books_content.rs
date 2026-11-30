@@ -839,32 +839,6 @@ pub(super) async fn cache_trim(
     })))
 }
 
-/// 换源：按书名+作者在其他书源里搜索，返回匹配项（不自动切换，由前端选择）。
-pub(super) async fn switch_source(
-    State(s): State<AppState>,
-    _u: AuthUser,
-    Json(q): Json<SwitchQ>,
-) -> AppResult<Json<Vec<SearchBook>>> {
-    let sources = load_sources(&s.shared).await?;
-    let all = web_book::search_all(&sources, &q.name, 1).await;
-    let name = q.name.trim().to_lowercase();
-    let author = q.author.as_deref().unwrap_or("").trim().to_lowercase();
-    let candidates = all.into_iter().filter(|b| {
-        let bn = b.name.as_deref().unwrap_or("").trim().to_lowercase();
-        let ba = b.author.as_deref().unwrap_or("").trim().to_lowercase();
-        let name_ok = bn == name || bn.contains(&name);
-        let author_ok = author.is_empty() || ba == author;
-        name_ok && author_ok
-    });
-    let out: Vec<SearchBook> = match q.exclude_source.as_deref() {
-        Some(ex) => candidates
-            .filter(|b| b.origin.as_deref() != Some(ex))
-            .collect(),
-        None => candidates.collect(),
-    };
-    Ok(Json(out))
-}
-
 /// 替换规则是否真正执行：开关打开且这本书有在线书源。
 fn replace_applies(use_replace: bool, source: &str) -> bool {
     use_replace && !source.trim().is_empty()

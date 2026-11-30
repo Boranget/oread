@@ -59,7 +59,6 @@ fn like_pattern(term: &str) -> String {
 #[derive(Default)]
 struct UserState {
     status: HashMap<String, String>,
-    group: HashMap<String, String>,
     on_shelf: HashSet<String>,
     added_at: HashMap<String, String>,
     /// book_id -> (chapter_index, position, updated_at)
@@ -77,16 +76,12 @@ async fn load_user_state(pool: &SqlitePool) -> AppResult<UserState> {
             .await?;
     st.status.extend(statuses);
 
-    let shelf: Vec<(String, Option<String>, String)> =
-        sqlx::query_as("SELECT book_id, \"group\", added_at FROM bookshelf")
-            .fetch_all(pool)
-            .await?;
-    for (id, group, added) in shelf {
+    let shelf: Vec<(String, String)> = sqlx::query_as("SELECT book_id, added_at FROM bookshelf")
+        .fetch_all(pool)
+        .await?;
+    for (id, added) in shelf {
         st.added_at.insert(id.clone(), added);
         st.on_shelf.insert(id.clone());
-        if let Some(g) = group.filter(|g| !g.trim().is_empty()) {
-            st.group.insert(id, g);
-        }
     }
 
     let progress: Vec<(String, i64, f64, Option<String>)> =
@@ -175,7 +170,6 @@ fn row_json(row: &CatalogRow, user: &UserState, tags: &[String]) -> serde_json::
         "cached_chapters": row.cached_chapters,
         "collected_at": row.collected_at,
         "status": status,
-        "group": user.group.get(&row.book_url).cloned().unwrap_or_default(),
         "on_shelf": user.on_shelf.contains(&row.book_url),
         "added_at": user.added_at.get(&row.book_url),
         "chapter_index": ci,
@@ -237,8 +231,6 @@ async fn load_rows_by_urls(
 pub struct CatalogQ {
     /// `all`（默认）/ `want` / `reading` / `finished` / `none`
     pub status: Option<String>,
-    /// 分组名；`ungrouped` 表示未分组
-    pub group: Option<String>,
     pub author: Option<String>,
     pub series: Option<String>,
     pub tag: Option<String>,
@@ -258,14 +250,6 @@ fn status_matches(actual: &str, want: &str) -> bool {
         "" | "all" => true,
         // 未读 = 没有阅读状态，或仍停留在历史「想读」；只要没进入在读/已读都算未读
         "none" | "unread" => actual.is_empty() || actual == "want",
-        other => actual == other,
-    }
-}
-
-fn group_matches(actual: &str, want: &str) -> bool {
-    match want {
-        "" | "all" => true,
-        "ungrouped" => actual.is_empty(),
         other => actual == other,
     }
 }
@@ -331,7 +315,6 @@ async fn catalog(
         .await?;
 
     let user = load_user_state(&db.0).await?;
-    let group_filter = q.group.as_deref().unwrap_or("all");
     // 只读账号只允许看书架，即使直接调用馆藏接口也只返回已分配的书。
     let shelf_only = u.role == "readonly"
         || matches!(
@@ -345,14 +328,8 @@ async fn catalog(
             .get(&row.book_url)
             .map(String::as_str)
             .unwrap_or("");
-        let group = user
-            .group
-            .get(&row.book_url)
-            .map(String::as_str)
-            .unwrap_or("");
         (!shelf_only || user.on_shelf.contains(&row.book_url))
             && status_matches(status, status_filter)
-            && group_matches(group, group_filter)
     });
 
     match sort {
@@ -448,7 +425,6 @@ async fn catalog(
         "limit": limit,
         "sort": sort,
         "status": status_filter,
-        "group": group_filter,
     })))
 }
 
@@ -490,7 +466,6 @@ async fn book_detail(
         user.totals.get(&book_url).copied().unwrap_or(0)
     };
     let status = user.status.get(&book_url).cloned().unwrap_or_default();
-    let group = user.group.get(&book_url).cloned().unwrap_or_default();
 
     let mut chapters: Vec<(String, Option<String>, i64)> = sqlx::query_as(
         "SELECT url, title, \"index\" FROM library_chapters \
@@ -556,7 +531,6 @@ async fn book_detail(
                 .map(|(scheme, value)| json!({ "scheme": scheme, "value": value }))
                 .collect::<Vec<_>>(),
             "status": status,
-            "group": group,
             "on_shelf": user.on_shelf.contains(&book_url),
             "added_at": user.added_at.get(&book_url),
             "chapter_index": ci,

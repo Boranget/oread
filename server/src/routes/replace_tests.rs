@@ -172,31 +172,6 @@ fn builtin_clean_rules_compile_and_default_off() {
         .any(|(k, v)| *k == "builtin_clean" && *v == "0"));
 }
 
-// auto_refresh 不能是假开关：设置可写，且书架页必须真的消费它（并有节流）
-#[test]
-fn auto_refresh_has_a_real_consumer() {
-    assert!(SETTINGS_DEFAULTS
-        .iter()
-        .any(|(k, v)| *k == "auto_refresh" && *v == "1"));
-    let catalog = include_str!("../../web/src/pages/Catalog.svelte");
-    assert!(
-        catalog.contains("/settings") || catalog.contains("api.settings"),
-        "图书馆页应读取 /api/settings"
-    );
-    assert!(
-        catalog.contains("auto_refresh"),
-        "图书馆页未消费 auto_refresh，开关仍是假的"
-    );
-    assert!(
-        catalog.contains("oread_autorefresh_last"),
-        "自动刷新必须有 24h 节流键，避免每次打开都刷"
-    );
-    assert!(
-        catalog.contains("enable_update !== false"),
-        "自动刷新只应作用于未停更的书"
-    );
-}
-
 // 导出为 Legado 原生 camelCase，且不带本地自增 id
 #[test]
 fn export_uses_legado_camel_case_and_drops_id() {

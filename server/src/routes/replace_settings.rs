@@ -53,7 +53,6 @@ pub async fn get_settings(
         "theme": get("theme"),
         "font_size": get("font_size").parse::<i64>().unwrap_or(18),
         "line_height": get("line_height").parse::<f64>().unwrap_or(1.75),
-        "auto_refresh": b("auto_refresh"),
         "read_mode": get("read_mode"),
         "page_width": get("page_width").parse::<i64>().unwrap_or(720),
         "font_family": get("font_family"),
@@ -158,9 +157,6 @@ pub async fn set_settings(
     }
     if let Some(v) = q.line_height {
         put_setting(&db.0, "line_height", &v.to_string()).await?;
-    }
-    if let Some(v) = q.auto_refresh {
-        put_setting(&db.0, "auto_refresh", if v { "1" } else { "0" }).await?;
     }
     if let Some(v) = &q.read_mode {
         put_setting(&db.0, "read_mode", v).await?;
