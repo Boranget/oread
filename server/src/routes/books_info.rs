@@ -62,7 +62,7 @@ pub(super) async fn book_info(
         ..Default::default()
     };
     // 已有书目（馆藏源字段 + 用户覆盖）里的字段也作为兜底，规则为空时不丢
-    if let Some(m) = load_book_meta(&s.library, &db.0, &q.book_url).await? {
+    if let Some(m) = load_book_meta(&s.store(), &s.library, &db.0, &q.book_url).await? {
         book.name = book.name.or(m.name);
         book.author = book.author.or(m.author);
         book.intro = book.intro.or(m.intro);
@@ -80,24 +80,19 @@ pub(super) async fn book_info(
     let extras =
         web_book::book_info_book(s.fetcher.as_ref(), &source, &mut book, Some(&store)).await?;
     persist_book_changes(&db.0, store.take_changes()).await;
-    save_book_meta(&s.library, &db.0, &book).await?;
+    save_book_meta(&s.store(), &s.library, &db.0, &book).await?;
     // 详情页的系列/标签只补馆藏层的空缺，管理员改过的值不会被覆盖。
     let patch = crate::library::adopt_metadata(
-        &s.library,
+        &s.store(),
         &book.book_url,
         extras.series_name.as_deref(),
         extras.series_index,
         &extras.tags,
     )
     .await?;
-    crate::routes::library::sync_meta_to_store(&s.store(), &book.book_url, &patch).await;
-    // 详情拿到了真实书名：书目录若还拿 URL 当标题，就地修补。
-    if let Err(e) =
-        crate::library_store::write::repair_meta_from_db(&s.library, &s.store(), &book.book_url)
-            .await
-    {
-        tracing::warn!(book = %book.book_url, error = %e, "repair book meta from db failed");
-    }
+    crate::routes::library::sync_meta_to_store(&s.library, &s.store(), &book.book_url, &patch)
+        .await;
+    // 详情拿到了真实书名：`save_book_meta` 已经通过 meta::ensure 补进书目录。
     // 详情页知道真实书源：顺手把封面补进书目录（后台执行，不阻塞返回）。
     // 已有封面时函数会直接跳过，管理员换过的封面不会被覆盖。
     {
@@ -220,7 +215,7 @@ pub(super) async fn toc(
         }
     };
     if use_replace && !chapters.is_empty() {
-        let book_name = book_name_of(&s.library, &q.book_url)
+        let book_name = book_name_of(&s.store(), &s.library, &q.book_url)
             .await
             .unwrap_or_default();
         let mut cleaned: Vec<String> = chapters
@@ -250,7 +245,7 @@ async fn fetch_toc(s: &AppState, db: &UserDb, q: &BookQ) -> AppResult<Vec<BookCh
         book_url: q.book_url.clone(),
         ..Default::default()
     };
-    if let Some(m) = load_book_meta(&s.library, &db.0, &q.book_url).await? {
+    if let Some(m) = load_book_meta(&s.store(), &s.library, &db.0, &q.book_url).await? {
         book.toc_url = m.toc_url;
     }
     let key = web_book::book_key(&source, &book.book_url);
@@ -374,7 +369,7 @@ pub(super) async fn toc_batch(
         let store = store.clone();
         let source_override = source_override.clone();
         async move {
-            let meta = match load_book_meta(&lib, &pool, &book_url).await {
+            let meta = match load_book_meta(&store, &lib, &pool, &book_url).await {
                 Ok(m) => m,
                 Err(e) => {
                     return TocBatchOutcome {

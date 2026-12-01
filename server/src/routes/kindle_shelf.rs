@@ -44,12 +44,12 @@ pub(super) async fn ensure_chapters(
         book_source_type: source.book_source_type,
         ..Default::default()
     };
-    if let Some(m) = load_book_meta(&s.library, db, book_url).await? {
+    if let Some(m) = load_book_meta(&s.store(), &s.library, db, book_url).await? {
         book.toc_url = m.toc_url;
     }
     // 补详情拿 tocUrl（字面量 URL 的情况也要先走 book_info）
     web_book::book_info(&source, &mut book).await?;
-    save_book_meta(&s.library, db, &book).await?;
+    save_book_meta(&s.store(), &s.library, db, &book).await?;
     let chapters = web_book::chapter_list(&source, &book).await?;
     save_chapters(&s.library, book_url, &chapters).await?;
     if let Err(err) =
@@ -359,7 +359,7 @@ pub(super) async fn toc(
     let tp = q.tp.unwrap_or(1).clamp(1, t_pages);
     let start = ((tp - 1) * toc_page as i64) as usize;
     let end = (start + toc_page).min(visible.len());
-    let name = load_book_meta(&s.library, &db.0, &q.book)
+    let name = load_book_meta(&s.store(), &s.library, &db.0, &q.book)
         .await
         .ok()
         .flatten()

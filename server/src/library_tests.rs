@@ -24,8 +24,8 @@ async fn insert_book(
     accessed: i64,
 ) {
     sqlx::query(
-        "INSERT INTO library_books (book_url, name, tier, collected_at, last_accessed_at) \
-         VALUES (?1, ?1, ?2, ?3, ?4)",
+        "INSERT INTO library_books (book_url, tier, collected_at, last_accessed_at) \
+         VALUES (?1, ?2, ?3, ?4)",
     )
     .bind(url)
     .bind(tier)
@@ -34,6 +34,16 @@ async fn insert_book(
     .execute(pool)
     .await
     .expect("insert book");
+}
+
+fn test_store(tag: &str) -> crate::library_store::Store {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("oread-lib-{tag}-{}-{stamp}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    crate::library_store::Store::new(dir)
 }
 
 async fn insert_cached(
@@ -187,6 +197,7 @@ async fn delete_book_removes_rows_and_cancels_active_jobs() {
 #[tokio::test]
 async fn metadata_patch_writes_clears_and_replaces() {
     let p = pool().await;
+    let store = test_store("meta");
     insert_book(&p, "b1", TIER_COLLECTION, Some(now_ms()), now_ms()).await;
 
     let patch = MetadataPatch {
@@ -210,13 +221,13 @@ async fn metadata_patch_writes_clears_and_replaces() {
         ..Default::default()
     };
     assert!(!patch.is_empty());
-    update_metadata(&p, "b1", &patch).await.unwrap();
+    update_metadata(&store, &p, "b1", &patch).await.unwrap();
 
-    let b = load_book(&p, "b1").await.unwrap().unwrap();
+    let b = meta::read(&store, "b1").await.unwrap().unwrap();
     assert_eq!(b.language.as_deref(), Some("zh"));
-    assert_eq!(b.publisher, None, "空白文本应落成 NULL");
+    assert_eq!(b.publisher, None, "空白文本应清空");
     assert_eq!(b.pubdate.as_deref(), Some("2020-01-01"));
-    assert_eq!(b.series_name.as_deref(), Some("银河系漫游指南"));
+    assert_eq!(b.series.as_deref(), Some("银河系漫游指南"));
     assert_eq!(b.series_index, Some(1.5));
 
     let extras = load_metadata_extras(&p, "b1").await.unwrap();
@@ -231,8 +242,8 @@ async fn metadata_patch_writes_clears_and_replaces() {
         tags: Some(vec![]),
         ..Default::default()
     };
-    update_metadata(&p, "b1", &patch2).await.unwrap();
-    let b2 = load_book(&p, "b1").await.unwrap().unwrap();
+    update_metadata(&store, &p, "b1", &patch2).await.unwrap();
+    let b2 = meta::read(&store, "b1").await.unwrap().unwrap();
     assert_eq!(b2.language.as_deref(), Some("zh"), "缺省字段应保持不变");
     let extras2 = load_metadata_extras(&p, "b1").await.unwrap();
     assert!(extras2.tags.is_empty());
@@ -255,10 +266,15 @@ async fn metadata_patch_writes_clears_and_replaces() {
 #[tokio::test]
 async fn adopt_metadata_fills_blanks_and_never_overwrites() {
     let p = pool().await;
+    let store = test_store("adopt");
     insert_book(&p, "b1", TIER_COLLECTION, Some(now_ms()), now_ms()).await;
+    // 先建骨架，让书目录成为权威。
+    meta::ensure(&store, "b1", &meta::Seed::default())
+        .await
+        .unwrap();
 
     let patch = adopt_metadata(
-        &p,
+        &store,
         "b1",
         Some("  银河系漫游指南 "),
         Some(1.0),
@@ -272,10 +288,11 @@ async fn adopt_metadata_fills_blanks_and_never_overwrites() {
         patch.tags,
         Some(vec!["科幻".to_string(), "经典".to_string()])
     );
+    update_metadata(&store, &p, "b1", &patch).await.unwrap();
 
     // 第二次带不同值：已有值保持，补丁为空
     let patch2 = adopt_metadata(
-        &p,
+        &store,
         "b1",
         Some("别的系列"),
         Some(9.0),
@@ -285,14 +302,15 @@ async fn adopt_metadata_fills_blanks_and_never_overwrites() {
     .unwrap();
     assert!(patch2.is_empty(), "已有元数据不应被书源覆盖");
 
-    let b = load_book(&p, "b1").await.unwrap().unwrap();
-    assert_eq!(b.series_name.as_deref(), Some("银河系漫游指南"));
+    let b = meta::read(&store, "b1").await.unwrap().unwrap();
+    assert_eq!(b.series.as_deref(), Some("银河系漫游指南"));
     assert_eq!(b.series_index, Some(1.0));
     let extras = load_metadata_extras(&p, "b1").await.unwrap();
     assert_eq!(extras.tags, vec!["科幻".to_string(), "经典".to_string()]);
 
     // 管理员清空系列后，书源可以再次补上
     update_metadata(
+        &store,
         &p,
         "b1",
         &MetadataPatch {
@@ -302,7 +320,7 @@ async fn adopt_metadata_fills_blanks_and_never_overwrites() {
     )
     .await
     .unwrap();
-    let patch3 = adopt_metadata(&p, "b1", Some("新系列"), None, &[])
+    let patch3 = adopt_metadata(&store, "b1", Some("新系列"), None, &[])
         .await
         .unwrap();
     assert_eq!(patch3.series_name.as_deref(), Some("新系列"));
@@ -353,30 +371,38 @@ async fn adopt_source_fills_only_missing_fields() {
 #[tokio::test]
 async fn seed_book_meta_fills_only_blanks() {
     let p = pool().await;
+    let store = test_store("seed");
     ensure_book(&p, "b-seed").await.unwrap();
     seed_book_meta(
+        &store,
         &p,
         "b-seed",
         Some("  书名  "),
         Some("作者"),
-        Some("https://img.example/c.jpg"),
         Some("简介"),
+        false,
     )
     .await
     .unwrap();
-    let b = load_book(&p, "b-seed").await.unwrap().unwrap();
-    assert_eq!(b.name.as_deref(), Some("书名"));
+    let b = meta::read(&store, "b-seed").await.unwrap().unwrap();
+    assert_eq!(b.real_title(), Some("书名"));
     assert_eq!(b.author.as_deref(), Some("作者"));
-    assert_eq!(b.cover_url.as_deref(), Some("https://img.example/c.jpg"));
     assert_eq!(b.intro.as_deref(), Some("简介"));
 
     // 已有值不被搜索结果覆盖；空串也不写入
-    seed_book_meta(&p, "b-seed", Some("别的书名"), Some(""), None, None)
-        .await
-        .unwrap();
-    let b = load_book(&p, "b-seed").await.unwrap().unwrap();
-    assert_eq!(b.name.as_deref(), Some("书名"));
+    seed_book_meta(
+        &store,
+        &p,
+        "b-seed",
+        Some("别的书名"),
+        Some(""),
+        None,
+        false,
+    )
+    .await
+    .unwrap();
+    let b = meta::read(&store, "b-seed").await.unwrap().unwrap();
+    assert_eq!(b.real_title(), Some("书名"));
     assert_eq!(b.author.as_deref(), Some("作者"));
-    assert_eq!(b.cover_url.as_deref(), Some("https://img.example/c.jpg"));
     assert_eq!(b.intro.as_deref(), Some("简介"));
 }

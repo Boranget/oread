@@ -294,12 +294,15 @@
         <div class="card lib-book">
           <div class="lib-book-main">
             <div class="lib-book-head">
-              <b class="lib-book-name">{b.name || b.book_url}</b>
+              <b class="lib-book-name">{b.name || '未命名书籍'}</b>
               <span class="badge src-badge">{sourceLabel(b)}</span>
               {#if b.download_percent != null}
                 <span class="badge" class:ok={b.download_percent >= 100}>{progressLabel(b)}</span>
               {/if}
             </div>
+            {#if !b.name || b.name === '未命名书籍'}
+              <div class="muted tiny-note lib-book-url">{b.book_url}</div>
+            {/if}
             <div class="muted tiny-note">
               {b.author || '佚名'}{#if b.series_name} · {b.series_name}{#if b.series_index != null} #{b.series_index}{/if}{/if} · 已缓存 {b.cached_chapters} / {b.total_chapter_num || '?'} 章 · 正文 {fmtBytes(b.content_bytes)}{#if b.image_bytes} · 图片 {fmtBytes(b.image_bytes)}{/if}
               · 最近访问 {fmtDate(b.last_accessed_at)}
@@ -343,6 +346,7 @@
   .lib-book-main { flex: 1; min-width: 0; display: grid; gap: 4px; }
   .lib-book-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; min-width: 0; }
   .lib-book-name { overflow-wrap: anywhere; }
+  .lib-book-url { overflow-wrap: anywhere; }
   .lib-book-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
   .lib-meter { height: 6px; border: 1px solid var(--border); background: transparent; }
   .lib-meter div { height: 100%; background: var(--accent); }

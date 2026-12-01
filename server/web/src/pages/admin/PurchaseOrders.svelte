@@ -86,7 +86,7 @@
           <div class="lib-job">
             <div class="lib-job-main">
               <div class="lib-book-head">
-                <b class="lib-book-name">{j.book_url}</b>
+                <b class="lib-book-name">{j.name || '未命名书籍'}</b>
                 <span class="badge">{STATUS_LABEL[j.status] || j.status}</span>
               </div>
               <div class="muted tiny-note">
@@ -112,7 +112,7 @@
             <div class="lib-job">
               <div class="lib-job-main">
                 <div class="lib-book-head">
-                  <b class="lib-book-name">{j.book_url}</b>
+                  <b class="lib-book-name">{j.name || '未命名书籍'}</b>
                   <span class="badge">{STATUS_LABEL[j.status] || j.status}</span>
                 </div>
                 <div class="muted tiny-note">

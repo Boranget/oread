@@ -31,9 +31,10 @@ use crate::auth::AuthUser;
 use crate::ebook::format::txt::normalize_author;
 use crate::ebook::xml::xml_escape;
 use crate::error::{AppError, AppResult};
-use crate::library;
+use crate::library::{self, LibraryBook};
+use crate::library_store::index::{self, IndexRow};
+use crate::library_store::{comic, meta, Store};
 use crate::routes::export::{cbz_download, epub_download};
-use crate::routes::image::{proxy_image, ImageQ};
 use crate::routes::AppState;
 
 const NAV_TYPE: &str = "application/atom+xml;profile=opds-catalog;kind=navigation";
@@ -123,13 +124,6 @@ impl Sort {
             Sort::Collected => "collected",
         }
     }
-
-    fn column(self) -> &'static str {
-        match self {
-            Sort::Accessed => "b.last_accessed_at",
-            Sort::Collected => "COALESCE(b.collected_at, 0)",
-        }
-    }
 }
 
 async fn navigation(
@@ -200,14 +194,13 @@ pub struct BooksQ {
     pub limit: Option<i64>,
 }
 
-#[derive(Debug, sqlx::FromRow)]
+#[derive(Debug, Clone)]
 struct OpdsRow {
     book_url: String,
-    name: Option<String>,
+    name: String,
     author: Option<String>,
     intro: Option<String>,
     cover_url: Option<String>,
-    origin: Option<String>,
     language: Option<String>,
     publisher: Option<String>,
     pubdate: Option<String>,
@@ -215,10 +208,67 @@ struct OpdsRow {
     series_index: Option<f64>,
     last_accessed_at: i64,
     collected_at: Option<i64>,
+    is_comic: bool,
     /// 已缓存且有正文的文本章节数（决定是否提供 EPUB）
     text_cached: i64,
     /// 已落盘的漫画图片数（决定是否提供 CBZ）
     image_cached: i64,
+}
+
+impl OpdsRow {
+    fn from_index(row: &IndexRow, db: &LibraryBook) -> Self {
+        let name = if meta::is_placeholder(&row.title, &row.book_url) {
+            meta::UNTITLED.to_string()
+        } else {
+            row.title.clone()
+        };
+        let is_comic = row.kind == "comic";
+        let cover_url = row.cover_href.as_deref().map(|href| {
+            let book_id = Store::book_id(&row.book_url);
+            if is_comic {
+                comic::local_image_url_v(&book_id, href, row.revision)
+            } else {
+                comic::local_image_url_v(&book_id, &format!("OEBPS/{href}"), row.revision)
+            }
+        });
+        Self {
+            book_url: row.book_url.clone(),
+            name,
+            author: row.author.clone(),
+            intro: row.description.clone(),
+            cover_url,
+            language: row.language.clone(),
+            publisher: row.publisher.clone(),
+            pubdate: row.pubdate.clone(),
+            series_name: row.series.clone(),
+            series_index: row.series_index,
+            last_accessed_at: db.last_accessed_at,
+            collected_at: db.collected_at,
+            is_comic,
+            text_cached: if is_comic { 0 } else { db.cached_chapters },
+            image_cached: if is_comic { db.cached_chapters } else { 0 },
+        }
+    }
+}
+
+async fn load_status_map(
+    pool: &SqlitePool,
+    urls: &[String],
+) -> AppResult<HashMap<String, LibraryBook>> {
+    if urls.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let marks = (1..=urls.len())
+        .map(|i| format!("?{i}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let sql = format!("SELECT * FROM library_books WHERE book_url IN ({marks})");
+    let mut query = sqlx::query_as::<_, LibraryBook>(&sql);
+    for url in urls {
+        query = query.bind(url);
+    }
+    let rows = query.fetch_all(pool).await?;
+    Ok(rows.into_iter().map(|b| (b.book_url.clone(), b)).collect())
 }
 
 fn parse_cursor(raw: Option<&str>) -> AppResult<(i64, String)> {
@@ -248,38 +298,48 @@ async fn books(
     let limit = q.limit.unwrap_or(50).clamp(1, 100);
     let (ts, after_url) = parse_cursor(q.cursor.as_deref())?;
 
-    let sql = format!(
-        "SELECT b.book_url, b.name, b.author, b.intro, b.cover_url, b.origin, \
-                b.language, b.publisher, b.pubdate, \
-                b.series_name, b.series_index, b.last_accessed_at, b.collected_at, \
-                CASE WHEN b.book_source_type = 2 THEN 0 ELSE b.cached_chapters END AS text_cached, \
-                CASE WHEN b.book_source_type = 2 THEN b.cached_chapters ELSE 0 END AS image_cached \
-         FROM library_books b \
-         WHERE b.tier = 'collection' \
-           AND (?1 = 'all' \
-                OR (?1 = 'text' AND b.book_source_type <> 2) \
-                OR (?1 = 'comic' AND b.book_source_type = 2)) \
-           AND ({col} < ?2 OR ({col} = ?2 AND b.book_url > ?3)) \
-         ORDER BY {col} DESC, b.book_url ASC LIMIT ?4",
-        col = sort.column()
-    );
-    let rows: Vec<OpdsRow> = sqlx::query_as(&sql)
-        .bind(kind.as_str())
-        .bind(ts)
-        .bind(&after_url)
-        .bind(limit + 1)
-        .fetch_all(&s.library)
-        .await?;
-    let has_more = rows.len() as i64 > limit;
-    let page: Vec<&OpdsRow> = rows.iter().take(limit as usize).collect();
-    let next_cursor = if has_more {
-        page.last().map(|b| {
-            let key = match sort {
-                Sort::Collected => b.collected_at.unwrap_or(0),
-                Sort::Accessed => b.last_accessed_at,
-            };
-            format!("{key}:{}", b.book_url)
+    let index = index::shared(s.store().root())
+        .await
+        .map_err(|e| AppError::Internal(format!("打开索引失败：{e}")))?;
+    let index_rows = index
+        .rows()
+        .await
+        .map_err(|e| AppError::Internal(format!("读取索引失败：{e}")))?;
+    let urls = index_rows
+        .iter()
+        .map(|r| r.book_url.clone())
+        .collect::<Vec<_>>();
+    let dbs = load_status_map(&s.library, &urls).await?;
+    let mut rows: Vec<OpdsRow> = index_rows
+        .iter()
+        .filter_map(|r| dbs.get(&r.book_url).map(|db| OpdsRow::from_index(r, db)))
+        .filter(|b| {
+            b.collected_at.map(|_| true).unwrap_or(false)
+                && match kind {
+                    Kind::All => true,
+                    Kind::Text => !b.is_comic,
+                    Kind::Comic => b.is_comic,
+                }
+                // 临时缓存不进 OPDS，只暴露 tier=collection。
+                && dbs
+                    .get(&b.book_url)
+                    .map(|db| db.tier == library::TIER_COLLECTION)
+                    .unwrap_or(false)
         })
+        .collect();
+
+    let key = |b: &OpdsRow| match sort {
+        Sort::Collected => b.collected_at.unwrap_or(0),
+        Sort::Accessed => b.last_accessed_at,
+    };
+    rows.sort_by(|a, b| key(b).cmp(&key(a)).then(a.book_url.cmp(&b.book_url)));
+    // keyset 游标：与旧 SQL 的 `key < ts OR (key = ts AND url > after)` 等价。
+    rows.retain(|b| key(b) < ts || (key(b) == ts && b.book_url > after_url));
+    let has_more = rows.len() as i64 > limit;
+    rows.truncate(limit as usize);
+    let page: Vec<&OpdsRow> = rows.iter().collect();
+    let next_cursor = if has_more {
+        page.last().map(|b| format!("{}:{}", key(b), b.book_url))
     } else {
         None
     };
@@ -349,12 +409,7 @@ fn render_books_feed(
 }
 
 fn write_entry(x: &mut String, base: &str, b: &OpdsRow, tags: Option<&Vec<String>>) {
-    let name = b
-        .name
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(&b.book_url);
+    let name = b.name.as_str();
     let author = normalize_author(b.author.as_deref().unwrap_or(""));
     let updated = atom_time(b.last_accessed_at.max(0));
     let entry_id = format!(
@@ -444,12 +499,9 @@ fn write_entry(x: &mut String, base: &str, b: &OpdsRow, tags: Option<&Vec<String
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        let href = if b.origin.as_deref().unwrap_or("").trim().is_empty() {
-            // 没有书源就带不上 Referer/UA，直接把源站封面地址交给阅读器。
-            cover.to_string()
-        } else {
-            format!("{base}/opds/cover?book_url={encoded}")
-        };
+        // 封面文件在书目录里；统一经 /opds/cover 读取，客户端不需要登录网页端。
+        let _ = cover;
+        let href = format!("{base}/opds/cover?book_url={encoded}");
         writeln!(
             x,
             r#"<link rel="http://opds-spec.org/image" href="{}"/>
@@ -527,57 +579,57 @@ async fn download_cbz(
 
 async fn cover(
     State(s): State<AppState>,
-    u: AuthUser,
-    headers: HeaderMap,
+    _u: AuthUser,
+    _headers: HeaderMap,
     Query(q): Query<BookQ>,
 ) -> Response {
     if let Err(e) = require_book_url(&q.book_url) {
         return e.into_response();
     }
-    let book = match library::load_book(&s.library, q.book_url.trim()).await {
-        Ok(Some(b)) => b,
-        Ok(None) => {
-            return (StatusCode::NOT_FOUND, "馆藏里没有这本书\n").into_response();
-        }
+    let book_url = q.book_url.trim();
+    let store = s.store();
+    let (path, mime) = match store.open_book(book_url).await {
+        Ok(Some(opened)) => match opened.meta.cover {
+            Some(cover) => {
+                match crate::library_store::safe_join(&opened.dir.join("OEBPS"), &cover.href) {
+                    Ok(path) => (path, cover.media_type),
+                    Err(_) => return (StatusCode::NOT_FOUND, "封面路径非法\n").into_response(),
+                }
+            }
+            None => return (StatusCode::NOT_FOUND, "这本书没有封面\n").into_response(),
+        },
+        Ok(None) => match store.open_comic(book_url).await {
+            Ok(Some(opened)) => match opened.meta.cover.as_deref() {
+                Some(href) => match crate::library_store::safe_join(&opened.dir, href) {
+                    Ok(path) => {
+                        let mime = if href.ends_with(".webp") {
+                            "image/webp"
+                        } else if href.ends_with(".png") {
+                            "image/png"
+                        } else {
+                            "image/jpeg"
+                        };
+                        (path, mime.to_string())
+                    }
+                    Err(_) => return (StatusCode::NOT_FOUND, "封面路径非法\n").into_response(),
+                },
+                None => return (StatusCode::NOT_FOUND, "这本书没有封面\n").into_response(),
+            },
+            Ok(None) => return (StatusCode::NOT_FOUND, "馆藏里没有这本书\n").into_response(),
+            Err(e) => return AppError::from(e).into_response(),
+        },
         Err(e) => return AppError::from(e).into_response(),
     };
-    let Some(url) = book
-        .cover_url
-        .as_deref()
-        .and_then(|c| resolve_cover(&book.book_url, c))
-    else {
-        return (StatusCode::NOT_FOUND, "这本书没有封面\n").into_response();
-    };
-    let source = book.origin.as_deref().map(str::trim).unwrap_or("");
-    if source.is_empty() {
-        // 无书源信息时无法带 Referer/UA，退回 302 让客户端直接取源站封面。
-        return axum::response::Redirect::temporary(&url).into_response();
+    match tokio::fs::read(&path).await {
+        Ok(data) => {
+            let mut res = Response::new(Body::from(data));
+            if let Ok(value) = HeaderValue::from_str(&mime) {
+                res.headers_mut().insert(header::CONTENT_TYPE, value);
+            }
+            res
+        }
+        Err(_) => (StatusCode::NOT_FOUND, "封面文件不存在\n").into_response(),
     }
-    let iq = ImageQ {
-        url,
-        source: Some(source.to_string()),
-        book_url: None,
-        chapter_url: None,
-        eink: None,
-        slice: None,
-        i: None,
-        dw: None,
-        vh: None,
-        ov: None,
-    };
-    proxy_image(State(s), u, headers, Query(iq)).await
-}
-
-fn resolve_cover(book_url: &str, raw: &str) -> Option<String> {
-    let raw = raw.trim();
-    if raw.is_empty() {
-        return None;
-    }
-    if raw.starts_with("http://") || raw.starts_with("https://") {
-        return Some(raw.to_string());
-    }
-    let base = url::Url::parse(book_url).ok()?;
-    base.join(raw).ok().map(|u| u.to_string())
 }
 
 // ---------------------------------------------------------------------------
@@ -661,11 +713,10 @@ mod tests {
     fn row() -> OpdsRow {
         OpdsRow {
             book_url: "https://example.test/book?a=1&b=2".into(),
-            name: Some("A & B <书>".into()),
+            name: "A & B <书>".into(),
             author: Some("作者：张三".into()),
             intro: Some("简介".into()),
             cover_url: Some("https://img.test/c.jpg".into()),
-            origin: Some("https://src.test".into()),
             language: Some("zh".into()),
             publisher: Some("出版社".into()),
             pubdate: Some("2024-01-02".into()),
@@ -673,6 +724,7 @@ mod tests {
             series_index: Some(2.0),
             last_accessed_at: 1_700_000_000_000,
             collected_at: Some(1),
+            is_comic: false,
             text_cached: 1,
             image_cached: 0,
         }
@@ -726,19 +778,6 @@ mod tests {
         ));
         assert!(!xml.contains("/opds/download/cbz"), "没有图片就不提供 CBZ");
         assert!(xml.contains("/opds/cover?book_url="));
-    }
-
-    #[test]
-    fn relative_cover_resolves_against_book_url() {
-        assert_eq!(
-            resolve_cover("https://a.test/x/y", "../img/c.jpg").unwrap(),
-            "https://a.test/img/c.jpg"
-        );
-        assert_eq!(
-            resolve_cover("https://a.test/x", "https://cdn.test/c.jpg").unwrap(),
-            "https://cdn.test/c.jpg"
-        );
-        assert!(resolve_cover("https://a.test/x", "   ").is_none());
     }
 
     #[test]

@@ -875,16 +875,22 @@ pub async fn admin_assign_shelf(
             failures.push(json!({ "book_id": id, "error": "馆藏里没有这本书" }));
             continue;
         };
-        // bookshelf.title 是 NOT NULL；馆藏缺书名时用 book_url 兜底。
-        let title = book.name.as_deref().unwrap_or(id.as_str());
+        // 书名/作者/封面只来自书目录；目录还没有真实书名时用占位，不写 URL。
+        let file = crate::library_store::meta::read(&state.store(), id).await?;
+        let title = file
+            .as_ref()
+            .and_then(|f| f.real_title())
+            .unwrap_or(crate::library_store::meta::UNTITLED);
+        let author = file.as_ref().and_then(|f| f.author.clone());
+        let cover = file.as_ref().and_then(|f| f.cover_url.clone());
         sqlx::query(
             "INSERT INTO bookshelf (book_id, title, author, cover, source_id) \
              VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(book_id) DO NOTHING",
         )
         .bind(id)
         .bind(title)
-        .bind(book.author.as_deref())
-        .bind(book.cover_url.as_deref())
+        .bind(author.as_deref())
+        .bind(cover.as_deref())
         .bind(book.origin.as_deref())
         .execute(&pool)
         .await?;
@@ -896,9 +902,9 @@ pub async fn admin_assign_shelf(
              cover_url = COALESCE(excluded.cover_url, book_meta.cover_url)",
         )
         .bind(id)
-        .bind(book.name.as_deref())
-        .bind(book.author.as_deref())
-        .bind(book.cover_url.as_deref())
+        .bind(Some(title))
+        .bind(author.as_deref())
+        .bind(cover.as_deref())
         .execute(&pool)
         .await?;
         added += 1;

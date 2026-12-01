@@ -197,7 +197,7 @@ pub(super) async fn content(
             "prefetch_hint": {"count": prefetch, "priority": "high"},
         })));
     }
-    let book_name = book_name_of(&s.library, &c.book_url)
+    let book_name = book_name_of(&s.store(), &s.library, &c.book_url)
         .await
         .unwrap_or_default();
     if apply_replace {

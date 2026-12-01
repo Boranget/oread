@@ -26,7 +26,7 @@ use scraper::{Html, Selector};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::{comic, files, index, opf, usage, Store, CONTAINER_XML, STYLE_CSS};
+use super::{files, index, opf, usage, Store, CONTAINER_XML, STYLE_CSS};
 use crate::library;
 
 /// 上传包上限（EPUB / CBZ 压缩包本身）。
@@ -1237,64 +1237,71 @@ pub struct DuplicateHit {
     pub author: Option<String>,
 }
 
+/// 从书目录补齐一条查重命中记录。
+async fn dup_hit(store: &Store, kind: &'static str, book_url: String) -> DuplicateHit {
+    let file = super::meta::read(store, &book_url).await.ok().flatten();
+    DuplicateHit {
+        kind,
+        book_url,
+        name: file
+            .as_ref()
+            .and_then(|f| f.real_title())
+            .map(str::to_string),
+        author: file.and_then(|f| f.author),
+    }
+}
+
 /// 三层查重：文件 SHA-256 → 正文指纹 → 书名 + 作者。
+///
+/// 元数据以书目录为权威：哈希命中只查 `book_url`，书名/作者再从 OPF 读取；
+/// 书名+作者查重直接扫派生索引。
 pub async fn find_duplicates(
+    store: &Store,
     pool: &sqlx::SqlitePool,
     info: &StageInfo,
 ) -> Result<Vec<DuplicateHit>, ImportError> {
-    let mut out = Vec::new();
-    let file: Option<(String, Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT book_url, name, author FROM library_books WHERE file_sha256 = ?1 LIMIT 1",
-    )
-    .bind(&info.sha256)
-    .fetch_optional(pool)
-    .await?;
-    if let Some((book_url, name, author)) = file {
-        out.push(DuplicateHit {
-            kind: "file",
-            book_url,
-            name,
-            author,
-        });
+    let mut out: Vec<DuplicateHit> = Vec::new();
+
+    let file: Option<String> =
+        sqlx::query_scalar("SELECT book_url FROM library_books WHERE file_sha256 = ?1 LIMIT 1")
+            .bind(&info.sha256)
+            .fetch_optional(pool)
+            .await?;
+    if let Some(book_url) = file {
+        out.push(dup_hit(store, "file", book_url).await);
     }
     if let Some(fp) = info.content_fingerprint.as_deref() {
-        let content: Option<(String, Option<String>, Option<String>)> = sqlx::query_as(
-            "SELECT book_url, name, author FROM library_books \
-             WHERE content_fingerprint = ?1 LIMIT 1",
+        let content: Option<String> = sqlx::query_scalar(
+            "SELECT book_url FROM library_books WHERE content_fingerprint = ?1 LIMIT 1",
         )
         .bind(fp)
         .fetch_optional(pool)
         .await?;
-        if let Some((book_url, name, author)) = content {
+        if let Some(book_url) = content {
             if !out.iter().any(|h| h.book_url == book_url) {
-                out.push(DuplicateHit {
-                    kind: "content",
-                    book_url,
-                    name,
-                    author,
-                });
+                out.push(dup_hit(store, "content", book_url).await);
             }
         }
     }
-    if !info.title.trim().is_empty() {
-        let title_author: Option<(String, Option<String>, Option<String>)> = sqlx::query_as(
-            "SELECT book_url, name, author FROM library_books \
-             WHERE lower(trim(name)) = lower(trim(?1)) \
-               AND lower(trim(coalesce(author, ''))) = lower(trim(coalesce(?2, ''))) \
-             LIMIT 1",
-        )
-        .bind(&info.title)
-        .bind(info.author.as_deref().unwrap_or(""))
-        .fetch_optional(pool)
-        .await?;
-        if let Some((book_url, name, author)) = title_author {
-            if !out.iter().any(|h| h.book_url == book_url) {
-                out.push(DuplicateHit {
-                    kind: "title_author",
-                    book_url,
-                    name,
-                    author,
-                });
+    let title = info.title.trim().to_lowercase();
+    if !title.is_empty() {
+        let author = info
+            .author
+            .as_deref()
+            .map(|a| a.trim().to_lowercase())
+            .unwrap_or_default();
+        if let Ok(index) = index::shared(store.root()).await {
+            if let Ok(rows) = index.rows().await {
+                for row in rows {
+                    let row_title = row.title.trim().to_lowercase();
+                    let row_author = row.author.as_deref().unwrap_or("").trim().to_lowercase();
+                    if row_title == title && row_author == author {
+                        if !out.iter().any(|h| h.book_url == row.book_url) {
+                            out.push(dup_hit(store, "title_author", row.book_url).await);
+                        }
+                        break;
+                    }
+                }
             }
         }
     }
@@ -1421,7 +1428,7 @@ pub async fn commit(
     }
 
     // DB 写失败时目录已经是新的：保留现场并报错，管理员可重建索引/重试。
-    upsert_library_book(pool, store, &meta, &info).await?;
+    upsert_library_book(pool, &meta, &info).await?;
 
     index::sync_book(store, &final_url).await;
     let _ = usage::refresh_rollup(pool, store, &final_url).await;
@@ -1471,43 +1478,20 @@ async fn book_url_taken(
 
 async fn upsert_library_book(
     pool: &sqlx::SqlitePool,
-    store: &Store,
     meta: &opf::OpfMeta,
     info: &StageInfo,
 ) -> Result<(), ImportError> {
     let now = chrono::Utc::now().timestamp_millis();
-    let book_id = Store::book_id(&meta.book_url);
-    let cover_url = meta
-        .cover
-        .as_ref()
-        .map(|c| comic::local_image_url_v(&book_id, &format!("OEBPS/{}", c.href), meta.revision));
-    let cover_url = if meta.cover.is_some() {
-        cover_url
-    } else {
-        None
-    };
     let chapter_count = meta.chapters.iter().filter(|c| !c.is_volume).count() as i64;
     let origin_name = "本地导入";
-    let _ = store;
 
     sqlx::query(
         "INSERT INTO library_books (
-            book_url, name, author, kind, cover_url, intro, language, publisher, pubdate,
-            series_name, series_index, book_source_type, total_chapter_num, tier,
+            book_url, book_source_type, total_chapter_num, tier,
             collected_at, last_accessed_at, checked_at, file_sha256, content_fingerprint,
             import_filename, origin_name
-         ) VALUES (?1,?2,?3,'text',?4,?5,?6,?7,?8,?9,?10,1,?11,'collection',?12,?12,?12,?13,?14,?15,?16)
+         ) VALUES (?1,1,?2,'collection',?3,?3,?3,?4,?5,?6,?7)
          ON CONFLICT(book_url) DO UPDATE SET
-            name = excluded.name,
-            author = excluded.author,
-            kind = excluded.kind,
-            cover_url = excluded.cover_url,
-            intro = excluded.intro,
-            language = excluded.language,
-            publisher = excluded.publisher,
-            pubdate = excluded.pubdate,
-            series_name = excluded.series_name,
-            series_index = excluded.series_index,
             book_source_type = excluded.book_source_type,
             total_chapter_num = excluded.total_chapter_num,
             tier = 'collection',
@@ -1520,15 +1504,6 @@ async fn upsert_library_book(
             origin_name = excluded.origin_name",
     )
     .bind(&meta.book_url)
-    .bind(&meta.title)
-    .bind(&meta.author)
-    .bind(&cover_url)
-    .bind(&meta.description)
-    .bind(&meta.language)
-    .bind(&meta.publisher)
-    .bind(&meta.pubdate)
-    .bind(&meta.series)
-    .bind(meta.series_index)
     .bind(chapter_count)
     .bind(now)
     .bind(&info.sha256)

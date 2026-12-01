@@ -173,6 +173,9 @@
         author: r.author,
         coverUrl: r.cover_url,
         intro: r.intro,
+        bookSourceType:
+          r.type === 'image' || r.kind === 'comic' ? 2 : undefined,
+        kind: r.kind || (r.type === 'image' ? 'comic' : undefined),
       });
       collectedIds = new Set([...collectedIds, r.book_url]);
       notice = res && res.queued

@@ -1683,7 +1683,7 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
   - **`title` 回填链**：① 抓取结果；② 请求参数 `title`；③ 按 `chapter_url` 反查 `library_chapters.title`；都无则为 `null`。前端无需自行补 `book_url`，`title` 仅用于展示，缺失不影响正文。
   - 正文抓取支持 `nextContentUrl` 拼接（最多 10 页）；`sourceRegex` → `replaceRegex` 先源清洗后可读性替换。
   - **阅读时默认不再执行用户替换规则**（`use_replace_rule` 缺省关闭）：广告/水印清理改为管理员在「在线书源 → 内容净化」里对已落库的 EPUB 章节显式扫描并写回（见 6.12.10.1）。请求仍可用 `use_replace=true` 显式开启，或账号设置 `use_replace_rule` 为开时沿用；本地导入的 EPUB / CBZ（`origin` 为空）始终跳过，避免误伤归一化后的正文。执行时按 `replace_rules.order,id` 应用：标题受 `scope_title` 控制，正文受 `scope_content` 控制；`scope`/`exclude_scope` 每行一个书名或书源域名，命中任一即生效（[replace_pipeline.rs](../server/src/routes/replace_pipeline.rs)）。
-  - 书名取自馆藏书目（`library_books.name`），读时用当前账号的 `book_meta` 覆盖；回填成功（即响应 `book_url` 非空）时书名作用域规则可正常匹配，回填失败已直接 400，不会带着空书名执行规则。
+  - 书名取自书目录（`content.opf` / `oread.json`，经 `library_store::meta::read`），读时用当前账号的 `book_meta` 覆盖；回填成功（即响应 `book_url` 非空）时书名作用域规则可正常匹配，回填失败已直接 400，不会带着空书名执行规则。
   - 随后按用户 `image_style` 改写 `<img>`：`0` 原样、`1` 追加 `max-width:100%;height:auto;`、`2` 追加 `display:block;margin:0 auto;`、`3` 删除图片标签（[replace.rs](../server/src/routes/replace.rs#L229-L255)）。
   - 抓取成功后**书目录已存在**时写入章节文件（`save_text_prefer_dir`）；目录不存在时本次只返回结果、不落盘，等目录同步后下一次再写。目录是正文唯一副本，不再写 `library_content`。
   - `size_bytes` 用 `content.len()`（UTF-8 字节数）近似。
@@ -2300,7 +2300,7 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
 |---|---|---|---|
 | `tier` | string | `collection` | `collection` / `temp` / `all` |
 | `sort` | string | `title` | `title`（书名） / `author`（作者）；排序与分页走 `index.db` |
-| `q` | string | — | 模糊匹配 `index.db` 的书名/作者/系列/主题/简介（`%`/`_` 已转义为字面量）；索引不可用时退回 `library.db` 的书名/作者 |
+| `q` | string | — | 模糊匹配 `index.db` 的书名/作者/系列/主题/简介（`%`/`_` 已转义为字面量）；索引不可用时列表为空，不回退 `library.db` |
 | `cursor` | string | — | 不透明 keyset 游标，原样回传上一页的 `next_cursor`；首页不传 |
 | `limit` | integer | 50 | clamp 1..200 |
 
@@ -2361,8 +2361,8 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
 - 行为：按 `index.db` 的 `(title, book_url)` 或 `(author, book_url)` 升序 keyset 分页，**不使用 OFFSET**；不返回总数。
   - 列表不再依赖“最近访问时间”，阅读一本书不会让馆藏顺序跳动。
   - 书名/作者/系列/语言/出版信息以目录（`index.db`）为准；来源、占用、缓存进度与时间从 `library.db` 补充，索引里还没有对应书目的行这些字段为 0/null。
-  - 搜索在 `index.db` 内完成（书名/作者/系列/主题/简介）；索引为空或打不开时整页退回 `library.db`（书名/作者），避免刚部署/重建期间列表空白。
-  - `index.db` 是派生缓存：启动时后台重建，写路径增量刷新；删掉只会短暂退回数据库结果。
+  - 搜索在 `index.db` 内完成（书名/作者/系列/主题/简介）；索引为空或打不开时列表为空，不回退 `library.db`，等后台重建完成即可恢复。
+  - `index.db` 是派生缓存：启动时后台重建，写路径增量刷新；删掉后由书目录重新生成。
 
 ### 6.12.3 单书元数据：`GET` / `POST /api/library/book/meta`
 
@@ -2635,7 +2635,7 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
   - `chapters[]`：文字书 `{id, title, url, is_volume, cached}`；漫画 `{id, title, url, is_volume, pages, cached}`。
 - 正文限制：最多 5000 段、单段 20000 字、总计 200 万字；空正文返回 `400`。
 - 换封面：接受 base64（`mime` + `data`）或图片网络地址（`url`）。网络地址由服务端经 `image_fetch` 下载（SSRF / MIME 校验，上限 10 MB），再写 `OEBPS/images/cover.<ext>` 并更新 OPF；旧扩展名不同会删除旧文件，同时把
-  `library_books.cover_url` 指到 `oread-img://<book_id>/OEBPS/images/cover.<ext>?v=<revision>`。
+  OPF 的 `cover-image` 指向 `OEBPS/images/cover.<ext>`，列表通过 `oread-img://<book_id>/OEBPS/images/cover.<ext>?v=<revision>` 读取。
 - 换漫画页：保持页序号与文件名前缀，扩展名随实际格式变化；页表更新 `mime/width/height/bytes`，
   旧扩展名文件删除。
 - 落盘顺序：正文/图片 → `nav.xhtml` → `content.opf`；漫画为图片 → `oread.json` → `ComicInfo.xml`。
@@ -2695,8 +2695,8 @@ OPF 改名为 `OEBPS/content.opf` 并重写 `container.xml`。只重写 OPF mani
 同一父目录的图片算一章；根目录固定第 1 章，其余目录按自然序排列。非图片条目跳过并
 在 `warnings` 里汇总（最多列 5 个示例）；无法识别或格式不支持的图片同样跳过。图片宽高
 在解压时读取，失败只告警，阅读时再补。CBZ 不复制独立封面文件：优先取 `ComicInfo.xml`
-的 `<Pages><Page Image="N" Type="FrontCover"/></Pages>`，缺省第一页，入库时写入
-`library_books.cover_url`（`oread-img://` 本地图片地址）。
+的 `<Pages><Page Image="N" Type="FrontCover"/></Pages>`，缺省第一页，写入
+`oread.json` 的 `cover`（列表读成 `oread-img://` 本地图片地址）。
 
 - 两步导入（EPUB 与 CBZ 共用 commit）：
   1. `POST /api/library/import/epub` 或 `POST /api/library/import/cbz`

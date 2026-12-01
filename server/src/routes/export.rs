@@ -548,16 +548,14 @@ mod tests {
         pool
     }
 
-    async fn insert_book(pool: &SqlitePool, book: &str, name: &str, author: &str, kind: i64) {
+    async fn insert_book(pool: &SqlitePool, book: &str, kind: i64) {
         sqlx::query(
             "INSERT INTO library_books \
-             (book_url, name, author, origin, origin_name, tier, book_source_type, \
+             (book_url, origin, origin_name, tier, book_source_type, \
               collected_at, last_accessed_at) \
-             VALUES (?1, ?2, ?3, 'https://src', '测试源', 'collection', ?4, 1, 1)",
+             VALUES (?1, 'https://src', '测试源', 'collection', ?2, 1, 1)",
         )
         .bind(book)
-        .bind(name)
-        .bind(author)
         .bind(kind)
         .execute(pool)
         .await
@@ -607,8 +605,19 @@ mod tests {
     }
 
     async fn build_text_book(pool: &SqlitePool, data_dir: &Path, book: &str) -> Store {
-        insert_book(pool, book, "测试书", "测试作者", 0).await;
+        insert_book(pool, book, 0).await;
         let store = Store::new(data_dir);
+        crate::library_store::meta::ensure(
+            &store,
+            book,
+            &crate::library_store::meta::Seed {
+                title: Some("测试书".into()),
+                author: Some("测试作者".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
         let chapters = text_chapters(book);
         store_write::sync_toc(pool, &store, book, &chapters)
             .await
@@ -633,8 +642,20 @@ mod tests {
     }
 
     async fn build_comic_book(pool: &SqlitePool, data_dir: &Path, book: &str) -> Store {
-        insert_book(pool, book, "漫画书", "画师", 2).await;
+        insert_book(pool, book, 2).await;
         let store = Store::new(data_dir);
+        crate::library_store::meta::ensure(
+            &store,
+            book,
+            &crate::library_store::meta::Seed {
+                title: Some("漫画书".into()),
+                author: Some("画师".into()),
+                is_comic: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
         let chapters = vec![
             BookChapter {
                 url: "https://c/ch1".into(),

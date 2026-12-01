@@ -54,6 +54,7 @@ fn clean(v: Option<&str>) -> Option<&str> {
 
 /// 书源 id 解析：显式参数优先，其次书籍元数据里的 origin。
 async fn resolve_source_id(
+    store: &crate::library_store::Store,
     lib: &SqlitePool,
     pool: &SqlitePool,
     source: Option<&str>,
@@ -63,7 +64,7 @@ async fn resolve_source_id(
         return Ok(s.to_string());
     }
     if let Some(bu) = clean(book_url) {
-        if let Some(meta) = load_book_meta(lib, pool, bu).await? {
+        if let Some(meta) = load_book_meta(store, lib, pool, bu).await? {
             if let Some(origin) = clean(meta.origin.as_deref()) {
                 return Ok(origin.to_string());
             }
@@ -175,6 +176,7 @@ async fn source_type(
         }
     }
     let id = resolve_source_id(
+        &s.store(),
         &s.library,
         &db.0,
         q.source.as_deref(),
@@ -204,6 +206,7 @@ async fn chapter_images(
         return Ok(Json(value));
     }
     let source_id = resolve_source_id(
+        &s.store(),
         &s.library,
         &db.0,
         q.source.as_deref(),

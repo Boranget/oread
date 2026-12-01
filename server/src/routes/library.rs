@@ -25,6 +25,7 @@ use crate::error::{AppError, AppResult};
 use crate::image_fetch;
 use crate::library::{self, LibraryBook};
 use crate::library_store::index::{self, IndexRow, Sort};
+use crate::library_store::{comic as store_comic, meta, Store};
 use crate::routes::AppState;
 
 pub fn routes() -> Router<AppState> {
@@ -156,24 +157,34 @@ struct ListItem {
 
 impl ListItem {
     fn from_index(row: &IndexRow, db: Option<&LibraryBook>, sort: Sort) -> Self {
-        let name = if row.title.trim().is_empty() {
-            db.and_then(|b| b.name.clone()).unwrap_or_default()
+        let name = if meta::is_placeholder(&row.title, &row.book_url) {
+            meta::UNTITLED.to_string()
         } else {
             row.title.clone()
         };
         let kind = if row.kind.trim().is_empty() {
-            db.and_then(|b| b.kind.clone())
+            None
         } else {
             Some(row.kind.clone())
         };
+        let cover_url = row.cover_href.as_deref().map(|href| {
+            let book_id = Store::book_id(&row.book_url);
+            if row.kind == "comic" {
+                store_comic::local_image_url_v(&book_id, href, row.revision)
+            } else {
+                store_comic::local_image_url_v(&book_id, &format!("OEBPS/{href}"), row.revision)
+            }
+        });
+        // 排序键与索引一致：占位书名不参与稳定排序时退回 book_url。
+        let cursor_key = match sort {
+            Sort::Title => name.clone(),
+            Sort::Author => row.author.clone().unwrap_or_default(),
+        };
         Self {
             book_url: row.book_url.clone(),
-            cursor_key: sort.key(row).to_string(),
+            cursor_key,
             name,
-            author: row
-                .author
-                .clone()
-                .or_else(|| db.and_then(|b| b.author.clone())),
+            author: row.author.clone(),
             book_source_type: db.map(|b| b.book_source_type).unwrap_or_else(|| {
                 if kind.as_deref() == Some("comic") {
                     2
@@ -184,24 +195,12 @@ impl ListItem {
             kind,
             origin: db.and_then(|b| b.origin.clone()),
             origin_name: db.and_then(|b| b.origin_name.clone()),
-            cover_url: db.and_then(|b| b.cover_url.clone()),
-            language: row
-                .language
-                .clone()
-                .or_else(|| db.and_then(|b| b.language.clone())),
-            publisher: row
-                .publisher
-                .clone()
-                .or_else(|| db.and_then(|b| b.publisher.clone())),
-            pubdate: row
-                .pubdate
-                .clone()
-                .or_else(|| db.and_then(|b| b.pubdate.clone())),
-            series_name: row
-                .series
-                .clone()
-                .or_else(|| db.and_then(|b| b.series_name.clone())),
-            series_index: row.series_index.or_else(|| db.and_then(|b| b.series_index)),
+            cover_url,
+            language: row.language.clone(),
+            publisher: row.publisher.clone(),
+            pubdate: row.pubdate.clone(),
+            series_name: row.series.clone(),
+            series_index: row.series_index,
             tier: row.tier.clone(),
             collected_at: db.and_then(|b| b.collected_at),
             last_accessed_at: db.map(|b| b.last_accessed_at),
@@ -210,39 +209,6 @@ impl ListItem {
             cached_chapters: db.map(|b| b.cached_chapters).unwrap_or(0),
             content_bytes: db.map(|b| b.content_bytes).unwrap_or(0),
             image_bytes: db.map(|b| b.image_bytes).unwrap_or(0),
-        }
-    }
-
-    fn from_db(b: &LibraryBook, sort: Sort) -> Self {
-        let name = b.name.clone().unwrap_or_default();
-        let author = b.author.clone().unwrap_or_default();
-        let cursor_key = match sort {
-            Sort::Title => name.clone(),
-            Sort::Author => author,
-        };
-        Self {
-            book_url: b.book_url.clone(),
-            cursor_key,
-            name,
-            author: b.author.clone(),
-            kind: b.kind.clone(),
-            book_source_type: b.book_source_type,
-            origin: b.origin.clone(),
-            origin_name: b.origin_name.clone(),
-            cover_url: b.cover_url.clone(),
-            language: b.language.clone(),
-            publisher: b.publisher.clone(),
-            pubdate: b.pubdate.clone(),
-            series_name: b.series_name.clone(),
-            series_index: b.series_index,
-            tier: b.tier.clone(),
-            collected_at: b.collected_at,
-            last_accessed_at: Some(b.last_accessed_at),
-            checked_at: Some(b.checked_at),
-            total_chapter_num: b.total_chapter_num,
-            cached_chapters: b.cached_chapters,
-            content_bytes: b.content_bytes,
-            image_bytes: b.image_bytes,
         }
     }
 
@@ -421,18 +387,23 @@ fn to_metadata_patch(req: MetaPatchReq) -> AppResult<library::MetadataPatch> {
     })
 }
 
-fn metadata_json(b: &LibraryBook, extras: &library::MetadataExtras) -> serde_json::Value {
+fn metadata_json(
+    file: Option<&meta::FileMeta>,
+    b: &LibraryBook,
+    extras: &library::MetadataExtras,
+) -> serde_json::Value {
+    let name = file.and_then(|f| f.real_title()).unwrap_or(meta::UNTITLED);
     json!({
         "book_url": b.book_url,
-        "name": b.name,
-        "author": b.author,
-        "intro": b.intro,
+        "name": name,
+        "author": file.and_then(|f| f.author.as_ref()),
+        "intro": file.and_then(|f| f.intro.as_ref()),
         "tier": b.tier,
-        "language": b.language,
-        "publisher": b.publisher,
-        "pubdate": b.pubdate,
-        "series_name": b.series_name,
-        "series_index": b.series_index,
+        "language": file.and_then(|f| f.language.as_ref()),
+        "publisher": file.and_then(|f| f.publisher.as_ref()),
+        "pubdate": file.and_then(|f| f.pubdate.as_ref()),
+        "series_name": file.and_then(|f| f.series.as_ref()),
+        "series_index": file.and_then(|f| f.series_index),
         "identifiers": extras
             .identifiers
             .iter()
@@ -455,10 +426,11 @@ async fn book_meta(
     let book = library::load_book(&s.library, book_url)
         .await?
         .ok_or_else(|| AppError::NotFound("馆藏里没有这本书".into()))?;
+    let file = meta::read(&s.store(), book_url).await?;
     let extras = library::load_metadata_extras(&s.library, book_url).await?;
     Ok(Json(json!({
         "ok": true,
-        "meta": metadata_json(&book, &extras),
+        "meta": metadata_json(file.as_ref(), &book, &extras),
     })))
 }
 
@@ -489,8 +461,8 @@ pub(super) fn patch_to_fields(
 
 /// 写一本书的元数据。仅管理员：馆藏是全局共享内容，普通账号只能改自己的书架字段。
 ///
-/// 目录是权威：DB 更新后同步写 `content.opf` / `oread.json`；目录尚未建立时只写 DB，
-/// 等首次目录同步再建目录。
+/// 目录是权威：`update_metadata` 先确保书目录存在，再写 `content.opf` / `oread.json`，
+/// 最后刷新派生索引与标签缓存。
 async fn set_book_meta(
     State(s): State<AppState>,
     u: AuthUser,
@@ -505,36 +477,23 @@ async fn set_book_meta(
     if patch.is_empty() {
         return Err(AppError::BadRequest("没有可更新的字段".into()));
     }
-    library::update_metadata(&s.library, &book_url, &patch).await?;
-    let fields = patch_to_fields(&patch);
-    let store = s.store();
-    if let Err(e) = crate::library_store::edit::save_text_meta(&store, &book_url, &fields).await {
-        match e {
-            crate::library_store::edit::EditError::NotFound(_) => {
-                match crate::library_store::edit::save_comic_meta(&store, &book_url, &fields).await
-                {
-                    Ok(_) => {}
-                    Err(crate::library_store::edit::EditError::NotFound(_)) => {}
-                    Err(e) => return Err(super::book_edit::edit_error(e)),
-                }
-            }
-            e => return Err(super::book_edit::edit_error(e)),
-        }
-    }
+    library::update_metadata(&s.store(), &s.library, &book_url, &patch).await?;
     let book = library::load_book(&s.library, &book_url)
         .await?
         .ok_or_else(|| AppError::NotFound("馆藏里没有这本书".into()))?;
+    let file = meta::read(&s.store(), &book_url).await?;
     let extras = library::load_metadata_extras(&s.library, &book_url).await?;
     Ok(Json(json!({
         "ok": true,
-        "meta": metadata_json(&book, &extras),
+        "meta": metadata_json(file.as_ref(), &book, &extras),
     })))
 }
 
 /// 把元数据补丁写进书目录（文字书 OPF / 漫画 ComicInfo）。
 ///
-/// 目录不存在时静默跳过：首次同步目录会用 DB 里的最新元数据初始化。
+/// 目录不存在时静默跳过：首次同步目录会用种子元数据初始化。
 pub(super) async fn sync_meta_to_store(
+    pool: &sqlx::SqlitePool,
     store: &crate::library_store::Store,
     book_url: &str,
     patch: &library::MetadataPatch,
@@ -557,47 +516,7 @@ pub(super) async fn sync_meta_to_store(
             e => tracing::warn!(book = %book_url, error = %e, "sync meta to book dir failed"),
         }
     }
-}
-
-/// 索引不可用或为空时的退路：直接按 `library.db` 的书名/作者 keyset 分页。
-async fn db_page(
-    pool: &sqlx::SqlitePool,
-    tier: &str,
-    term: Option<&str>,
-    sort: Sort,
-    after: Option<(&str, &str)>,
-    limit: i64,
-) -> AppResult<Vec<LibraryBook>> {
-    let col = match sort {
-        Sort::Title => "COALESCE(name, '')",
-        Sort::Author => "COALESCE(author, '')",
-    };
-    let pattern = term.map(|term| {
-        format!(
-            "%{}%",
-            term.replace('\\', "\\\\")
-                .replace('%', "\\%")
-                .replace('_', "\\_")
-        )
-    });
-    let sql = format!(
-        "SELECT * FROM library_books \
-         WHERE (?1 = 'all' OR tier = ?1) \
-           AND (?2 = '' OR COALESCE(name, '') LIKE ?2 ESCAPE '\\' \
-             OR COALESCE(author, '') LIKE ?2 ESCAPE '\\') \
-           AND (({col} > ?3) OR ({col} = ?3 AND book_url > ?4)) \
-         ORDER BY {col} ASC, book_url ASC LIMIT ?5"
-    );
-    let (key, url) = after.unwrap_or(("", ""));
-    let rows = sqlx::query_as::<_, LibraryBook>(&sql)
-        .bind(tier)
-        .bind(pattern.unwrap_or_default())
-        .bind(key)
-        .bind(url)
-        .bind(limit.max(1))
-        .fetch_all(pool)
-        .await?;
-    Ok(rows)
+    meta::after_write(pool, store, book_url).await;
 }
 
 /// 一次取回当前页所有书目的数据库扩展字段（来源、占用、时间）。
@@ -650,72 +569,34 @@ async fn books(
         .map(|(key, url)| (key.as_str(), url.as_str()));
     let term = q.q.as_deref().map(str::trim).filter(|s| !s.is_empty());
 
-    // 索引是目录的派生缓存：为空/打不开时退回 library.db，避免刚部署或
-    // 重建期间列表整页空白。搜索命中为空则按“确实没有”处理，不再回退。
-    let indexed = match index::shared(s.store().root()).await {
+    // 索引是唯一列表来源：它是书目录的派生缓存，启动时会从目录重建。
+    // 搜索命中为空按“确实没有”处理，不再回退到已删除的书目列。
+    let mut rows = match index::shared(s.store().root()).await {
         Ok(index) => match index
             .page(tier_filter, term, sort, after_ref, limit + 1)
             .await
         {
-            Ok(rows) => Some(rows),
+            Ok(rows) => rows,
             Err(e) => {
-                tracing::warn!(error = %e, "index.db page failed; falling back to db");
-                None
+                tracing::warn!(error = %e, "index.db page failed");
+                Vec::new()
             }
         },
         Err(e) => {
-            tracing::warn!(error = %e, "index.db open failed; falling back to db");
-            None
+            tracing::warn!(error = %e, "index.db open failed");
+            Vec::new()
         }
     };
-
-    let (items, has_more) = match indexed {
-        Some(mut rows) => {
-            let mut has_more = rows.len() as i64 > limit;
-            if has_more {
-                rows.truncate(limit as usize);
-            }
-            if rows.is_empty() && term.is_none() {
-                let mut db_rows =
-                    db_page(&s.library, tier_filter, term, sort, after_ref, limit + 1).await?;
-                has_more = db_rows.len() as i64 > limit;
-                if has_more {
-                    db_rows.truncate(limit as usize);
-                }
-                (
-                    db_rows
-                        .iter()
-                        .map(|b| ListItem::from_db(b, sort))
-                        .collect::<Vec<_>>(),
-                    has_more,
-                )
-            } else {
-                let urls = rows.iter().map(|r| r.book_url.clone()).collect::<Vec<_>>();
-                let dbs = load_books_by_urls(&s.library, &urls).await?;
-                (
-                    rows.iter()
-                        .map(|r| ListItem::from_index(r, dbs.get(&r.book_url), sort))
-                        .collect(),
-                    has_more,
-                )
-            }
-        }
-        None => {
-            let mut db_rows =
-                db_page(&s.library, tier_filter, term, sort, after_ref, limit + 1).await?;
-            let has_more = db_rows.len() as i64 > limit;
-            if has_more {
-                db_rows.truncate(limit as usize);
-            }
-            (
-                db_rows
-                    .iter()
-                    .map(|b| ListItem::from_db(b, sort))
-                    .collect::<Vec<_>>(),
-                has_more,
-            )
-        }
-    };
+    let has_more = rows.len() as i64 > limit;
+    if has_more {
+        rows.truncate(limit as usize);
+    }
+    let urls = rows.iter().map(|r| r.book_url.clone()).collect::<Vec<_>>();
+    let dbs = load_books_by_urls(&s.library, &urls).await?;
+    let items: Vec<ListItem> = rows
+        .iter()
+        .map(|r| ListItem::from_index(r, dbs.get(&r.book_url), sort))
+        .collect();
 
     let next_cursor = if has_more {
         items
@@ -746,6 +627,11 @@ pub struct BookReq {
     #[serde(default, alias = "cover")]
     pub cover_url: Option<String>,
     pub intro: Option<String>,
+    /// 搜索结果能判断书源类型时带上：2 = 漫画，首次建骨架需要正确的目录形态。
+    #[serde(default)]
+    pub book_source_type: Option<i64>,
+    #[serde(default)]
+    pub kind: Option<String>,
 }
 
 /// 体积预检结果缓存：30 分钟，键含 uid（登录态书源预检用的凭证按账号不同）。
@@ -970,14 +856,17 @@ async fn estimate_chapters(
     if !rows.is_empty() {
         return Ok(rows.into_iter().filter(|c| !c.is_volume).collect());
     }
+    let file = meta::read(&s.store(), book_url).await.ok().flatten();
     let book = Book {
         book_url: book_url.to_string(),
         toc_url: meta.and_then(|m| m.toc_url.clone()),
         origin: Some(source.book_source_url.clone()),
         origin_name: Some(source.book_source_name.clone()),
         book_source_type: source.book_source_type,
-        name: meta.and_then(|m| m.name.clone()),
-        author: meta.and_then(|m| m.author.clone()),
+        name: file
+            .as_ref()
+            .and_then(|m| m.real_title().map(str::to_string)),
+        author: file.as_ref().and_then(|m| m.author.clone()),
         ..Default::default()
     };
     let chapters =
@@ -1046,14 +935,17 @@ async fn collect(
         return Err(AppError::BadRequest("book_url 不能为空".into()));
     }
     let created = library::collect(&s.library, &book_url).await?;
-    // 在线搜索直接入馆时，书目行还是空的；先把搜索结果里的元数据补进去。
+    // 在线搜索直接入馆时，书目行还是空的；先把搜索结果里的元数据落成书目录骨架，
+    // 采购单与列表立刻就有真实书名，而不是网络地址。
+    let is_comic = q.book_source_type == Some(2) || q.kind.as_deref() == Some("comic");
     library::seed_book_meta(
+        &s.store(),
         &s.library,
         &book_url,
         q.name.as_deref(),
         q.author.as_deref(),
-        q.cover_url.as_deref(),
         q.intro.as_deref(),
+        is_comic,
     )
     .await?;
     // 目录即书：整目录搬进 collection/。搬不动（Windows 占用等）就留标记，
@@ -1251,11 +1143,17 @@ async fn jobs(
         query = query.bind(st);
     }
     let rows = query.bind(limit).fetch_all(&s.library).await?;
+    let urls: Vec<String> = rows.iter().map(|j| j.book_url.clone()).collect();
+    let titles = meta::titles(&s.store(), &urls).await;
     Ok(Json(json!({
         "ok": true,
         "items": rows.iter().map(|j| json!({
             "id": j.id,
             "book_url": j.book_url,
+            "name": titles
+                .get(&j.book_url)
+                .map(String::as_str)
+                .unwrap_or(meta::UNTITLED),
             "source": j.source,
             "status": j.status,
             "total": j.total,

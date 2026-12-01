@@ -61,60 +61,39 @@ pub struct TocSeed {
     pub comic: ComicMeta,
 }
 
-#[derive(sqlx::FromRow)]
-struct SeedRow {
-    name: Option<String>,
-    author: Option<String>,
-    language: Option<String>,
-    publisher: Option<String>,
-    pubdate: Option<String>,
-    intro: Option<String>,
-    series_name: Option<String>,
-    series_index: Option<f64>,
-    tier: String,
-    book_source_type: i64,
-}
-
-/// 从 `library_books` / 标签 / 标识组装目录种子。书不存在时返回 `None`。
-pub async fn seed_from_db(pool: &SqlitePool, book_url: &str) -> anyhow::Result<Option<TocSeed>> {
-    let row: Option<SeedRow> = sqlx::query_as(
-        "SELECT name, author, language, publisher, pubdate, intro, series_name, \
-                series_index, tier, book_source_type \
-         FROM library_books WHERE book_url = ?1",
-    )
-    .bind(book_url)
-    .fetch_optional(pool)
-    .await?;
-    let Some(row) = row else {
+/// 从馆藏状态 + 已有书目录组装目录种子。书不存在时返回 `None`。
+///
+/// 元数据只来自书目录（`content.opf` / `oread.json`）；`library_books` 只提供
+/// 层与书源类型这两个状态字段。目录还没建立时使用统一占位书名，绝不把 URL 当书名。
+pub async fn seed_for(
+    pool: &SqlitePool,
+    store: &Store,
+    book_url: &str,
+) -> anyhow::Result<Option<TocSeed>> {
+    let row: Option<(String, i64)> =
+        sqlx::query_as("SELECT tier, book_source_type FROM library_books WHERE book_url = ?1")
+            .bind(book_url)
+            .fetch_optional(pool)
+            .await?;
+    let Some((tier, source_type)) = row else {
         return Ok(None);
     };
-    let tags: Vec<String> =
-        sqlx::query_scalar("SELECT tag FROM library_tags WHERE book_url = ?1 ORDER BY tag")
-            .bind(book_url)
-            .fetch_all(pool)
-            .await
-            .unwrap_or_default();
-    let isbn: Option<String> = sqlx::query_scalar(
-        "SELECT value FROM library_identifiers \
-         WHERE book_url = ?1 AND lower(scheme) = 'isbn' ORDER BY value LIMIT 1",
-    )
-    .bind(book_url)
-    .fetch_optional(pool)
-    .await?;
-    // 漫画只由书源类型判定；书目录一旦建立就以目录本身为准。
-    let is_comic = row.book_source_type == 2;
-
-    let title = row
-        .name
-        .clone()
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| book_url.to_string());
-    let language = row
-        .language
-        .clone()
+    let file = super::meta::read(store, book_url).await?;
+    let is_comic = file
+        .as_ref()
+        .map(|f| f.kind == "comic")
+        .unwrap_or(source_type == 2);
+    let title = file
+        .as_ref()
+        .and_then(|f| f.real_title())
+        .map(str::to_string)
+        .unwrap_or_else(|| super::meta::UNTITLED.to_string());
+    let language = file
+        .as_ref()
+        .and_then(|f| f.language.clone())
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| super::opf::DEFAULT_LANGUAGE.to_string());
-    let tier = if row.tier == "collection" {
+    let tier = if tier == "collection" {
         Tier::Collection
     } else {
         Tier::Temp
@@ -122,84 +101,34 @@ pub async fn seed_from_db(pool: &SqlitePool, book_url: &str) -> anyhow::Result<O
 
     let mut opf = OpfMeta::new(book_url, &title);
     opf.language = language.clone();
-    opf.author = row.author.clone();
-    opf.publisher = row.publisher.clone();
-    opf.pubdate = row.pubdate.clone();
-    opf.description = row.intro.clone();
-    opf.series = row.series_name.clone();
-    opf.series_index = row.series_index;
-    opf.subjects = tags.clone();
-    opf.isbn = isbn;
+    let mut comic_meta = ComicMeta::new(book_url, &title);
+    comic_meta.language = Some(language);
+    if let Some(file) = &file {
+        opf.author = file.author.clone();
+        opf.publisher = file.publisher.clone();
+        opf.pubdate = file.pubdate.clone();
+        opf.description = file.intro.clone();
+        opf.series = file.series.clone();
+        opf.series_index = file.series_index;
+        opf.subjects = file.subjects.clone();
+        opf.isbn = file.isbn.clone();
 
-    let mut meta = ComicMeta::new(book_url, &title);
-    meta.author = row.author;
-    meta.language = Some(language);
-    meta.publisher = row.publisher;
-    meta.pubdate = row.pubdate;
-    meta.description = row.intro;
-    meta.series = row.series_name;
-    meta.series_index = row.series_index;
-    meta.subjects = tags;
+        comic_meta.author = file.author.clone();
+        comic_meta.publisher = file.publisher.clone();
+        comic_meta.pubdate = file.pubdate.clone();
+        comic_meta.description = file.intro.clone();
+        comic_meta.series = file.series.clone();
+        comic_meta.series_index = file.series_index;
+        comic_meta.subjects = file.subjects.clone();
+        comic_meta.isbn = file.isbn.clone();
+    }
 
     Ok(Some(TocSeed {
         tier,
         is_comic,
         opf,
-        comic: meta,
+        comic: comic_meta,
     }))
-}
-
-/// 用 DB 里已有的元数据修补书目录。
-///
-/// 典型场景：目录先按 `book_url` 建了骨架，之后书源详情才返回真实书名。
-/// 此时 `library_books.name` 已是书名，但 OPF / `oread.json` 里的 title 仍是 URL。
-/// 只修 title 为空或等于 `book_url` 的占位值，并补其它空字段；管理员手动改过的值不动。
-/// 返回是否写盘。
-pub async fn repair_meta_from_db(
-    pool: &SqlitePool,
-    store: &Store,
-    book_url: &str,
-) -> anyhow::Result<bool> {
-    let Some(seed) = seed_from_db(pool, book_url).await? else {
-        return Ok(false);
-    };
-    // DB 也没有真实书名时（name 为空），seed 会退化成 book_url，没有可修的东西。
-    let title = seed.opf.title.trim();
-    if title.is_empty() || title == book_url {
-        return Ok(false);
-    }
-    // 与 sync_toc / 章节写入串行，避免两处同时改同一个 OPF。
-    let _guard = lock_book(book_url).await;
-    if seed.is_comic {
-        let Some(opened) = store.open_comic(book_url).await? else {
-            return Ok(false);
-        };
-        let mut meta = opened.meta;
-        let before = meta.clone();
-        fill_comic_meta(&mut meta, &seed.comic);
-        if meta == before {
-            return Ok(false);
-        }
-        meta.bump();
-        comic::write_meta(&opened.dir, &meta).await?;
-        comic::write_comic_info(&opened.dir, &meta).await?;
-        super::index::sync_book(store, &meta.book_url).await;
-        return Ok(true);
-    }
-    let Some(opened) = store.open_book(book_url).await? else {
-        return Ok(false);
-    };
-    let mut meta = opened.meta;
-    let before = meta.clone();
-    fill_text_meta(&mut meta, &seed.opf);
-    if meta == before {
-        return Ok(false);
-    }
-    meta.bump();
-    store.write_nav(&opened.dir, &meta).await?;
-    store.write_opf(&opened.dir, &meta).await?;
-    super::index::sync_book(store, &meta.book_url).await;
-    Ok(true)
 }
 
 /// 目录同步入口：按书源类型写 OPF（文字书）或 `oread.json`（漫画）。
@@ -209,7 +138,7 @@ pub async fn sync_toc(
     book_url: &str,
     chapters: &[BookChapter],
 ) -> anyhow::Result<()> {
-    let Some(seed) = seed_from_db(pool, book_url).await? else {
+    let Some(seed) = seed_for(pool, store, book_url).await? else {
         return Ok(());
     };
     if seed.is_comic {
@@ -1079,9 +1008,8 @@ mod tests {
     async fn test_lib_pool() -> SqlitePool {
         let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
         sqlx::query(
-            "CREATE TABLE library_books (book_url TEXT PRIMARY KEY, name TEXT, author TEXT, \
-             language TEXT, publisher TEXT, pubdate TEXT, intro TEXT, series_name TEXT, \
-             series_index REAL, tier TEXT NOT NULL DEFAULT 'collection', \
+            "CREATE TABLE library_books (book_url TEXT PRIMARY KEY, \
+             tier TEXT NOT NULL DEFAULT 'collection', \
              book_source_type INTEGER NOT NULL DEFAULT 1)",
         )
         .execute(&pool)
@@ -1099,38 +1027,38 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn repair_meta_replaces_url_title_with_db_name() {
-        let root = temp_root("repair");
+    async fn seed_for_prefers_file_title_over_placeholder() {
+        let root = temp_root("seed-for");
         let store = Store::at(root.join("library"));
         store.create_layout().unwrap();
         let pool = test_lib_pool().await;
-        let book_url = "https://x/book/repair";
+        let book_url = "https://x/book/seed-for";
         sqlx::query("INSERT INTO library_books (book_url, tier) VALUES (?1, 'collection')")
             .bind(book_url)
             .execute(&pool)
             .await
             .unwrap();
 
-        // 骨架阶段：DB 还没有书名，OPF 的 title 退化成 URL。
-        let skeleton = seed_from_db(&pool, book_url).await.unwrap().unwrap();
-        let chapters = vec![chapter("https://x/c1", "第一章", false)];
-        sync_text_toc(&store, &skeleton, &chapters).await.unwrap();
-        let opened = store.open_book(book_url).await.unwrap().unwrap();
-        assert_eq!(opened.meta.title, book_url);
+        // 没有书目录时，骨架标题是占位书名，不再退化成 URL。
+        let seed = seed_for(&pool, &store, book_url).await.unwrap().unwrap();
+        assert_eq!(seed.opf.title, super::super::meta::UNTITLED);
+        assert!(!seed.is_comic);
 
-        // 书源详情补上真实书名后，修补 OPF；再跑一次应无写入。
-        sqlx::query(
-            "UPDATE library_books SET name = '真实书名', author = '作者' WHERE book_url = ?1",
+        // 书目里已有真实书名时，目录同步沿用文件里的标题。
+        super::super::meta::ensure(
+            &store,
+            book_url,
+            &super::super::meta::Seed {
+                title: Some("真实书名".into()),
+                author: Some("作者".into()),
+                ..Default::default()
+            },
         )
-        .bind(book_url)
-        .execute(&pool)
         .await
         .unwrap();
-        assert!(repair_meta_from_db(&pool, &store, book_url).await.unwrap());
-        let opened = store.open_book(book_url).await.unwrap().unwrap();
-        assert_eq!(opened.meta.title, "真实书名");
-        assert_eq!(opened.meta.author.as_deref(), Some("作者"));
-        assert!(!repair_meta_from_db(&pool, &store, book_url).await.unwrap());
+        let seed = seed_for(&pool, &store, book_url).await.unwrap().unwrap();
+        assert_eq!(seed.opf.title, "真实书名");
+        assert_eq!(seed.opf.author.as_deref(), Some("作者"));
 
         std::fs::remove_dir_all(root).ok();
     }

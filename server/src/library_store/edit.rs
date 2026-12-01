@@ -38,6 +38,15 @@ impl From<io::Error> for EditError {
     }
 }
 
+impl std::error::Error for EditError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            EditError::Io(e) => Some(e),
+            _ => None,
+        }
+    }
+}
+
 /// 一次元数据编辑。`None` = 保持不变；`Some("")` = 清空。
 #[derive(Debug, Clone, Default)]
 pub struct MetaFields {

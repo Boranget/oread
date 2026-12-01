@@ -82,7 +82,7 @@ pub(super) async fn read(
         c.title = chapter.title.clone();
     }
     // 阅读时不再自动套用替换规则：广告净化改为管理员对落库文件执行的显式操作。
-    let book_name = load_book_meta(&s.library, &db.0, &q.book)
+    let book_name = load_book_meta(&s.store(), &s.library, &db.0, &q.book)
         .await
         .ok()
         .flatten()

@@ -220,11 +220,8 @@ pub async fn overview(
         // book_url（如 import:...）直接显示在统计页。
         let name = match name.filter(|n| !n.trim().is_empty()) {
             Some(n) => Some(n),
-            None => crate::library::load_book(&s.library, &book_id)
+            None => crate::library_store::meta::title_of(&s.store(), &book_id)
                 .await
-                .ok()
-                .flatten()
-                .and_then(|b| b.name)
                 .filter(|n| !n.trim().is_empty()),
         };
         let pct = if total > 0 {

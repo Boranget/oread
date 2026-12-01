@@ -24,6 +24,7 @@ pub mod files;
 pub mod import;
 pub mod import_cbz;
 pub mod index;
+pub mod meta;
 pub mod opf;
 pub mod pack;
 pub mod read;

@@ -647,6 +647,8 @@ export const api = {
       author: seed.author,
       cover_url: seed.coverUrl,
       intro: seed.intro,
+      book_source_type: seed.bookSourceType,
+      kind: seed.kind,
     }),
   // 移出馆藏（管理员）：降级为临时缓存
   libraryRelease: (bookUrl) => request('POST', '/library/release', { book_url: bookUrl }),

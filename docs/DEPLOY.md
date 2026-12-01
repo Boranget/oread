@@ -152,8 +152,22 @@ journalctl -u boranlib -n 50 --no-pager
 ### 数据库不在自动回滚范围内
 
 脚本只回滚程序与前端。**跨迁移版本升级前**，按 `docs/BUILD.md` §11.1 手工备份
-`/opt/boranlib/data/shared.db` 与 `users/*.db`；若新版本已执行迁移、必须回退数据库，
-用那份备份覆盖后再启动。
+`/opt/boranlib/data/`（至少 `shared.db`、`users/*.db`、`library.db` 与 `library/` 书目录）；
+若新版本已执行迁移、必须回退数据库，用那份备份覆盖后再启动。
+
+### 元数据删列升级（`0006_drop_metadata.sql`）
+
+`library_books` 的书目列已删除，元数据只以书目录里的 `content.opf` / `oread.json` /
+`ComicInfo.xml` 为准。升级前按顺序做：
+
+1. 停服务，整套备份 `data/`（含 `library.db`、`library/` 与 `users/`）。
+2. 用旧版本确认每个书目都有对应书目录与 `content.opf` / `oread.json`；缺失的先用旧版本打开
+   一次或在旧库补齐，不要把 `book_url` 当书名。
+3. 运行 `boranlib doctor --rebuild-index`，确认输出「扫描 N 个目录，写入 N 行」且没有解析失败。
+4. 启动新二进制；迁移会自动删除 `library_books` 的 10 个元数据列。之后 `doctor --check-books`
+   与列表、采购单、临时缓存应显示同一份书名。
+
+迁移后若需回退，只能用第 1 步的整库备份覆盖，不能只回滚二进制。
 
 ## 5. 部署后验收
 

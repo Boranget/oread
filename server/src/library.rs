@@ -12,6 +12,7 @@ use axum::http::request::Parts;
 use sqlx::SqlitePool;
 
 use crate::error::AppError;
+use crate::library_store::{meta, Store};
 
 /// 馆藏层：永久保存。
 pub const TIER_COLLECTION: &str = "collection";
@@ -98,34 +99,24 @@ pub fn free_bytes(_path: &std::path::Path) -> Option<u64> {
 // 书目行
 // ---------------------------------------------------------------------------
 
-/// `library_books` 里属于「书源可重新提供」的字段。
+/// `library_books` 的馆藏状态行。
 ///
-/// 与 `entities::Book` 分开：`Book` 还包含分组、自定义封面/简介、排序、`dur_*` 等
-/// 用户字段，那些留在用户库，读时覆盖。
+/// **不包含书目元数据**：书名、作者、简介、系列、封面等只存在于书目录
+/// （`content.opf` / `oread.json`），由 [`crate::library_store::meta`] 统一读写。
+/// 这里只放「这本书在这个馆里」的状态：层、来源、时间、占用与源快照。
 #[derive(Debug, Clone, Default, sqlx::FromRow)]
 pub struct LibraryBook {
     pub book_url: String,
     pub toc_url: Option<String>,
     pub origin: Option<String>,
     pub origin_name: Option<String>,
-    pub name: Option<String>,
-    pub author: Option<String>,
-    pub kind: Option<String>,
-    pub cover_url: Option<String>,
-    pub intro: Option<String>,
+    /// 书源编码，抓取正文时用；不在 OPF 里。
     pub charset: Option<String>,
     pub book_source_type: i64,
     pub latest_chapter_title: Option<String>,
     pub latest_chapter_time: i64,
     pub total_chapter_num: i64,
     pub word_count: Option<String>,
-    /// OPF 语义字段（全局内容层，管理员可编辑；标签/标识在同库的扩展表里）
-    pub language: Option<String>,
-    pub publisher: Option<String>,
-    /// 出版日期原样保存（`YYYY-MM-DD` 或书写源给的字符串）
-    pub pubdate: Option<String>,
-    pub series_name: Option<String>,
-    pub series_index: Option<f64>,
     pub tier: String,
     pub collected_at: Option<i64>,
     pub last_accessed_at: i64,
@@ -135,6 +126,9 @@ pub struct LibraryBook {
     pub content_bytes: i64,
     /// 漫画图片原始字节占用
     pub image_bytes: i64,
+    pub file_sha256: Option<String>,
+    pub content_fingerprint: Option<String>,
+    pub import_filename: Option<String>,
 }
 
 /// 读馆藏书目（只含源字段 + 馆藏状态）。
@@ -247,124 +241,60 @@ fn non_empty(v: &str) -> Option<&str> {
     }
 }
 
-/// 写入元数据补丁：先确保书目存在，再按需更新列、整体替换标识与标签。
+/// 写入元数据补丁：先确保书目录存在，再覆盖指定字段并刷新派生数据。
 ///
-/// 只动全局内容层；个人字段（星级、分组、私人标签）留在用户库。
+/// 目录是唯一权威；`library.db` 不再保存任何书目字段。
 pub async fn update_metadata(
+    store: &Store,
     pool: &SqlitePool,
     book_url: &str,
     patch: &MetadataPatch,
 ) -> anyhow::Result<()> {
     let book_url = book_url.trim();
+    if book_url.is_empty() {
+        return Ok(());
+    }
     ensure_book(pool, book_url).await?;
-    let mut tx = pool.begin().await?;
-
-    let mut sets: Vec<&str> = Vec::new();
-    if patch.name.is_some() {
-        sets.push("name = ?");
-    }
-    if patch.author.is_some() {
-        sets.push("author = ?");
-    }
-    if patch.intro.is_some() {
-        sets.push("intro = ?");
-    }
-    if patch.language.is_some() {
-        sets.push("language = ?");
-    }
-    if patch.publisher.is_some() {
-        sets.push("publisher = ?");
-    }
-    if patch.pubdate.is_some() {
-        sets.push("pubdate = ?");
-    }
-    if patch.series_name.is_some() {
-        sets.push("series_name = ?");
-    }
-    if patch.series_index.is_some() {
-        sets.push("series_index = ?");
-    }
-    if !sets.is_empty() {
-        let sql = format!(
-            "UPDATE library_books SET {} WHERE book_url = ?",
-            sets.join(", ")
-        );
-        let mut q = sqlx::query(&sql);
-        if let Some(v) = &patch.name {
-            q = q.bind(non_empty(v));
-        }
-        if let Some(v) = &patch.author {
-            q = q.bind(non_empty(v));
-        }
-        if let Some(v) = &patch.intro {
-            q = q.bind(non_empty(v));
-        }
-        if let Some(v) = &patch.language {
-            q = q.bind(non_empty(v));
-        }
-        if let Some(v) = &patch.publisher {
-            q = q.bind(non_empty(v));
-        }
-        if let Some(v) = &patch.pubdate {
-            q = q.bind(non_empty(v));
-        }
-        if let Some(v) = &patch.series_name {
-            q = q.bind(non_empty(v));
-        }
-        if let Some(v) = patch.series_index {
-            q = q.bind(v);
-        }
-        q.bind(book_url).execute(&mut *tx).await?;
-    }
-
-    if let Some(list) = &patch.identifiers {
-        sqlx::query("DELETE FROM library_identifiers WHERE book_url = ?1")
-            .bind(book_url)
-            .execute(&mut *tx)
-            .await?;
-        for (scheme, value) in list {
-            let (Some(scheme), Some(value)) = (non_empty(scheme), non_empty(value)) else {
-                continue;
-            };
-            sqlx::query(
-                "INSERT OR IGNORE INTO library_identifiers (book_url, scheme, value) \
-                 VALUES (?1, ?2, ?3)",
-            )
-            .bind(book_url)
-            .bind(scheme)
-            .bind(value)
-            .execute(&mut *tx)
-            .await?;
-        }
-    }
-
-    if let Some(tags) = &patch.tags {
-        sqlx::query("DELETE FROM library_tags WHERE book_url = ?1")
-            .bind(book_url)
-            .execute(&mut *tx)
-            .await?;
-        for tag in tags {
-            let Some(tag) = non_empty(tag) else {
-                continue;
-            };
-            sqlx::query("INSERT OR IGNORE INTO library_tags (book_url, tag) VALUES (?1, ?2)")
-                .bind(book_url)
-                .bind(tag)
-                .execute(&mut *tx)
-                .await?;
-        }
-    }
-
-    tx.commit().await?;
+    let is_comic = sqlx::query_scalar::<_, i64>(
+        "SELECT book_source_type FROM library_books WHERE book_url = ?1",
+    )
+    .bind(book_url)
+    .fetch_optional(pool)
+    .await?
+    .map(|t| t == 2)
+    .unwrap_or(false);
+    let fields = crate::library_store::edit::MetaFields {
+        title: patch.name.clone(),
+        author: patch.author.clone(),
+        description: patch.intro.clone(),
+        language: patch.language.clone(),
+        publisher: patch.publisher.clone(),
+        pubdate: patch.pubdate.clone(),
+        subjects: patch.tags.clone(),
+        series: patch.series_name.clone(),
+        series_index: patch.series_index,
+        isbn: patch.identifiers.as_ref().map(|list| {
+            list.iter()
+                .find(|(scheme, _)| scheme.eq_ignore_ascii_case("isbn"))
+                .map(|(_, value)| value.clone())
+                .unwrap_or_default()
+        }),
+    };
+    let seed = meta::Seed {
+        is_comic,
+        ..Default::default()
+    };
+    meta::write_fields(store, book_url, &seed, &fields).await?;
+    meta::after_write(pool, store, book_url).await;
     Ok(())
 }
 
-/// 详情页自动映射：把系列/标签写进馆藏元数据，**只填空缺**。
+/// 详情页自动映射：把系列/标签补进书目录，**只填空缺**。
 ///
-/// 管理员编辑过的值（系列、序号、标签）是权威，书源不能覆盖；
-/// 返回实际写入的补丁，调用方据此同步书目录里的 OPF/ComicInfo。
+/// 管理员编辑过或书目录里已有的值（系列、序号、标签）是权威，书源不能覆盖；
+/// 返回实际需要写入的补丁，调用方据此同步 OPF/ComicInfo。
 pub async fn adopt_metadata(
-    pool: &SqlitePool,
+    store: &Store,
     book_url: &str,
     series_name: Option<&str>,
     series_index: Option<f64>,
@@ -374,28 +304,21 @@ pub async fn adopt_metadata(
     if book_url.is_empty() || (series_name.is_none() && series_index.is_none() && tags.is_empty()) {
         return Ok(MetadataPatch::default());
     }
-    ensure_book(pool, book_url).await?;
-    let (current_series, current_index): (Option<String>, Option<f64>) =
-        sqlx::query_as("SELECT series_name, series_index FROM library_books WHERE book_url = ?1")
-            .bind(book_url)
-            .fetch_one(pool)
-            .await?;
+    let Some(current) = meta::read(store, book_url).await? else {
+        return Ok(MetadataPatch::default());
+    };
     let mut patch = MetadataPatch::default();
-    if non_empty(current_series.as_deref().unwrap_or("")).is_none() {
+    if non_empty(current.series.as_deref().unwrap_or("")).is_none() {
         if let Some(name) = series_name.and_then(non_empty) {
             patch.series_name = Some(name.to_string());
         }
     }
-    if current_index.is_none() {
+    if current.series_index.is_none() {
         if let Some(index) = series_index.filter(|v| v.is_finite() && *v >= 0.0) {
             patch.series_index = Some(index);
         }
     }
-    let has_tags: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM library_tags WHERE book_url = ?1")
-        .bind(book_url)
-        .fetch_one(pool)
-        .await?;
-    if has_tags == 0 {
+    if current.subjects.is_empty() {
         let tags: Vec<String> = tags
             .iter()
             .filter_map(|tag| non_empty(tag).map(str::to_string))
@@ -403,9 +326,6 @@ pub async fn adopt_metadata(
         if !tags.is_empty() {
             patch.tags = Some(tags);
         }
-    }
-    if !patch.is_empty() {
-        update_metadata(pool, book_url, &patch).await?;
     }
     Ok(patch)
 }
@@ -582,31 +502,28 @@ async fn cancel_jobs_for_book_tx(
 // 馆藏状态
 // ---------------------------------------------------------------------------
 
-/// 用搜索结果里的书名/作者/简介/封面补齐空字段。只填空，不覆盖已有元数据。
+/// 用搜索结果里的书名/作者/简介补齐书目录。只填空，不覆盖已有元数据。
+///
+/// `is_comic` 决定目录形态：漫画写 `oread.json`，文字书写 OPF。
 pub async fn seed_book_meta(
+    store: &Store,
     pool: &SqlitePool,
     book_url: &str,
     name: Option<&str>,
     author: Option<&str>,
-    cover_url: Option<&str>,
     intro: Option<&str>,
+    is_comic: bool,
 ) -> anyhow::Result<()> {
     ensure_book(pool, book_url).await?;
-    sqlx::query(
-        "UPDATE library_books SET \
-           name = COALESCE(NULLIF(TRIM(name), ''), ?2), \
-           author = COALESCE(NULLIF(TRIM(author), ''), ?3), \
-           cover_url = COALESCE(NULLIF(TRIM(cover_url), ''), ?4), \
-           intro = COALESCE(NULLIF(TRIM(intro), ''), ?5) \
-         WHERE book_url = ?1",
-    )
-    .bind(book_url)
-    .bind(name.and_then(non_empty))
-    .bind(author.and_then(non_empty))
-    .bind(cover_url.and_then(non_empty))
-    .bind(intro.and_then(non_empty))
-    .execute(pool)
-    .await?;
+    let seed = meta::Seed {
+        title: name.and_then(non_empty).map(str::to_string),
+        author: author.and_then(non_empty).map(str::to_string),
+        intro: intro.and_then(non_empty).map(str::to_string),
+        is_comic,
+        ..Default::default()
+    };
+    meta::ensure(store, book_url, &seed).await?;
+    meta::after_write(pool, store, book_url).await;
     Ok(())
 }
 

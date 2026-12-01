@@ -407,6 +407,7 @@ async fn import_url(
     let key = web_book::book_key(&source, &book_url);
     let store = crate::routes::books::book_store_for(&db.0, &key).await;
     let (book, created) = import_book_from_html(
+        &s.store(),
         &s.library,
         &db.0,
         &source,
@@ -430,6 +431,7 @@ async fn import_url(
 
 /// 解析 + 兜底 + 落库。抽成独立函数便于单测（不发起网络请求）。
 async fn import_book_from_html(
+    library: &crate::library_store::Store,
     lib: &SqlitePool,
     pool: &SqlitePool,
     source: &BookSource,
@@ -502,10 +504,10 @@ async fn import_book_from_html(
     .bind(&source.book_source_url)
     .execute(pool)
     .await?;
-    crate::routes::books::save_book_meta(lib, pool, &book).await?;
+    crate::routes::books::save_book_meta(library, lib, pool, &book).await?;
     // 系列/标签只补馆藏层空缺；书目录尚未建立时等首次同步目录再写进 OPF。
     crate::library::adopt_metadata(
-        lib,
+        library,
         &book.book_url,
         extras.series_name.as_deref(),
         extras.series_index,
@@ -553,6 +555,18 @@ mod tests {
             .await
             .expect("run library migrations");
         (lib, pool)
+    }
+
+    fn test_store(tag: &str) -> crate::library_store::Store {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir =
+            std::env::temp_dir().join(format!("oread-imp-{tag}-{}-{stamp}", std::process::id()));
+        let store = crate::library_store::Store::new(dir);
+        store.create_layout().unwrap();
+        store
     }
 
     const DETAIL_HTML: &str = r#"
@@ -634,16 +648,19 @@ mod tests {
     #[tokio::test]
     async fn import_is_idempotent() {
         let (lib, pool) = memory_pool().await;
+        let store = test_store("import");
         let source = detail_source();
         let url = "https://x.example/book/1";
-        let (b1, created1) = import_book_from_html(&lib, &pool, &source, url, DETAIL_HTML, None)
-            .await
-            .expect("first import");
+        let (b1, created1) =
+            import_book_from_html(&store, &lib, &pool, &source, url, DETAIL_HTML, None)
+                .await
+                .expect("first import");
         assert!(created1);
         assert_eq!(b1.name.as_deref(), Some("正式书名"));
-        let (b2, created2) = import_book_from_html(&lib, &pool, &source, url, DETAIL_HTML, None)
-            .await
-            .expect("second import");
+        let (b2, created2) =
+            import_book_from_html(&store, &lib, &pool, &source, url, DETAIL_HTML, None)
+                .await
+                .expect("second import");
         assert!(!created2, "重复导入不得重复建书");
         assert_eq!(b2.name.as_deref(), Some("正式书名"));
         let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM bookshelf WHERE book_id = ?1")

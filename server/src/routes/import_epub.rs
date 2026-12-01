@@ -171,7 +171,7 @@ async fn inspect_upload(
             return Err(import_error(e));
         }
     };
-    let duplicates = import::find_duplicates(&s.library, &info)
+    let duplicates = import::find_duplicates(&s.store(), &s.library, &info)
         .await
         .map_err(import_error)?;
     Ok(Json(InspectResp {

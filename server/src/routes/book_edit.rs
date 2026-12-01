@@ -130,12 +130,6 @@ async fn edit_view(
         return Err(AppError::BadRequest("book_url 不能为空".into()));
     }
     let store = s.store();
-    // 旧书的书目录可能仍拿 URL 当书名（骨架先建、真实书名后到），编辑前一并补上。
-    if let Err(e) =
-        crate::library_store::write::repair_meta_from_db(&s.library, &store, book_url).await
-    {
-        tracing::warn!(book = %book_url, error = %e, "repair book meta from db failed");
-    }
     if let Some(opened) = store.open_book(book_url).await? {
         let mut chapters = Vec::with_capacity(opened.meta.chapters.len());
         for c in &opened.meta.chapters {
@@ -324,7 +318,7 @@ struct CoverBody {
     url: String,
 }
 
-/// 换文字书封面：写目录并同步 `library_books.cover_url`。
+/// 换文字书封面：直接写书目录，封面地址由 OPF 派生。
 async fn save_cover(
     State(s): State<AppState>,
     u: AuthUser,
@@ -350,18 +344,13 @@ async fn save_cover(
     let (meta, cover) = edit::replace_cover(&s.store(), book_url, q.revision, &mime, &data)
         .await
         .map_err(edit_error)?;
-    // 封面是全局内容：让馆藏列表也显示新封面。个人书架里的封面副本不在这里批量改。
+    // 封面是全局内容：列表/阅读器都从 OPF 的 cover href + revision 派生地址。
     // URL 带修订号：换封面后图片缓存与 ETag 自动失效。
     let local = comic::local_image_url_v(
         &Store::book_id(book_url),
         &format!("OEBPS/{}", cover.href),
         meta.revision,
     );
-    let _ = sqlx::query("UPDATE library_books SET cover_url = ?2 WHERE book_url = ?1")
-        .bind(book_url)
-        .bind(&local)
-        .execute(&s.library)
-        .await;
     Ok(Json(json!({
         "ok": true,
         "revision": meta.revision,

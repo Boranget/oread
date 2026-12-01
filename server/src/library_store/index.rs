@@ -364,29 +364,15 @@ impl Index {
             if book_url.is_empty() || existing.contains(book_url) {
                 continue;
             }
-            // 封面 URL 与管理员换封面后的格式一致：文本书在 OEBPS 下，带修订号失效缓存。
-            let cover_url = row.cover_href.as_deref().map(|href| {
-                comic::local_image_url_v(&row.book_id, &format!("OEBPS/{href}"), row.revision)
-            });
             let comic = row.kind == "comic";
             let mut tx = library.begin().await?;
             let inserted = sqlx::query(
                 "INSERT OR IGNORE INTO library_books (
-                    book_url, name, author, intro, language, publisher, pubdate,
-                    series_name, series_index, cover_url, book_source_type, total_chapter_num,
+                    book_url, book_source_type, total_chapter_num,
                     tier, collected_at, last_accessed_at, origin_name
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             )
             .bind(book_url)
-            .bind(&row.title)
-            .bind(&row.author)
-            .bind(&row.description)
-            .bind(&row.language)
-            .bind(&row.publisher)
-            .bind(&row.pubdate)
-            .bind(&row.series)
-            .bind(row.series_index)
-            .bind(&cover_url)
             .bind(if comic { 2i64 } else { 1i64 })
             .bind(row.chapter_count)
             .bind(&row.tier)
@@ -988,9 +974,8 @@ mod tests {
             .await
             .unwrap();
         for sql in [
-            "CREATE TABLE library_books (book_url TEXT PRIMARY KEY, name TEXT, author TEXT, \
-             intro TEXT, language TEXT, publisher TEXT, pubdate TEXT, series_name TEXT, \
-             series_index REAL, cover_url TEXT, book_source_type INTEGER NOT NULL DEFAULT 0, \
+            "CREATE TABLE library_books (book_url TEXT PRIMARY KEY, \
+             book_source_type INTEGER NOT NULL DEFAULT 0, \
              total_chapter_num INTEGER NOT NULL DEFAULT 0, tier TEXT NOT NULL DEFAULT 'temp', \
              collected_at INTEGER, last_accessed_at INTEGER NOT NULL DEFAULT 0, origin_name TEXT)",
             "CREATE TABLE library_tags (book_url TEXT NOT NULL, tag TEXT NOT NULL, \
@@ -1000,16 +985,18 @@ mod tests {
         }
 
         assert_eq!(index.adopt_orphans(&library).await.unwrap(), 1);
-        let (name, tier, source_type, chapters): (String, String, i64, i64) = sqlx::query_as(
-            "SELECT name, tier, book_source_type, total_chapter_num FROM library_books",
-        )
-        .fetch_one(&library)
-        .await
-        .unwrap();
-        assert_eq!(name, "补登书");
+        let (tier, source_type, chapters): (String, i64, i64) =
+            sqlx::query_as("SELECT tier, book_source_type, total_chapter_num FROM library_books")
+                .fetch_one(&library)
+                .await
+                .unwrap();
         assert_eq!(tier, "collection");
         assert_eq!(source_type, 1);
         assert_eq!(chapters, 1);
+        let title = crate::library_store::meta::title_of(&store, "https://example.com/adopt/1")
+            .await
+            .unwrap();
+        assert_eq!(title, "补登书");
         let tag: String = sqlx::query_scalar("SELECT tag FROM library_tags")
             .fetch_one(&library)
             .await

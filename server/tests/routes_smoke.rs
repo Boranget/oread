@@ -54,6 +54,16 @@ async fn test_app(tag: &str) -> (axum::Router, SqlitePool, PathBuf) {
     )
 }
 
+/// 在当前测试数据目录里建书目骨架并同步索引。
+///
+/// 元数据以书目录为权威，路由只读索引；只往 `library_books` 插状态行是不够的。
+async fn seed_meta(store: &Store, book_url: &str, seed: boranlib::library_store::meta::Seed) {
+    boranlib::library_store::meta::ensure(store, book_url, &seed)
+        .await
+        .unwrap();
+    boranlib::library_store::index::sync_book(store, book_url).await;
+}
+
 async fn body_json(resp: Response) -> Value {
     let bytes = axum::body::to_bytes(resp.into_body(), 1024 * 1024)
         .await
@@ -995,12 +1005,22 @@ async fn concurrent_content_requests_share_one_fetch() {
     // 目录是正文唯一副本：先有书目录，首次抓取的正文才落得下来，
     // 后续并发请求才能在闸门后重查目录命中。
     sqlx::query(
-        "INSERT INTO library_books (book_url, name, origin, tier, last_accessed_at) \
-         VALUES ('https://mock.example/book/1', '并发书', 'https://mock.example', 'temp', 1)",
+        "INSERT INTO library_books (book_url, origin, tier, last_accessed_at) \
+         VALUES ('https://mock.example/book/1', 'https://mock.example', 'temp', 1)",
     )
     .execute(&library)
     .await
     .unwrap();
+    let store = Store::new(&dir);
+    seed_meta(
+        &store,
+        "https://mock.example/book/1",
+        boranlib::library_store::meta::Seed {
+            title: Some("并发书".into()),
+            ..Default::default()
+        },
+    )
+    .await;
     let chapters = vec![BookChapter {
         url: "https://mock.example/c1".into(),
         title: Some("第一章".into()),
@@ -1008,7 +1028,6 @@ async fn concurrent_content_requests_share_one_fetch() {
         index: 0,
         ..Default::default()
     }];
-    let store = Store::new(&dir);
     store_write::sync_toc(&library, &store, "https://mock.example/book/1", &chapters)
         .await
         .unwrap();
@@ -1098,15 +1117,28 @@ async fn readonly_role_is_shelf_only_and_admin_can_assign() {
     let app = routes::build_router(shared.clone(), library.clone(), cfg);
     let admin = register_admin(&app, &shared, "roadmin").await;
 
-    for url in ["https://ro.test/a", "https://ro.test/b"] {
+    let store = Store::new(&dir);
+    for (idx, url) in ["https://ro.test/a", "https://ro.test/b"]
+        .iter()
+        .enumerate()
+    {
         sqlx::query(
-            "INSERT INTO library_books (book_url, name, tier, collected_at, last_accessed_at) \
-             VALUES (?1, ?1, 'collection', 1, 0)",
+            "INSERT INTO library_books (book_url, tier, collected_at, last_accessed_at) \
+             VALUES (?1, 'collection', 1, 0)",
         )
         .bind(url)
         .execute(&library)
         .await
         .unwrap();
+        seed_meta(
+            &store,
+            url,
+            boranlib::library_store::meta::Seed {
+                title: Some(format!("测试书 {}", idx + 1)),
+                ..Default::default()
+            },
+        )
+        .await;
     }
 
     let resp = app
@@ -1291,14 +1323,18 @@ async fn library_browse_and_admin_actions() {
     let admin = register_admin(&app, &shared, "libadmin").await;
 
     // 三本书：两本馆藏（入馆时间不同）+ 一本临时（没有入馆时间）。
-    for (url, tier, collected) in [
+    let store = Store::new(&dir);
+    for (idx, (url, tier, collected)) in [
         ("https://lib.test/a", "collection", Some(300i64)),
         ("https://lib.test/b", "collection", Some(200)),
         ("https://lib.test/c", "temp", None),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         sqlx::query(
-            "INSERT INTO library_books (book_url, name, tier, collected_at, last_accessed_at) \
-             VALUES (?1, ?1, ?2, ?3, 0)",
+            "INSERT INTO library_books (book_url, tier, collected_at, last_accessed_at) \
+             VALUES (?1, ?2, ?3, 0)",
         )
         .bind(url)
         .bind(tier)
@@ -1306,6 +1342,15 @@ async fn library_browse_and_admin_actions() {
         .execute(&library)
         .await
         .unwrap();
+        seed_meta(
+            &store,
+            url,
+            boranlib::library_store::meta::Seed {
+                title: Some(format!("测试书 {}", idx + 1)),
+                ..Default::default()
+            },
+        )
+        .await;
     }
 
     // 普通账号可看占用，但不能管理。
@@ -1502,16 +1547,14 @@ async fn cbz_import_creates_readable_comic() {
     assert_eq!(body["created"], true, "{body}");
     let book_url = body["book_url"].as_str().expect("book_url").to_string();
 
-    let row: (Option<String>, i64, String) = sqlx::query_as(
-        "SELECT kind, book_source_type, tier FROM library_books WHERE book_url = ?1",
-    )
-    .bind(&book_url)
-    .fetch_one(&library)
-    .await
-    .unwrap();
-    assert_eq!(row.0.as_deref(), Some("comic"));
-    assert_eq!(row.1, 2);
-    assert_eq!(row.2, "collection");
+    let row: (i64, String) =
+        sqlx::query_as("SELECT book_source_type, tier FROM library_books WHERE book_url = ?1")
+            .bind(&book_url)
+            .fetch_one(&library)
+            .await
+            .unwrap();
+    assert_eq!(row.0, 2);
+    assert_eq!(row.1, "collection");
 
     let opened = store
         .open_comic(&book_url)
@@ -1662,14 +1705,6 @@ async fn cbz_import_creates_readable_comic() {
     assert_eq!(opened.meta.revision, 2);
     let pages: usize = opened.meta.chapters.iter().map(|c| c.pages.len()).sum();
     assert_eq!(pages, 1);
-    let row: (String, String) =
-        sqlx::query_as("SELECT name, author FROM library_books WHERE book_url = ?1")
-            .bind(&book_url)
-            .fetch_one(&library)
-            .await
-            .unwrap();
-    assert_eq!(row.0, "覆盖后的漫画");
-    assert_eq!(row.1, "新画师");
 
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -1685,13 +1720,25 @@ async fn comic_cbz_export_info_and_download() {
     let user = register(&app, "cbzuser").await;
 
     sqlx::query(
-        "INSERT INTO library_books (book_url, name, author, tier, book_source_type, \
+        "INSERT INTO library_books (book_url, tier, book_source_type, \
          collected_at, last_accessed_at) \
-         VALUES ('https://c.test/book', '漫画书', '画师', 'collection', 2, 1, 1)",
+         VALUES ('https://c.test/book', 'collection', 2, 1, 1)",
     )
     .execute(&library)
     .await
     .unwrap();
+    let store = Store::new(&dir);
+    seed_meta(
+        &store,
+        "https://c.test/book",
+        boranlib::library_store::meta::Seed {
+            title: Some("漫画书".into()),
+            author: Some("画师".into()),
+            is_comic: true,
+            ..Default::default()
+        },
+    )
+    .await;
     let chapters = vec![
         BookChapter {
             url: "https://c.test/ch1".into(),
@@ -1708,10 +1755,10 @@ async fn comic_cbz_export_info_and_download() {
             ..Default::default()
         },
     ];
-    let store = Store::new(&dir);
     store_write::sync_toc(&library, &store, "https://c.test/book", &chapters)
         .await
         .unwrap();
+    boranlib::library_store::index::sync_book(&store, "https://c.test/book").await;
     for (url, pages) in [
         ("https://c.test/ch1", vec![b"one".to_vec(), b"two".to_vec()]),
         ("https://c.test/ch2", vec![b"three".to_vec()]),
@@ -1767,8 +1814,8 @@ async fn comic_cbz_export_info_and_download() {
 
     // 纯文本书（没有图片章节）明确 409。
     sqlx::query(
-        "INSERT INTO library_books (book_url, name, tier, last_accessed_at) \
-         VALUES ('https://c.test/text', '文字书', 'collection', 1)",
+        "INSERT INTO library_books (book_url, tier, last_accessed_at) \
+         VALUES ('https://c.test/text', 'collection', 1)",
     )
     .execute(&library)
     .await
@@ -2178,12 +2225,23 @@ async fn epub_export_info_and_download() {
     let user = register(&app, "epubuser").await;
 
     sqlx::query(
-        "INSERT INTO library_books (book_url, name, author, tier, collected_at, last_accessed_at) \
-         VALUES ('https://e.test/book', '文字书', '作者：作者甲', 'collection', 1, 1)",
+        "INSERT INTO library_books (book_url, tier, collected_at, last_accessed_at) \
+         VALUES ('https://e.test/book', 'collection', 1, 1)",
     )
     .execute(&library)
     .await
     .unwrap();
+    let store = Store::new(&dir);
+    seed_meta(
+        &store,
+        "https://e.test/book",
+        boranlib::library_store::meta::Seed {
+            title: Some("文字书".into()),
+            author: Some("作者：作者甲".into()),
+            ..Default::default()
+        },
+    )
+    .await;
     let chapters = vec![
         BookChapter {
             url: "https://e.test/c1".into(),
@@ -2200,10 +2258,10 @@ async fn epub_export_info_and_download() {
             ..Default::default()
         },
     ];
-    let store = Store::new(&dir);
     store_write::sync_toc(&library, &store, "https://e.test/book", &chapters)
         .await
         .unwrap();
+    boranlib::library_store::index::sync_book(&store, "https://e.test/book").await;
     store_write::save_text_chapter(
         &store,
         "https://e.test/book",
@@ -2246,8 +2304,8 @@ async fn epub_export_info_and_download() {
 
     // 只有漫画章节的书没有正文目录，明确 409。
     sqlx::query(
-        "INSERT INTO library_books (book_url, name, tier, book_source_type, last_accessed_at) \
-         VALUES ('https://e.test/comic', '漫画书', 'collection', 2, 1)",
+        "INSERT INTO library_books (book_url, tier, book_source_type, last_accessed_at) \
+         VALUES ('https://e.test/comic', 'collection', 2, 1)",
     )
     .execute(&library)
     .await
@@ -2277,12 +2335,22 @@ async fn library_metadata_read_and_admin_write() {
     let admin = register_admin(&app, &shared, "metaadmin").await;
 
     sqlx::query(
-        "INSERT INTO library_books (book_url, name, tier, last_accessed_at) \
-         VALUES ('https://m.test/a', '银河系漫游指南', 'collection', 0)",
+        "INSERT INTO library_books (book_url, tier, last_accessed_at) \
+         VALUES ('https://m.test/a', 'collection', 0)",
     )
     .execute(&library)
     .await
     .unwrap();
+    let store = Store::new(&dir);
+    seed_meta(
+        &store,
+        "https://m.test/a",
+        boranlib::library_store::meta::Seed {
+            title: Some("银河系漫游指南".into()),
+            ..Default::default()
+        },
+    )
+    .await;
 
     // 普通账号可读；未设置的可空字段返回 null、数组返回空。
     let resp = app
@@ -2296,7 +2364,10 @@ async fn library_metadata_read_and_admin_write() {
     assert_eq!(resp.status(), StatusCode::OK);
     let meta = body_json(resp).await;
     assert_eq!(meta["meta"]["name"], "银河系漫游指南");
-    assert!(meta["meta"]["language"].is_null());
+    // OPF 建骨架时带默认语言；其余可空字段仍为 null。
+    assert_eq!(meta["meta"]["language"], "zh");
+    assert!(meta["meta"]["publisher"].is_null());
+    assert!(meta["meta"]["pubdate"].is_null());
     assert!(meta["meta"]["tags"].as_array().unwrap().is_empty());
 
     // 普通账号不能写馆藏元数据。
@@ -2419,26 +2490,50 @@ async fn opds_requires_basic_and_exposes_collection() {
 
     // 两本馆藏 + 一本临时缓存；临时书不得出现在 OPDS 目录。
     sqlx::query(
-        "INSERT INTO library_books (book_url, name, author, origin, tier, collected_at, \
-         last_accessed_at, language, publisher, pubdate, series_name, series_index, \
-         cached_chapters) \
-         VALUES ('https://o.test/text', '文字 & 书', '作者：张三', 'https://src.test', \
-         'collection', 10, 100, 'zh', '出版社', '2024-01-02', '系列', 2.0, 1)",
+        "INSERT INTO library_books (book_url, origin, tier, collected_at, \
+         last_accessed_at, cached_chapters) \
+         VALUES ('https://o.test/text', 'https://src.test', 'collection', 10, 100, 1)",
     )
     .execute(&library)
     .await
     .unwrap();
+    let store = Store::new(&dir);
+    seed_meta(
+        &store,
+        "https://o.test/text",
+        boranlib::library_store::meta::Seed {
+            title: Some("文字 & 书".into()),
+            author: Some("作者：张三".into()),
+            language: Some("zh".into()),
+            publisher: Some("出版社".into()),
+            pubdate: Some("2024-01-02".into()),
+            series: Some("系列".into()),
+            series_index: Some(2.0),
+            ..Default::default()
+        },
+    )
+    .await;
     sqlx::query(
-        "INSERT INTO library_books (book_url, name, tier, collected_at, last_accessed_at, \
+        "INSERT INTO library_books (book_url, tier, collected_at, last_accessed_at, \
          book_source_type, cached_chapters) \
-         VALUES ('https://o.test/comic', '漫画书', 'collection', 20, 200, 2, 1)",
+         VALUES ('https://o.test/comic', 'collection', 20, 200, 2, 1)",
     )
     .execute(&library)
     .await
     .unwrap();
+    seed_meta(
+        &store,
+        "https://o.test/comic",
+        boranlib::library_store::meta::Seed {
+            title: Some("漫画书".into()),
+            is_comic: true,
+            ..Default::default()
+        },
+    )
+    .await;
     sqlx::query(
-        "INSERT INTO library_books (book_url, name, tier, last_accessed_at) \
-         VALUES ('https://o.test/temp', '临时书', 'temp', 300)",
+        "INSERT INTO library_books (book_url, tier, last_accessed_at) \
+         VALUES ('https://o.test/temp', 'temp', 300)",
     )
     .execute(&library)
     .await
@@ -2463,7 +2558,6 @@ async fn opds_requires_basic_and_exposes_collection() {
         .unwrap();
 
     // 下载复用导出管线：文字书必须有完整书目录才能导出 EPUB。
-    let store = Store::new(&dir);
     let chapters = vec![BookChapter {
         url: "https://o.test/text/1".into(),
         title: Some("第一章".into()),
@@ -2474,6 +2568,7 @@ async fn opds_requires_basic_and_exposes_collection() {
     store_write::sync_toc(&library, &store, "https://o.test/text", &chapters)
         .await
         .unwrap();
+    boranlib::library_store::index::sync_book(&store, "https://o.test/text").await;
     store_write::save_text_chapter(
         &store,
         "https://o.test/text",

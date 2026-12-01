@@ -19,6 +19,8 @@ use sqlx::SqlitePool;
 use crate::auth::{AuthUser, UserDb};
 use crate::error::{AppError, AppResult};
 use crate::library::{self, LibraryBook};
+use crate::library_store::index::{self, IndexRow};
+use crate::library_store::{comic as store_comic, meta, Store};
 use crate::routes::bookshelf::progress_percent;
 use crate::routes::AppState;
 
@@ -43,15 +45,6 @@ fn non_empty(v: Option<&str>) -> Option<String> {
     v.map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string)
-}
-
-fn like_pattern(term: &str) -> String {
-    format!(
-        "%{}%",
-        term.replace('\\', "\\\\")
-            .replace('%', "\\%")
-            .replace('_', "\\_")
-    )
 }
 
 // ---------------------------------------------------------------- 用户状态
@@ -103,10 +96,10 @@ async fn load_user_state(pool: &SqlitePool) -> AppResult<UserState> {
 
 // ---------------------------------------------------------------- 馆藏行
 
-#[derive(Debug, sqlx::FromRow)]
+#[derive(Debug, Clone)]
 struct CatalogRow {
     book_url: String,
-    name: Option<String>,
+    name: String,
     author: Option<String>,
     kind: Option<String>,
     book_source_type: i64,
@@ -121,11 +114,58 @@ struct CatalogRow {
     total_chapter_num: i64,
     cached_chapters: i64,
     collected_at: Option<i64>,
+    tier: String,
 }
 
-const CATALOG_COLS: &str = "book_url, name, author, kind, book_source_type, cover_url, \
-     origin, origin_name, language, publisher, pubdate, series_name, series_index, \
-     total_chapter_num, cached_chapters, collected_at";
+impl CatalogRow {
+    fn from_index(row: &IndexRow, db: Option<&LibraryBook>) -> Self {
+        let name = if meta::is_placeholder(&row.title, &row.book_url) {
+            meta::UNTITLED.to_string()
+        } else {
+            row.title.clone()
+        };
+        let book_id = Store::book_id(&row.book_url);
+        let cover_url = row.cover_href.as_deref().map(|href| {
+            if row.kind == "comic" {
+                store_comic::local_image_url_v(&book_id, href, row.revision)
+            } else {
+                store_comic::local_image_url_v(&book_id, &format!("OEBPS/{href}"), row.revision)
+            }
+        });
+        let kind = if row.kind.trim().is_empty() {
+            None
+        } else {
+            Some(row.kind.clone())
+        };
+        Self {
+            book_url: row.book_url.clone(),
+            name,
+            author: row.author.clone(),
+            kind,
+            book_source_type: db.map(|b| b.book_source_type).unwrap_or_else(|| {
+                if row.kind == "comic" {
+                    2
+                } else {
+                    0
+                }
+            }),
+            cover_url,
+            origin: db.and_then(|b| b.origin.clone()),
+            origin_name: db.and_then(|b| b.origin_name.clone()),
+            language: row.language.clone(),
+            publisher: row.publisher.clone(),
+            pubdate: row.pubdate.clone(),
+            series_name: row.series.clone(),
+            series_index: row.series_index,
+            total_chapter_num: db.map(|b| b.total_chapter_num).unwrap_or(0),
+            cached_chapters: db.map(|b| b.cached_chapters).unwrap_or(0),
+            collected_at: db.and_then(|b| b.collected_at),
+            tier: db
+                .map(|b| b.tier.clone())
+                .unwrap_or_else(|| row.tier.clone()),
+        }
+    }
+}
 
 fn row_total(row: &CatalogRow, user: &UserState) -> i64 {
     if row.total_chapter_num > 0 {
@@ -203,11 +243,11 @@ async fn tags_for(pool: &SqlitePool, urls: &[String]) -> AppResult<HashMap<Strin
     Ok(out)
 }
 
-/// 按 `book_url` 批量取馆藏行，保持入参顺序。
-async fn load_rows_by_urls(
+/// 批量取馆藏状态（来源、占用、时间）；书目字段来自索引。
+async fn load_status_by_urls(
     pool: &SqlitePool,
     urls: &[String],
-) -> AppResult<HashMap<String, CatalogRow>> {
+) -> AppResult<HashMap<String, LibraryBook>> {
     if urls.is_empty() {
         return Ok(HashMap::new());
     }
@@ -215,14 +255,52 @@ async fn load_rows_by_urls(
         .map(|i| format!("?{i}"))
         .collect::<Vec<_>>()
         .join(",");
-    let sql =
-        format!("SELECT {CATALOG_COLS} FROM library_books WHERE book_url IN ({placeholders})");
-    let mut q = sqlx::query_as::<_, CatalogRow>(&sql);
+    let sql = format!("SELECT * FROM library_books WHERE book_url IN ({placeholders})");
+    let mut q = sqlx::query_as::<_, LibraryBook>(&sql);
     for url in urls {
         q = q.bind(url);
     }
     let rows = q.fetch_all(pool).await?;
-    Ok(rows.into_iter().map(|r| (r.book_url.clone(), r)).collect())
+    Ok(rows.into_iter().map(|b| (b.book_url.clone(), b)).collect())
+}
+
+/// 当前馆藏的全部行：索引提供书目/排序，`library.db` 提供状态。
+async fn catalog_rows(store: &Store, lib: &SqlitePool) -> AppResult<Vec<CatalogRow>> {
+    let index = index::shared(store.root())
+        .await
+        .map_err(|e| AppError::Internal(format!("打开索引失败：{e}")))?;
+    let rows = index
+        .rows()
+        .await
+        .map_err(|e| AppError::Internal(format!("读取索引失败：{e}")))?;
+    let urls = rows.iter().map(|r| r.book_url.clone()).collect::<Vec<_>>();
+    let dbs = load_status_by_urls(lib, &urls).await?;
+    Ok(rows
+        .iter()
+        .map(|r| CatalogRow::from_index(r, dbs.get(&r.book_url)))
+        .collect())
+}
+
+/// 按 `book_url` 批量取行，保持入参顺序。
+async fn load_rows_by_urls(
+    store: &Store,
+    lib: &SqlitePool,
+    urls: &[String],
+) -> AppResult<HashMap<String, CatalogRow>> {
+    let mut out = HashMap::new();
+    if urls.is_empty() {
+        return Ok(out);
+    }
+    let dbs = load_status_by_urls(lib, urls).await?;
+    let Ok(index) = index::shared(store.root()).await else {
+        return Ok(out);
+    };
+    for url in urls {
+        if let Ok(Some(row)) = index.get(url).await {
+            out.insert(url.clone(), CatalogRow::from_index(&row, dbs.get(url)));
+        }
+    }
+    Ok(out)
 }
 
 // ---------------------------------------------------------------- 目录
@@ -288,31 +366,66 @@ async fn catalog(
     let publisher = non_empty(q.publisher.as_deref());
     let language = non_empty(q.language.as_deref());
 
-    let sql = format!(
-        "SELECT {CATALOG_COLS} FROM library_books \
-         WHERE tier = 'collection' \
-           AND (?1 = '' OR COALESCE(name,'') LIKE ?1 ESCAPE '\\' \
-                OR COALESCE(author,'') LIKE ?1 ESCAPE '\\' \
-                OR COALESCE(series_name,'') LIKE ?1 ESCAPE '\\' \
-                OR EXISTS (SELECT 1 FROM library_tags t \
-                           WHERE t.book_url = library_books.book_url \
-                             AND t.tag LIKE ?1 ESCAPE '\\')) \
-           AND (?2 = '' OR author = ?2) \
-           AND (?3 = '' OR series_name = ?3) \
-           AND (?4 = '' OR publisher = ?4) \
-           AND (?5 = '' OR language = ?5) \
-           AND (?6 = '' OR EXISTS (SELECT 1 FROM library_tags t \
-                                   WHERE t.book_url = library_books.book_url AND t.tag = ?6))"
-    );
-    let mut rows = sqlx::query_as::<_, CatalogRow>(&sql)
-        .bind(term.map(|t| like_pattern(&t)).unwrap_or_default())
-        .bind(author.unwrap_or_default())
-        .bind(series.unwrap_or_default())
-        .bind(publisher.unwrap_or_default())
-        .bind(language.unwrap_or_default())
-        .bind(tag.unwrap_or_default())
-        .fetch_all(&s.library)
-        .await?;
+    let mut rows = catalog_rows(&s.store(), &s.library).await?;
+    rows.retain(|row| row.tier == "collection");
+    if term.is_some()
+        || author.is_some()
+        || series.is_some()
+        || tag.is_some()
+        || publisher.is_some()
+        || language.is_some()
+    {
+        let urls = rows.iter().map(|r| r.book_url.clone()).collect::<Vec<_>>();
+        let tag_map = tags_for(&s.library, &urls).await?;
+        let term_lc = term.as_deref().map(str::to_lowercase);
+        rows.retain(|row| {
+            if let Some(term_lc) = term_lc.as_deref() {
+                let hit = row.name.to_lowercase().contains(term_lc)
+                    || row
+                        .author
+                        .as_deref()
+                        .map(|a| a.to_lowercase().contains(term_lc))
+                        .unwrap_or(false)
+                    || row
+                        .series_name
+                        .as_deref()
+                        .map(|s| s.to_lowercase().contains(term_lc))
+                        .unwrap_or(false)
+                    || tag_map
+                        .get(&row.book_url)
+                        .map(|tags| tags.iter().any(|t| t.to_lowercase().contains(term_lc)))
+                        .unwrap_or(false);
+                if !hit {
+                    return false;
+                }
+            }
+            author
+                .as_deref()
+                .map(|v| row.author.as_deref() == Some(v))
+                .unwrap_or(true)
+                && series
+                    .as_deref()
+                    .map(|v| row.series_name.as_deref() == Some(v))
+                    .unwrap_or(true)
+                && publisher
+                    .as_deref()
+                    .map(|v| row.publisher.as_deref() == Some(v))
+                    .unwrap_or(true)
+                && language
+                    .as_deref()
+                    .map(|v| row.language.as_deref() == Some(v))
+                    .unwrap_or(true)
+                && tag
+                    .as_deref()
+                    .map(|v| {
+                        tag_map
+                            .get(&row.book_url)
+                            .map(|tags| tags.iter().any(|t| t == v))
+                            .unwrap_or(false)
+                    })
+                    .unwrap_or(true)
+        });
+    }
 
     let user = load_user_state(&db.0).await?;
     // 只读账号只允许看书架，即使直接调用馆藏接口也只返回已分配的书。
@@ -334,8 +447,8 @@ async fn catalog(
 
     match sort {
         "title" => rows.sort_by(|a, b| {
-            let ka = a.name.as_deref().unwrap_or("").to_lowercase();
-            let kb = b.name.as_deref().unwrap_or("").to_lowercase();
+            let ka = a.name.to_lowercase();
+            let kb = b.name.to_lowercase();
             ka.cmp(&kb).then(a.book_url.cmp(&b.book_url))
         }),
         "author" => rows.sort_by(|a, b| {
@@ -449,6 +562,7 @@ async fn book_detail(
     let book: LibraryBook = library::load_book(&s.library, &book_url)
         .await?
         .ok_or_else(|| AppError::NotFound("馆藏里没有这本书".into()))?;
+    let file = meta::read(&s.store(), &book_url).await?;
     let extras = library::load_metadata_extras(&s.library, &book_url).await?;
 
     let user = load_user_state(&db.0).await?;
@@ -505,17 +619,17 @@ async fn book_detail(
         "ok": true,
         "book": {
             "book_url": book.book_url,
-            "name": book.name,
-            "author": book.author,
-            "intro": book.intro,
-            "kind": book.kind,
+            "name": file.as_ref().and_then(|f| f.real_title()).unwrap_or(meta::UNTITLED),
+            "author": file.as_ref().and_then(|f| f.author.as_ref()),
+            "intro": file.as_ref().and_then(|f| f.intro.as_ref()),
+            "kind": file.as_ref().map(|f| f.kind),
             "book_source_type": book.book_source_type,
-            "cover_url": book.cover_url,
-            "language": book.language,
-            "publisher": book.publisher,
-            "pubdate": book.pubdate,
-            "series_name": book.series_name,
-            "series_index": book.series_index,
+            "cover_url": file.as_ref().and_then(|f| f.cover_url.as_ref()),
+            "language": file.as_ref().and_then(|f| f.language.as_ref()),
+            "publisher": file.as_ref().and_then(|f| f.publisher.as_ref()),
+            "pubdate": file.as_ref().and_then(|f| f.pubdate.as_ref()),
+            "series_name": file.as_ref().and_then(|f| f.series.as_ref()),
+            "series_index": file.as_ref().and_then(|f| f.series_index),
             "origin": book.origin,
             "origin_name": book.origin_name,
             "tier": book.tier,
@@ -545,59 +659,56 @@ async fn book_detail(
 
 // ---------------------------------------------------------------- 分面
 
-async fn facet_list(pool: &SqlitePool, sql: &str) -> AppResult<Vec<serde_json::Value>> {
-    let rows: Vec<(String, i64)> = sqlx::query_as(sql).fetch_all(pool).await?;
-    Ok(rows
-        .into_iter()
+fn facet_values(counts: HashMap<String, i64>) -> Vec<serde_json::Value> {
+    let mut list: Vec<(String, i64)> = counts.into_iter().collect();
+    list.sort_by(|a, b| {
+        b.1.cmp(&a.1)
+            .then(a.0.to_lowercase().cmp(&b.0.to_lowercase()))
+    });
+    list.truncate(500);
+    list.into_iter()
         .map(|(value, count)| json!({ "value": value, "count": count }))
-        .collect())
+        .collect()
 }
 
 async fn facets(State(s): State<AppState>, _u: AuthUser) -> AppResult<Json<serde_json::Value>> {
-    let authors = facet_list(
-        &s.library,
-        "SELECT author AS value, COUNT(*) AS n FROM library_books \
-         WHERE tier = 'collection' AND author IS NOT NULL AND TRIM(author) <> '' \
-         GROUP BY author ORDER BY n DESC, value COLLATE NOCASE LIMIT 500",
-    )
-    .await?;
-    let series = facet_list(
-        &s.library,
-        "SELECT series_name AS value, COUNT(*) AS n FROM library_books \
-         WHERE tier = 'collection' AND series_name IS NOT NULL AND TRIM(series_name) <> '' \
-         GROUP BY series_name ORDER BY n DESC, value COLLATE NOCASE LIMIT 500",
-    )
-    .await?;
-    let publishers = facet_list(
-        &s.library,
-        "SELECT publisher AS value, COUNT(*) AS n FROM library_books \
-         WHERE tier = 'collection' AND publisher IS NOT NULL AND TRIM(publisher) <> '' \
-         GROUP BY publisher ORDER BY n DESC, value COLLATE NOCASE LIMIT 500",
-    )
-    .await?;
-    let languages = facet_list(
-        &s.library,
-        "SELECT language AS value, COUNT(*) AS n FROM library_books \
-         WHERE tier = 'collection' AND language IS NOT NULL AND TRIM(language) <> '' \
-         GROUP BY language ORDER BY n DESC, value COLLATE NOCASE LIMIT 500",
-    )
-    .await?;
-    let tags = facet_list(
-        &s.library,
-        "SELECT t.tag AS value, COUNT(*) AS n FROM library_tags t \
-         JOIN library_books b ON b.book_url = t.book_url \
-         WHERE b.tier = 'collection' \
-         GROUP BY t.tag ORDER BY n DESC, value COLLATE NOCASE LIMIT 500",
-    )
-    .await?;
+    let rows = catalog_rows(&s.store(), &s.library).await?;
+    let rows: Vec<CatalogRow> = rows
+        .into_iter()
+        .filter(|r| r.tier == "collection")
+        .collect();
+    let urls = rows.iter().map(|r| r.book_url.clone()).collect::<Vec<_>>();
+    let tag_map = tags_for(&s.library, &urls).await?;
+
+    let mut authors: HashMap<String, i64> = HashMap::new();
+    let mut series: HashMap<String, i64> = HashMap::new();
+    let mut publishers: HashMap<String, i64> = HashMap::new();
+    let mut languages: HashMap<String, i64> = HashMap::new();
+    let mut tags: HashMap<String, i64> = HashMap::new();
+    let bump = |map: &mut HashMap<String, i64>, value: Option<&String>| {
+        if let Some(v) = value.map(|v| v.trim()).filter(|v| !v.is_empty()) {
+            *map.entry(v.to_string()).or_insert(0) += 1;
+        }
+    };
+    for row in &rows {
+        bump(&mut authors, row.author.as_ref());
+        bump(&mut series, row.series_name.as_ref());
+        bump(&mut publishers, row.publisher.as_ref());
+        bump(&mut languages, row.language.as_ref());
+        if let Some(list) = tag_map.get(&row.book_url) {
+            for tag in list {
+                bump(&mut tags, Some(tag));
+            }
+        }
+    }
 
     Ok(Json(json!({
         "ok": true,
-        "authors": authors,
-        "series": series,
-        "tags": tags,
-        "publishers": publishers,
-        "languages": languages,
+        "authors": facet_values(authors),
+        "series": facet_values(series),
+        "tags": facet_values(tags),
+        "publishers": facet_values(publishers),
+        "languages": facet_values(languages),
     })))
 }
 
@@ -621,12 +732,19 @@ async fn home(
 ) -> AppResult<Json<serde_json::Value>> {
     let user = load_user_state(&db.0).await?;
 
-    let recent_rows = sqlx::query_as::<_, CatalogRow>(&format!(
-        "SELECT {CATALOG_COLS} FROM library_books WHERE tier = 'collection' \
-         ORDER BY COALESCE(collected_at, 0) DESC, book_url LIMIT 12"
-    ))
-    .fetch_all(&s.library)
-    .await?;
+    let all_rows = catalog_rows(&s.store(), &s.library).await?;
+    let mut recent_rows: Vec<CatalogRow> = all_rows
+        .iter()
+        .filter(|r| r.tier == "collection")
+        .cloned()
+        .collect();
+    recent_rows.sort_by(|a, b| {
+        b.collected_at
+            .unwrap_or(0)
+            .cmp(&a.collected_at.unwrap_or(0))
+            .then(a.book_url.cmp(&b.book_url))
+    });
+    recent_rows.truncate(12);
 
     // 继续阅读：有进度、且没有标记为已读的书，按最近阅读时间排序。
     let progress: Vec<(String, i64, f64, Option<String>)> = sqlx::query_as(
@@ -644,7 +762,7 @@ async fn home(
         .map(|(id, _, _, _)| id)
         .take(8)
         .collect();
-    let continue_rows = load_rows_by_urls(&s.library, &continue_ids).await?;
+    let continue_rows = load_rows_by_urls(&s.store(), &s.library, &continue_ids).await?;
     let continue_items: Vec<serde_json::Value> = continue_ids
         .iter()
         .filter_map(|id| continue_rows.get(id))
@@ -657,7 +775,7 @@ async fn home(
     )
     .fetch_all(&db.0)
     .await?;
-    let want_rows = load_rows_by_urls(&s.library, &want_ids).await?;
+    let want_rows = load_rows_by_urls(&s.store(), &s.library, &want_ids).await?;
     let want_items: Vec<serde_json::Value> = want_ids
         .iter()
         .filter_map(|id| want_rows.get(id))

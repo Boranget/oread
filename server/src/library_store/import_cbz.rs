@@ -201,30 +201,14 @@ async fn upsert_library_comic(
     info: &StageInfo,
 ) -> Result<(), ImportError> {
     let now = chrono::Utc::now().timestamp_millis();
-    let book_id = Store::book_id(&meta.book_url);
-    let cover_url = meta
-        .cover
-        .as_deref()
-        .map(|href| comic::local_image_url_v(&book_id, href, meta.revision));
     let chapter_count = meta.chapters.iter().filter(|c| !c.is_volume).count() as i64;
     sqlx::query(
         "INSERT INTO library_books (
-            book_url, name, author, kind, cover_url, intro, language, publisher, pubdate,
-            series_name, series_index, book_source_type, total_chapter_num, tier,
+            book_url, book_source_type, total_chapter_num, tier,
             collected_at, last_accessed_at, checked_at, file_sha256, content_fingerprint,
             import_filename, origin_name
-         ) VALUES (?1,?2,?3,'comic',?4,?5,?6,?7,?8,?9,?10,2,?11,'collection',?12,?12,?12,?13,?14,?15,?16)
+         ) VALUES (?1,2,?2,'collection',?3,?3,?3,?4,?5,?6,?7)
          ON CONFLICT(book_url) DO UPDATE SET
-            name = excluded.name,
-            author = excluded.author,
-            kind = 'comic',
-            cover_url = excluded.cover_url,
-            intro = excluded.intro,
-            language = excluded.language,
-            publisher = excluded.publisher,
-            pubdate = excluded.pubdate,
-            series_name = excluded.series_name,
-            series_index = excluded.series_index,
             book_source_type = 2,
             total_chapter_num = excluded.total_chapter_num,
             tier = 'collection',
@@ -237,15 +221,6 @@ async fn upsert_library_comic(
             origin_name = excluded.origin_name",
     )
     .bind(&meta.book_url)
-    .bind(&meta.title)
-    .bind(&meta.author)
-    .bind(&cover_url)
-    .bind(&meta.description)
-    .bind(&meta.language)
-    .bind(&meta.publisher)
-    .bind(&meta.pubdate)
-    .bind(&meta.series)
-    .bind(meta.series_index)
     .bind(chapter_count)
     .bind(now)
     .bind(&info.sha256)

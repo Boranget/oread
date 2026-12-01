@@ -117,16 +117,16 @@ GET /opds/books?kind=text
  → auth_middleware：`/opds` 前缀且无 Bearer → HTTP Basic
       → users 实时校验收/禁用 → bcrypt（5 分钟进程内缓存）→ 注入 AuthUser/UserDb/LibraryDb
       失败 → 401 + WWW-Authenticate: Basic realm="oread OPDS"
- → routes/opds::books：只查 tier=collection，keyset 分页（sort_ts DESC, book_url ASC）
+ → routes/opds::books：从 `index.db` 取书目并按 `library.db` 过滤 tier=collection，keyset 分页（sort_ts DESC, book_url ASC）
       按 book_source_type 读 library_books.cached_chapters（目录写入/编辑/doctor --sync-db 维护）
       → 决定是否输出 EPUB / CBZ acquisition 链接
-      标签批量查 library_tags，元数据复用 language/publisher/pubdate/series_*
+      标签批量查 library_tags，元数据（语言/出版/系列）来自索引（源自 OPF）
  → Atom acquisition feed（相对链接以 Host / X-Forwarded-Proto 补成绝对地址）
 
 GET /opds/download/epub
  → export::epub_download → ebook 管线 → 临时文件 → 16 KiB 流式回传 → 读完即删
 GET /opds/cover
- → library_books.cover_url → image 代理（书源 Referer/UA/Cookie、本地目录文件、墨水屏转码）
+ → 书目录里的封面文件（`OEBPS/images/cover.*` 或漫画封面）；无目录时 404
 ```
 
 OPDS 与网页端共用同一套导出 writer 和图片代理，不复制第二份文件/图片逻辑；也可直接用
@@ -153,7 +153,8 @@ Bearer 访问 `/opds*`，便于调试。
   `boranlib doctor --rebuild-index` 可手动重建。
 - 馆藏列表与搜索都走 `index.db`：列表按书名/作者 keyset 分页（不依赖访问时间），搜索匹配
   书名/作者/系列/主题/简介；`library.db` 只补充来源、占用与访问时间。写路径（TOC/正文/元数据/
-  封面/漫画页/入馆/移出/删除）在落盘后增量刷新索引；索引为空或打不开时列表退回 `library.db`。
+  封面/漫画页/入馆/移出/删除）在落盘后增量刷新索引。索引只含有书目录的书；列表不再回退
+  `library.db` 的书目列。
 - 馆藏列表的「已缓存章节 / 正文 / 图片占用」仍读 `library_books` 的冗余列，但数值由目录计算
   （`library_store::usage`）：文字书逐章读文件、占位章不算，漫画逐页 `stat`。管理员编辑后
   立即重算，`doctor --sync-db` 全量重算；手工放进 `collection/` 的目录书因此也有正确进度，
@@ -197,15 +198,17 @@ Bearer 访问 `/opds*`，便于调试。
   阅读路径按目录实际形态选择正文或漫画。
 - 管理员编辑（`library_store::edit` / `library_store::files` + `/api/library/book/edit*`）：
   只改已归一化的目录内容。v1 覆盖元数据、正文段落、封面、漫画单页。元数据复用
-  `/api/library/book/meta`，DB 更新后同步写 `content.opf` / `oread.json`；正文与图片直接写文件，
+  `/api/library/book/meta`，**先写 `content.opf` / `oread.json`**，再刷新派生索引与标签缓存；
+  正文与图片直接写文件，
   再按「正文/图片 → `nav.xhtml` → `content.opf`」或「图片 → `oread.json` → `ComicInfo.xml`」更新。
   每本书一把写锁，所有保存用 `oread:revision` 做乐观锁（冲突 409）。图片以文件内容识别格式并
   决定扩展名（只接受 JPEG/WebP），避免把非图片写进目录。本地图片 URL 带 `?v=<revision>`：
   换页/换封面后 URL 变化，图片缓存与 ETag 自动失效。
-  - 元数据修补（`write::repair_meta_from_db`）：书目录可能先按 `book_url` 建骨架（当时还没有书名），
-    之后书源详情才返回真实书名。详情页拿到元数据、打开 EPUB 编辑器或后台整本下载命中已缓存目录时，
-    只把 OPF / `oread.json` 里为空或等于 `book_url` 的 title 换成 DB 里的书名，并补其它空字段；
-    管理员手动改过的值不动。书架、图书馆与元数据编辑因此始终显示同一书名。
+  - 元数据补齐（`library_store::meta::ensure`）：首次触碰一本书就建骨架目录并写入 OPF /
+    `oread.json`，书名缺失时统一写「未命名书籍」，**绝不拿 `book_url` 当书名**。之后只补空字段，
+    已有真实值（包括管理员编辑）不覆盖。列表、采购单、临时缓存与书架因此始终显示同一书名。
+    运行时没有「从 DB 修补文件」的反向逻辑；`library_books` 的元数据列已在迁移
+    `0006_drop_metadata.sql` 中删除。
   - calibre 式文件编辑（`library_store::files`）：对文字书枚举目录文件树，按书内相对路径读/写
     任意文本或 JPEG/WebP，支持跨文件字面量/正则替换、语义块预览与 Check book。写入仍走同一把
     书锁与原子写；保存非 OPF 文件时只把 OPF 的 `oread:revision` / `dcterms:modified` 文本节点
@@ -236,8 +239,8 @@ Bearer 访问 `/opds*`，便于调试。
   入库时 `kind='comic'`、`book_source_type=2`、`tier='collection'`，刷新索引与占用；
   查重与 EPUB 相同，内容指纹为按页顺序的「扩展名 + 图片字节」SHA-256。覆盖导入要求目标
   也是漫画；EPUB 覆盖同样拒绝漫画。CBZ 不复制独立封面文件：优先取 `ComicInfo.xml`
-  的 `<Pages><Page Type="FrontCover" Image="N"/></Pages>`，缺省第一页，入库时写成
-  `library_books.cover_url`（`oread-img://` 本地图片地址），书卡与详情直接复用。
+  的 `<Pages><Page Type="FrontCover" Image="N"/></Pages>`，缺省第一页，写进
+  `oread.json` 的 `cover`（列表读成 `oread-img://` 本地图片地址），书卡与详情直接复用。
 - 运维检查：`boranlib doctor` 只读比对「目录 ↔ `index.db` ↔ `library.db`」，报告解析失败的
   目录、索引滞后/残留、目录存在但 DB 没有（馆藏列表里看不到）、DB 有但目录缺失（该书当前不可读）。
   `--rebuild-index` 先重建索引再检查；`--sync-db` 隐含重建，并把孤立目录补登成书目

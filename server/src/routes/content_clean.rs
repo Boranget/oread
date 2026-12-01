@@ -135,21 +135,28 @@ async fn run_book(
     id_set: Option<&HashSet<i64>>,
     dry_run: bool,
 ) -> BookResult {
-    let meta: Result<Option<(Option<String>, Option<String>, Option<String>, i64)>, sqlx::Error> =
-        sqlx::query_as(
-            "SELECT name, origin, kind, book_source_type FROM library_books WHERE book_url = ?1",
-        )
-        .bind(book_url)
-        .fetch_optional(&s.library)
-        .await;
-    let (name, origin, kind, source_type) = match meta {
+    let status: Result<Option<(Option<String>, i64)>, sqlx::Error> =
+        sqlx::query_as("SELECT origin, book_source_type FROM library_books WHERE book_url = ?1")
+            .bind(book_url)
+            .fetch_optional(&s.library)
+            .await;
+    let (origin, source_type) = match status {
         Ok(Some(row)) => row,
         Ok(None) => return err_book(book_url, String::new(), "书不在馆藏库中"),
         Err(e) => return err_book(book_url, String::new(), format!("读取书籍信息失败：{e}")),
     };
-    let name = name.unwrap_or_else(|| book_url.to_string());
+    let file = crate::library_store::meta::read(store, book_url)
+        .await
+        .ok()
+        .flatten();
+    let name = file
+        .as_ref()
+        .and_then(|m| m.real_title())
+        .unwrap_or(crate::library_store::meta::UNTITLED)
+        .to_string();
+    let kind = file.as_ref().map(|m| m.kind);
     let origin = origin.unwrap_or_default();
-    if source_type == 2 || kind.as_deref() == Some("comic") {
+    if source_type == 2 || kind == Some("comic") {
         return err_book(book_url, name, "漫画没有可净化的文字正文");
     }
 

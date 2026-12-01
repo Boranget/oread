@@ -393,10 +393,24 @@ async fn meta_pool() -> SqlitePool {
     pool
 }
 
+/// 单测用临时书目录：书目权威在文件，测试也要有真实文件落点。
+fn test_store(tag: &str) -> crate::library_store::Store {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir =
+        std::env::temp_dir().join(format!("oread-books-{tag}-{}-{stamp}", std::process::id()));
+    let store = crate::library_store::Store::new(dir);
+    store.create_layout().unwrap();
+    store
+}
+
 // 详情保存只写书源字段：分组/自定义标签/封面/简介/can_update/排序是个人字段，不得被覆盖
 #[tokio::test]
 async fn detail_save_keeps_personal_fields() {
     let pool = meta_pool().await;
+    let store = test_store("keep-personal");
     let url = "https://x/book";
     sqlx::query(
         "INSERT INTO book_meta \
@@ -414,7 +428,7 @@ async fn detail_save_keeps_personal_fields() {
         name: Some("新名".into()),
         ..Default::default()
     };
-    save_book_meta(&pool, &pool, &detail).await.unwrap();
+    save_book_meta(&store, &pool, &pool, &detail).await.unwrap();
 
     type MetaRow = (
         String,
@@ -446,6 +460,7 @@ async fn detail_save_keeps_personal_fields() {
 #[tokio::test]
 async fn total_chapter_num_survives_detail_save_and_empty_refresh() {
     let pool = meta_pool().await;
+    let store = test_store("total");
     let url = "https://x/book";
     sync_total_chapter_num(&pool, &pool, url, 500)
         .await
@@ -456,7 +471,7 @@ async fn total_chapter_num_survives_detail_save_and_empty_refresh() {
         name: Some("斗破苍穹".into()),
         ..Default::default()
     };
-    save_book_meta(&pool, &pool, &detail).await.unwrap();
+    save_book_meta(&store, &pool, &pool, &detail).await.unwrap();
     let total: i64 =
         sqlx::query_scalar("SELECT total_chapter_num FROM book_meta WHERE book_url = ?1")
             .bind(url)
@@ -492,6 +507,7 @@ async fn total_chapter_num_survives_detail_save_and_empty_refresh() {
 #[tokio::test]
 async fn detail_save_preserves_user_fields_and_null_fallbacks() {
     let pool = meta_pool().await;
+    let store = test_store("preserve");
     let url = "https://x/book";
     let initial = Book {
         book_url: url.into(),
@@ -514,7 +530,9 @@ async fn detail_save_preserves_user_fields_and_null_fallbacks() {
         dur_chapter_time: 123,
         ..Default::default()
     };
-    save_book_meta(&pool, &pool, &initial).await.unwrap();
+    save_book_meta(&store, &pool, &pool, &initial)
+        .await
+        .unwrap();
 
     // 详情刷新：没有用户字段，名字/封面等也为空（规则缺字段）。
     let parsed = Book {
@@ -524,7 +542,7 @@ async fn detail_save_preserves_user_fields_and_null_fallbacks() {
         book_source_type: 2,
         ..Default::default()
     };
-    save_book_meta(&pool, &pool, &parsed).await.unwrap();
+    save_book_meta(&store, &pool, &pool, &parsed).await.unwrap();
 
     let row: (
         Option<String>,
@@ -549,7 +567,11 @@ async fn detail_save_preserves_user_fields_and_null_fallbacks() {
     .await
     .unwrap();
     assert_eq!(row.0.as_deref(), Some("原书名"), "空书名不得清掉旧值");
-    assert_eq!(row.1.as_deref(), Some("新作者"), "非空作者应更新");
+    assert_eq!(
+        row.1.as_deref(),
+        Some("原作者"),
+        "书目录是权威，详情不覆盖作者"
+    );
     assert_eq!(row.2.as_deref(), Some("收藏"), "用户分组不得被覆盖");
     assert_eq!(row.3.as_deref(), Some("{\"v\":1}"), "书籍变量不得被清空");
     assert!(row.4, "can_update 不得被默认 false 覆盖");

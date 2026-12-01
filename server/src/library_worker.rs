@@ -383,28 +383,23 @@ async fn ensure_chapters(
     .fetch_all(&state.library)
     .await?;
     if !rows.is_empty() {
-        // 目录已有缓存，不会走下面的 sync_toc：单独补一次元数据，
-        // 避免早期以 URL 建骨架的书一直显示网络地址当书名。
-        if let Err(e) = crate::library_store::write::repair_meta_from_db(
-            &state.library,
-            &state.store(),
-            &job.book_url,
-        )
-        .await
-        {
-            tracing::warn!(book = %job.book_url, error = %e, "repair book meta from db failed");
-        }
         return Ok(rows);
     }
-    let meta = library::load_book(&state.library, &job.book_url).await?;
+    let state_meta = library::load_book(&state.library, &job.book_url).await?;
+    let file = crate::library_store::meta::read(&state.store(), &job.book_url)
+        .await
+        .ok()
+        .flatten();
     let book = Book {
         book_url: job.book_url.clone(),
-        toc_url: meta.as_ref().and_then(|m| m.toc_url.clone()),
+        toc_url: state_meta.as_ref().and_then(|m| m.toc_url.clone()),
         origin: Some(source.book_source_url.clone()),
         origin_name: Some(source.book_source_name.clone()),
         book_source_type: source.book_source_type,
-        name: meta.as_ref().and_then(|m| m.name.clone()),
-        author: meta.as_ref().and_then(|m| m.author.clone()),
+        name: file
+            .as_ref()
+            .and_then(|m| m.real_title().map(str::to_string)),
+        author: file.as_ref().and_then(|m| m.author.clone()),
         ..Default::default()
     };
     let chapters =
@@ -423,18 +418,6 @@ async fn ensure_chapters(
     .await
     {
         tracing::warn!(book = %job.book_url, error = %e, "sync toc to book dir failed");
-    }
-    // 封面是可选增强：失败/非 JPEG/WebP 不影响正文与目录。
-    let cover_url = meta.as_ref().and_then(|m| m.cover_url.clone());
-    if let Err(e) = crate::library_store::write::ingest_cover(
-        &state.store(),
-        &job.book_url,
-        cover_url.as_deref(),
-        source,
-    )
-    .await
-    {
-        tracing::warn!(book = %job.book_url, error = %e, "ingest cover failed");
     }
     let _ = crate::routes::books::sync_total_chapter_num(
         &state.library,
