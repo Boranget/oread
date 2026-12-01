@@ -6,10 +6,41 @@
   import BookCover from '../lib/BookCover.svelte';
   import BookEditor from '../lib/BookEditor.svelte';
   import PageHead from '../lib/PageHead.svelte';
-  import { confirmDialog } from '../lib/dialog.js';
+  import { confirmDialog, alertDialog } from '../lib/dialog.js';
 
   const dispatch = createEventDispatcher();
-  function dispatchRead(book) {
+  let openingUrl = '';
+  // 图书馆的阅读按钮兼作「借阅」：不在书架时先加入书架，再直接打开阅读器。
+  async function dispatchRead(book) {
+    if (openingUrl) return;
+    if (!isShelf && !isReadonly && !book.on_shelf) {
+      openingUrl = book.book_url;
+      try {
+        await api.addToShelf({
+          book_id: book.book_url,
+          source_id: book.origin || '',
+          name: book.name,
+          author: book.author,
+          cover: book.cover_url,
+        });
+        if (data) {
+          data = {
+            ...data,
+            items: (data.items || []).map((b) =>
+              b.book_url === book.book_url ? { ...b, on_shelf: true } : b
+            ),
+          };
+        }
+      } catch (e) {
+        openingUrl = '';
+        await alertDialog({
+          title: '加入书架失败',
+          message: e.message || String(e),
+        });
+        return;
+      }
+      openingUrl = '';
+    }
     dispatch('read', book);
   }
 
@@ -454,6 +485,7 @@
         selectable={selectMode}
         selected={selected.includes(book.book_url)}
         adminActions={canAdminBooks}
+        readonly={isReadonly}
         on:select={onSelect}
         on:read={(e) => dispatchRead(e.detail)}
         on:edit={(e) => (editingUrl = e.detail.book_url)}
@@ -493,7 +525,9 @@
           </div>
         </div>
         <div class="row-actions">
-          <button class="ghost mini" on:click={() => dispatchRead(book)}>阅读</button>
+          <button class="ghost mini" on:click={() => dispatchRead(book)}>
+            {book.on_shelf || isReadonly ? '阅读' : '加入书架并阅读'}
+          </button>
           <a class="ghost mini link-btn" href={href(`/book?url=${encodeURIComponent(book.book_url)}`)}>详情</a>
           {#if canAdminBooks}
             <button class="ghost mini" on:click={() => (editingUrl = book.book_url)} disabled={!!actionBusy}>编辑</button>

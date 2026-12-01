@@ -9,6 +9,8 @@
   export let selected = false;
   // 管理视图在图书馆首页直接给出编辑 / 移出馆藏，不进入独立维护页。
   export let adminActions = false;
+  // 只读账号不能借阅，按钮文案不能承诺“加入书架”。
+  export let readonly = false;
 
   const dispatch = createEventDispatcher();
   // want 只作为历史数据保留；UI 统一按「未读」展示。
@@ -65,7 +67,9 @@
   </div>
 
   <div class="actions">
-    <button class="ghost mini" on:click={() => dispatch('read', book)}>阅读</button>
+    <button class="ghost mini" on:click={() => dispatch('read', book)}>
+      {book.on_shelf || readonly ? '阅读' : '加入书架并阅读'}
+    </button>
     <a class="ghost mini detail-link" href={detailHref}>详情</a>
     {#if adminActions}
       <button class="ghost mini" on:click={() => dispatch('edit', book)}>编辑</button>

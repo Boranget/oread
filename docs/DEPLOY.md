@@ -93,8 +93,9 @@ $env:OREAD_DEVICE = '192.168.1.191'
 
 不改 `boranlib.env`、不重装系统、不动 nginx 配置、不改网络接口。
 
-> **不做旧数据迁移**：换设备或重建部署时，停服后直接删除 `/opt/boranlib/data/`，
-> 再启动即会重新初始化数据库；不需要导出、导入或迁移旧库。
+> **换服务器/重建部署**：管理员在「管理 → 数据迁移」页可导出整站 zip（共享库、
+> 馆藏库、所有用户库与书目录），在新服务器上传导入后重启即可；导入前的旧数据会
+> 整体移动到 `backups/pre-restore-<时间>/`。仍建议在升级前后各自保留一份手工备份。
 
 ### 3.1 反向代理 gzip（手动，部署脚本不覆盖）
 
@@ -168,6 +169,26 @@ journalctl -u boranlib -n 50 --no-pager
    与列表、采购单、临时缓存应显示同一份书名。
 
 迁移后若需回退，只能用第 1 步的整库备份覆盖，不能只回滚二进制。
+
+### 整机数据迁移（导出 / 导入）
+
+换服务器时不必手工拷库：管理页「数据迁移」会打包 `manifest.json`、三个库
+（`shared.db`、`library.db`、`users/*.db`）与 `library/` 书目录，**不含** `backups/`、
+`logs/`、`cache/`、`exports/` 和可重建的 `library/index.db`。
+
+- 导出：管理员点「生成导出包」，服务端先 `VACUUM INTO` 快照再写 zip。下载链接 2 小时内
+  有效；几十 GB 的包走浏览器原生下载，不经过 Blob 内存。
+- 导入：上传后只做**解压 + 校验 + 暂存**（`.restore/`），**不会当场替换数据**。确认管理页
+  显示「等待重启」后重启 `boranlib`；启动时会在打开任何数据库之前把现有 `shared.db`、
+  `library.db`、`users/`、`library/` 整体移到
+  `data/backups/pre-restore-<UTC 时间>/`，再放入导入包。
+- 导入失败或想放弃：在管理页点「取消导入」，或删除 `data/.restore/pending.json` 后重启；
+  当前数据不受影响。若标记损坏或暂存目录丢失，启动日志会报错并把标记改名为
+  `pending.failed-<时间>.json`，服务照常使用旧数据启动。旧数据备份不会自动删除，
+  确认无误后再手工清理。
+- 导入要求目标服务版本不低于导出包 `manifest.version`；包内只允许
+  `shared.db`、`library.db`、`users/*.db`、`library/{collection,temp}/**`，含 `..`、
+  绝对路径或符号链接的包会被整体拒绝。
 
 ## 5. 部署后验收
 

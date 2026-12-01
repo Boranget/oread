@@ -92,11 +92,26 @@ pub async fn pack_dir(dir: &Path, kind: PackKind, out: &Path) -> io::Result<Pack
             .then_with(|| a.0.cmp(&b.0))
     });
 
+    // 漫画以 `oread.json` 为唯一权威：导出时用最新元数据重写 `ComicInfo.xml`，
+    // 避免旧目录里残留的字段被原样带走；只改导出内容，不动库内文件。
+    let comic_info = if kind == PackKind::Cbz {
+        tokio::fs::read_to_string(dir.join(comic::META_FILE))
+            .await
+            .ok()
+            .and_then(|text| comic::parse_meta(&text).ok())
+            .map(|meta| comic::to_comic_info(&meta))
+    } else {
+        None
+    };
+
     let entries = items.len();
     let file = File::create(out).await?;
     let mut zip = ZipWriter::new(file);
     for (name, path) in items {
-        let data = tokio::fs::read(&path).await?;
+        let data = match &comic_info {
+            Some(xml) if name == comic::COMIC_INFO_FILE => xml.as_bytes().to_vec(),
+            _ => tokio::fs::read(&path).await?,
+        };
         zip.add_stored(&name, &data)
             .await
             .map_err(io::Error::other)?;
@@ -236,6 +251,10 @@ mod tests {
         comic::write_meta(&dir, &meta).await.unwrap();
         comic::write_comic_info(&dir, &meta).await.unwrap();
         std::fs::write(dir.join("0001-001.jpg"), b"jpeg").unwrap();
+        // 目录里的 ComicInfo.xml 落后于 oread.json 时，导出应以边车为准。
+        meta.title = "漫画改名".into();
+        meta.bump();
+        comic::write_meta(&dir, &meta).await.unwrap();
 
         let out = root.join("book.cbz");
         pack_book(&store, book_url, PackKind::Cbz, &out)
@@ -245,6 +264,18 @@ mod tests {
         let bytes = std::fs::read(&out).unwrap();
         assert!(bytes.starts_with(b"PK\x03\x04"));
         assert_eq!(&bytes[30..43], b"ComicInfo.xml");
+        assert!(
+            bytes
+                .windows("<Title>漫画改名</Title>".len())
+                .any(|w| w == "<Title>漫画改名</Title>".as_bytes()),
+            "导出应使用 oread.json 里的最新书名"
+        );
+        assert!(
+            !bytes
+                .windows("<Title>漫画</Title>".len())
+                .any(|w| w == "<Title>漫画</Title>".as_bytes()),
+            "导出不应保留过期的 ComicInfo.xml"
+        );
         assert!(
             !bytes
                 .windows(comic::META_FILE.len())

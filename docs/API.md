@@ -2156,11 +2156,13 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
 
 - 包内结构：
   - `{:04}-{:03}.{ext}`：章序号-页序号，扩展名取自保存时的真实 MIME（`jpg` / `png` / `webp` / `gif` / `avif` / `bmp`，未知为 `bin`）；
-  - `ComicInfo.xml`：最小元数据（`Title` / `Series` / `Number` / `Writer` / `Summary` / `LanguageISO` / `PageCount`），空字段省略；
+  - `ComicInfo.xml`：标准元数据（`Title` / `Series` / `Number` / `Writer` / `Genre` / `ISBN` / `Summary` / `Publisher` / `LanguageISO` / `Year-Month-Day` / `PageCount`），空字段省略；`Pages` 逐页列出 `Image` / `Type`（封面 `FrontCover`，其余 `Story`）与已知的 `ImageWidth` / `ImageHeight` / `ImageSize`；
   - 只做 store（不压缩）：漫画页本身已压缩，deflate 只会浪费 KPW3 的 CPU；同时让 EPUB 的 `mimetype` 规则可复用。
 - 语义：
   - **目录优先**：书目录完整（`ComicInfo.xml` + 至少一张图片）时直接把目录原样打包，
     内部边车 `oread.json` 不进入 CBZ；目录缺失或不完整时才回退到逐页生成。
+  - **元数据以 `oread.json` 为准**：导出时用边车里的最新字段重写 `ComicInfo.xml` 条目，
+    只改导出内容、不动库内文件；边车缺失或损坏时才使用目录里的 `ComicInfo.xml`。
   - 只打包书目录里真正存在的页；缺页计入 `x-missing-pages`，不伪造占位图。目录不完整时 409。
   - 图片原样入包，不改宽度/质量；墨水屏转码仍由 `/api/book/image` 运行时完成。
 - 错误：
@@ -2694,7 +2696,10 @@ OPF 改名为 `OEBPS/content.opf` 并重写 `container.xml`。只重写 OPF mani
 `{章:04}-{页:03}.{jpg|png|webp|gif}`，并写 `oread.json`（页表）与 `ComicInfo.xml`。
 同一父目录的图片算一章；根目录固定第 1 章，其余目录按自然序排列。非图片条目跳过并
 在 `warnings` 里汇总（最多列 5 个示例）；无法识别或格式不支持的图片同样跳过。图片宽高
-在解压时读取，失败只告警，阅读时再补。CBZ 不复制独立封面文件：优先取 `ComicInfo.xml`
+在解压时读取，失败只告警，阅读时再补。`ComicInfo.xml` 的标准字段按
+`Title` / `Writer` / `Series` / `Number` / `Genre` / `ISBN` / `Summary` / `Publisher` /
+`LanguageISO` / `Year-Month-Day` 映射到 `oread.json`（`Genre` 按逗号拆成 `subjects`，
+`Penciller` 在 `Writer` 缺失时回退作者）。CBZ 不复制独立封面文件：优先取 `ComicInfo.xml`
 的 `<Pages><Page Image="N" Type="FrontCover"/></Pages>`，缺省第一页，写入
 `oread.json` 的 `cover`（列表读成 `oread-img://` 本地图片地址）。
 
@@ -2933,6 +2938,111 @@ acquisition feed，keyset 分页（`sort_ts DESC, book_url ASC`，不返回总�
 读取馆藏书目的 `cover_url` 并复用 `/api/book/image` 的代理逻辑（按书源带 Referer/UA/
 Cookie、本地 BLOB 优先、墨水屏可转码）。相对封面地址按 `book_url` 解析；目录无封面
 `404`；书目无 `origin` 时无法带 Referer，返回 `302` 到源站封面。
+
+### 6.14 整机数据迁移（`/api/admin/data/*`，管理员）
+
+把当前服务器的权威数据打成一个 zip，在另一台服务器导入。四项接口均只允许
+`role=admin`；下载接口用一次性 token 鉴权，不接受 Bearer（见 6.14.2）。
+
+导出包结构：
+
+```text
+manifest.json                 格式标记 / 版本 / 时间 / 统计
+shared.db                     共享库（账号、书源、规则、搜索任务）
+library.db                    馆藏状态 / 采购单 / 用量
+users/<uid>.db                每个用户的书架、进度、设置、书签
+library/collection/<id>/…     永久馆藏书目录（OPF / 正文 / 漫画页）
+library/temp/<id>/…           临时缓存书目录
+```
+
+不导出 `backups/`、`logs/`、`cache/`、`exports/`、`library/index.db`（派生索引，
+新服务器启动时重建）与导入暂存区 `.restore/`。
+
+#### 6.14.1 `POST /api/admin/data/export`
+
+为 `shared.db`、`library.db` 与每个非空 `users/<uid>.db` 做 `VACUUM INTO` 一致性
+快照，然后把三个库与书目录一起写入 zip。图片/漫画页等已压缩格式用 store 存储，
+文本与数据库走 deflate。
+
+成功 `200`：
+
+```json
+{
+  "ok": true,
+  "token": "32 位十六进制",
+  "file_name": "oread-data-20261201T120000Z.zip",
+  "bytes": 123456789,
+  "entries": 1234,
+  "download_url": "/api/admin/data/export/download?token=…"
+}
+```
+
+- 包写在 `<DATA_DIR>/exports/admin/<token>.zip`，下载链接 2 小时内有效。
+- 下次导出时会清理 6 小时前的旧包；下载完成也会立刻删除对应文件。
+- 缺 `shared.db` / `library.db` 或快照失败 → `500`（不会导出“看起来完整”的坏包）。
+
+#### 6.14.2 `GET /api/admin/data/export/download?token=...`
+
+用 6.14.1 返回的短时 token 下载。**鉴权中间件对这条路径只认 token**：浏览器
+`<a download>` 带不上 `Authorization`，把几十 GB 读进 Blob 又会撑爆标签页内存，
+所以这里允许原生流式下载。token 只存在进程内存，重启即失效。
+
+成功 `200`：`application/zip` 附件，16 KiB 分块流式回传，读完即删。
+token 无效/过期/文件已删除 → `401`（鉴权中间件）；token 在路由检查时刚好失效 → `400`。
+
+#### 6.14.3 `POST /api/admin/data/import`（multipart）
+
+字段名固定为 `file`，上传 6.14.1 生成的 zip。服务端**流式落盘**到
+`.restore/<token>.upload.zip`（默认上限 64 GiB），再解压到 `.restore/<token>/data` 校验：
+
+- 必须包含 `manifest.json`，`format` 为 `oread-data`，`version` 不高于当前服务；
+- 必须包含 `shared.db`、`library.db`；`library/` 可以为空（空图书馆也是合法导出包）；
+- 只接受白名单路径（`users/*.db`、`library/collection|temp/**`），拒绝 `..`、绝对路径、
+  符号链接与未知条目；
+- `shared.db` 必须有 `_sqlx_migrations`、`users` 表，`library.db` 必须有
+  `library_books`、`library_chapters` 表；
+- 解压总量上限 80 GiB，并按声明大小检查磁盘剩余空间。
+
+通过校验后写 `.restore/pending.json`，返回：
+
+```json
+{
+  "ok": true,
+  "restart_required": true,
+  "import": {
+    "token": "…",
+    "original_name": "oread-data-….zip",
+    "created_at": "2026-12-01T12:00:00Z",
+    "books": 8,
+    "users": 2,
+    "files": 120,
+    "bytes": 123456789
+  }
+}
+```
+
+导入**不会**在运行中替换数据库：先落盘暂存，等下次进程启动、打开任何连接池之前
+再整体替换（见 6.14.5）。校验失败 → `400`，暂存目录已清理。
+
+#### 6.14.4 `GET` / `DELETE /api/admin/data/import`
+
+`GET` 返回当前暂存状态：`{pending:false}` 或
+`{pending:true, import:{token,original_name,created_at,books,users,files,bytes}}`。
+`DELETE` 删除暂存包并清除标记，返回 `{ok,removed}`；当前数据不受影响。
+
+#### 6.14.5 启动时应用导入包
+
+`main` 在打开数据库之前调用 `data_transfer::apply_pending_import`：
+
+1. 把当前 `shared.db`(+wal/shm)、`library.db`(+wal/shm)、`users/`、`library/` 整体
+   移动到 `backups/pre-restore-<UTC 时间>/`；
+2. 把暂存包里的同名条目搬回 `DATA_DIR`；
+3. 删除暂存目录与 `pending.json`，清除启动失败标记。
+
+任何一步失败都会把已移动的文件搬回原位，服务继续使用旧数据。移动开始前的预检失败
+（标记损坏、暂存目录丢失）会先把 `pending.json` 改名为 `pending.failed-<时间>.json`
+再继续启动，避免进程反复重启；此时当前数据不受影响，重新上传即可。旧数据不会自动删除，
+确认新数据无误后由运维自行清理备份目录。
 
 ---
 
@@ -3737,7 +3847,7 @@ Cookie、本地 BLOB 优先、墨水屏可转码）。相对封面地址按 `boo
 
 - 静态资源：未匹配 `/api/*` 的 GET 由 `ServeDir` 兜底，目录取 `BORANLIB_WEB_DIR`（兼容旧前缀 `LEGADO_WEB_DIR`；默认 `web/dist`，相对进程工作目录）。`:3000` 现设为绝对路径 `<repo>/server/web/dist`；目录不存在时相关路径 404，不影响 API（[main.rs](../server/src/main.rs#L52-L55)）。**已验证**：`/`、`/assets/*`、`/k/login` 均 200；`/k` 无会话 303 到 `/k/login`，带 `k_session` 200。
 - CORS：默认**不添加 CORS 层**（同源部署即可）；需要跨域时设置 `BORANLIB_CORS_ORIGINS`（逗号分隔的精确 `scheme://host[:port]`），拒绝 `*`、路径、查询串与片段。白名单只放行来源，不启用 credentials（[main.rs](../server/src/main.rs#L100-L125)）。
-- 没有 `/api/rss`、备份、词典等接口（用户在 2026-11-02 明确不做，见 TODO）。
+- 没有 `/api/rss`、词典等接口；整站数据导出/导入见 §6.14。
 
 ### 11.5 `GET /api/k/metrics` 与 `GET /api/k/metrics/export`
 
@@ -3783,9 +3893,9 @@ Cookie、本地 BLOB 优先、墨水屏可转码）。相对封面地址按 `boo
 
 ### 12.1 覆盖统计
 
-- **实际存在并已注册的 JSON HTTP 接口：79 个**（另有 `/k/*` 8 个 HTML 路由与 5 个 OPDS 路由，不计入）
+- **实际存在并已注册的 JSON HTTP 接口：84 个**（另有 `/k/*` 8 个 HTML 路由与 5 个 OPDS 路由，不计入）
   - 鉴权 3 个（register / login / **password**）
-  - 管理员 5 个（users / users/status / users/role / users/shelf GET/POST）
+  - 管理员 10 个（users / users/status / users/role / users/shelf GET/POST / **data export / download / import POST/GET/DELETE**）
   - 书源 14 个（原 9 个 + **health/check、health、health/reset、prune、quarantine**）
   - 搜索与发现 6 个（含两段式 **search/start** 与 **search/result**）
   - 书籍与正文 13 个（info / toc / **toc/batch** / content / **book/search** / **cache-all** / **cache/clear** / **export/info** / **export/txt** / **export/cbz{,/info}** / **export/epub{,/info}**）
@@ -3895,6 +4005,10 @@ Cookie、本地 BLOB 优先、墨水屏可转码）。相对封面地址按 `boo
 | 82 | POST | `/api/admin/users/role` | JWT | **是** | `user_id,role` | `{ok,user_id,role,relogin_required}` |
 | 83 | GET | `/api/admin/users/shelf` | JWT | **是** | `user_id` | `{ok,user_id,book_ids[]}` |
 | 84 | POST | `/api/admin/users/shelf` | JWT | **是** | `user_id,add[],remove[]` | `{ok,user_id,added,removed,failures[]}` |
+| 85 | POST | `/api/admin/data/export` | JWT | **是** | — | `{ok,token,file_name,bytes,entries,download_url}` |
+| 86 | GET | `/api/admin/data/export/download` | token | **是**（token 即能力） | `token` | `application/zip` 附件（流式，读完即删） |
+| 87 | POST | `/api/admin/data/import` | JWT | **是** | multipart `file`（zip，≤64 GiB） | `{ok,restart_required,import{...}}` |
+| 88 | GET / DELETE | `/api/admin/data/import` | JWT | **是** | — | `{pending,import?}` / `{ok,removed}` |
 
 ---
 

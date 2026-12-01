@@ -34,6 +34,8 @@
 
 ## 三、已完成（保留记录，避免重复设计）
 
+- **CBZ 标准元数据 + 翻页/章节导航 + 整站迁移 + 阅读即借阅**：CBZ 按 `ComicInfo.xml` 标准写入 `Title/Writer/Series/Number/Genre/ISBN/Summary/Publisher/LanguageISO/Year-Month-Day/PageCount/Pages`，导入时反向解析 `Number → series_index`、`Genre → subjects`、`ISBN`、`Penciller` 回退；导出 CBZ 时用 `oread.json` 覆盖包内 `ComicInfo.xml`。阅读器仿真翻页补足每页上下留白，单页前进时背面放入下一页快照；章节上一章/下一章合并到标题栏，当前章最后一页继续翻自动进入下一章、第一页向前进入上一章。管理员「数据迁移」页可导出整站 zip（`VACUUM INTO` 快照 + 书目录），新服务器上传后重启时先整体备份再替换。图书馆的「阅读」对未在架书籍改为「加入书架并阅读」。
+
 - **存量数据一次性迁移（演示库）**：升级前整套备份，确认 8 个书目录都已有 `content.opf` / `oread.json`，运行 `doctor --rebuild-index`，再由新二进制应用 `0006_drop_metadata.sql`。迁移后 `library_books` 8 行、索引 8 行，采购单与临时缓存都显示真实书名；服务代码不保留从 DB 反向补文件的迁移补丁。
 
 - **确认框组件化 + 书目元数据文件化 + 书架归还**：所有浏览器原生 `confirm` 替换为 `lib/dialog.js` + `lib/DialogHost.svelte`（返回 Promise，Esc 取消 / Enter 确认，捕获阶段截断页面快捷键）。元数据改为书目录唯一权威：`content.opf` / `oread.json` / `ComicInfo.xml` 是唯一来源，`library.db` 只保留状态 / 来源 / 占用，`library_books` 的 10 个元数据列已由 `0006_drop_metadata.sql` 删除。首次触碰（搜索、详情、入馆、缓存）用 `library_store::meta::ensure` 建骨架或补空字段，书名缺失统一写「未命名书籍」，绝不再用 `book_url` 当书名；之后只补空字段，不覆盖真实值。书架操作统一为「借阅 / 归还」（详情页不再写「移出书架」）。书籍详情目录已有滚动条，直接渲染全部章节，不再需要「展开」。

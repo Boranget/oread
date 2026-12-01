@@ -366,10 +366,13 @@ fn extract_cbz(
         }
         meta.author = parsed.writer;
         meta.series = parsed.series;
+        meta.series_index = parsed.series_index;
         meta.description = parsed.summary;
         meta.language = parsed.language;
         meta.publisher = parsed.publisher;
         meta.pubdate = parsed.pubdate;
+        meta.subjects = parsed.subjects;
+        meta.isbn = parsed.isbn;
     } else {
         warnings.push("缺少 ComicInfo.xml，标题按文件名生成".into());
     }

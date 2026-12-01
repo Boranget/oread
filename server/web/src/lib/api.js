@@ -331,6 +331,16 @@ export const api = {
   adminAssignShelf: (userId, add = [], remove = []) =>
     request('POST', '/admin/users/shelf', { user_id: userId, add, remove }),
 
+  // ---- 整机数据导出 / 导入（仅管理员）----
+  // 导出包可能几十 GB：生成要读整份书库，超时单独放宽。
+  adminCreateExport: () => request('POST', '/admin/data/export', {}, { timeout: 3600000 }),
+  // 下载走短时 token 直链（鉴权中间件白名单），浏览器可流式写盘，不占标签页内存。
+  // 返回的 download_url 已经是 `/api/...` 绝对路径，直接给 <a href>。
+  adminImportStatus: () => request('GET', '/admin/data/import'),
+  adminImport: (file, onProgress) =>
+    uploadFile('/admin/data/import', file, onProgress, { timeout: 3600000 }),
+  adminCancelImport: () => request('DELETE', '/admin/data/import'),
+
   // ---- sources (admin) ----
   sources: () => request('GET', '/sources'),
   sourceDetail: (url) => request('GET', `/sources/detail?url=${encodeURIComponent(url)}`),

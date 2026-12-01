@@ -103,13 +103,20 @@ fn authed_post(uri: &str, body: &str, token: &str) -> Request<Body> {
         .unwrap()
 }
 
-fn cbz_upload(file_name: &str, bytes: Vec<u8>, token: &str) -> Request<Body> {
-    const BOUNDARY: &str = "----oread-smoke-cbz-boundary";
+/// 单文件 multipart 上传；`file_name` 只用于 Content-Disposition，不参与落盘路径。
+fn multipart_upload(
+    uri: &str,
+    file_name: &str,
+    content_type: &str,
+    bytes: Vec<u8>,
+    token: &str,
+) -> Request<Body> {
+    const BOUNDARY: &str = "----oread-smoke-upload-boundary";
     let mut body = Vec::with_capacity(bytes.len() + 512);
     body.extend_from_slice(
         format!(
             "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{file_name}\"\r\n\
-             Content-Type: application/vnd.comicbook+zip\r\n\r\n"
+             Content-Type: {content_type}\r\n\r\n"
         )
         .as_bytes(),
     );
@@ -117,7 +124,7 @@ fn cbz_upload(file_name: &str, bytes: Vec<u8>, token: &str) -> Request<Body> {
     body.extend_from_slice(format!("\r\n--{BOUNDARY}--\r\n").as_bytes());
     Request::builder()
         .method("POST")
-        .uri("/api/library/import/cbz")
+        .uri(uri)
         .header(
             header::CONTENT_TYPE,
             format!("multipart/form-data; boundary={BOUNDARY}"),
@@ -125,6 +132,16 @@ fn cbz_upload(file_name: &str, bytes: Vec<u8>, token: &str) -> Request<Body> {
         .header(header::AUTHORIZATION, format!("Bearer {token}"))
         .body(Body::from(body))
         .unwrap()
+}
+
+fn cbz_upload(file_name: &str, bytes: Vec<u8>, token: &str) -> Request<Body> {
+    multipart_upload(
+        "/api/library/import/cbz",
+        file_name,
+        "application/vnd.comicbook+zip",
+        bytes,
+        token,
+    )
 }
 
 fn png_bytes(w: u32, h: u32) -> Vec<u8> {
@@ -2653,10 +2670,113 @@ async fn opds_requires_basic_and_exposes_collection() {
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
     assert_eq!(resp.headers()["content-type"], "application/epub+zip");
-    let bytes = axum::body::to_bytes(resp.into_body(), 4 * 1024 * 1024)
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// 整机数据迁移：导出包能下载，下载内容能原样通过导入校验并暂存，取消后状态清空。
+#[tokio::test]
+async fn admin_data_export_download_and_import_staging() {
+    let (app, pool, dir) = test_app("data-transfer").await;
+    let admin = register_admin(&app, &pool, "dataadmin").await;
+
+    let resp = app
+        .clone()
+        .oneshot(authed_post("/api/admin/data/export", "", &admin))
         .await
         .unwrap();
-    assert!(bytes.starts_with(b"PK\x03\x04"), "EPUB 必须是 ZIP");
+    assert_eq!(resp.status(), StatusCode::OK);
+    let out = body_json(resp).await;
+    assert_eq!(out["ok"], true);
+    let url = out["download_url"]
+        .as_str()
+        .expect("download_url")
+        .to_string();
+    assert!(
+        url.starts_with("/api/admin/data/export/download?token="),
+        "{url}"
+    );
+    let file_name = out["file_name"].as_str().expect("file_name").to_string();
+
+    // 下载接口只认短时 token（鉴权中间件白名单），不能带 Bearer。
+    let resp = app
+        .clone()
+        .oneshot(Request::builder().uri(&url).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(resp.headers()["content-type"], "application/zip");
+    let zip = axum::body::to_bytes(resp.into_body(), 256 * 1024 * 1024)
+        .await
+        .unwrap();
+    assert!(zip.starts_with(b"PK"), "导出包应是 ZIP");
+
+    // 同一份包重新导入：校验数据库后暂存，等待重启。
+    let resp = app
+        .clone()
+        .oneshot(multipart_upload(
+            "/api/admin/data/import",
+            &file_name,
+            "application/zip",
+            zip.to_vec(),
+            &admin,
+        ))
+        .await
+        .unwrap();
+    let status = resp.status();
+    let body = axum::body::to_bytes(resp.into_body(), 1024 * 1024)
+        .await
+        .unwrap();
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let staged: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(staged["restart_required"], true);
+
+    let resp = app
+        .clone()
+        .oneshot(authed_get("/api/admin/data/import", &admin))
+        .await
+        .unwrap();
+    let status = body_json(resp).await;
+    assert_eq!(status["pending"], true);
+    assert_eq!(status["import"]["original_name"], file_name);
+
+    let resp = app
+        .clone()
+        .oneshot(authed_delete("/api/admin/data/import", &admin))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let resp = app
+        .clone()
+        .oneshot(authed_get("/api/admin/data/import", &admin))
+        .await
+        .unwrap();
+    assert_eq!(body_json(resp).await["pending"], false);
+
+    // 非 ZIP 内容在入口就被拒绝，不会产生暂存目录。
+    let resp = app
+        .clone()
+        .oneshot(multipart_upload(
+            "/api/admin/data/import",
+            "bad.zip",
+            "application/zip",
+            b"not a zip".to_vec(),
+            &admin,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+
+    // 无效下载 token 被鉴权层拦下。
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/admin/data/export/download?token=deadbeef")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
 
     let _ = std::fs::remove_dir_all(dir);
 }

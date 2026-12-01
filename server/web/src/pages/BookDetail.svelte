@@ -58,8 +58,28 @@
     }
   }
 
-  function read() {
-    if (!book) return;
+  async function read() {
+    if (!book || busy) return;
+    // 图书馆的「阅读」同时完成借阅：不在书架时先加入，再打开阅读器。
+    if (!isReadonly && !book.on_shelf) {
+      busy = 'shelf';
+      notice = '';
+      try {
+        await api.addToShelf({
+          book_id: book.book_url,
+          source_id: book.origin || '',
+          name: book.name,
+          author: book.author,
+          cover: book.cover_url,
+        });
+        book = { ...book, on_shelf: true };
+      } catch (e) {
+        notice = `加入书架失败：${e.message}`;
+        busy = '';
+        return;
+      }
+      busy = '';
+    }
     dispatch('read', {
       bookUrl: book.book_url,
       sourceId: book.origin || '',
@@ -184,7 +204,13 @@
       {/if}
 
       <div class="actions">
-        <button on:click={read}>{pct > 0 ? '继续阅读' : '开始阅读'}</button>
+        <button on:click={read} disabled={!!busy}>
+          {book.on_shelf || isReadonly
+            ? pct > 0
+              ? '继续阅读'
+              : '开始阅读'
+            : '加入书架并阅读'}
+        </button>
         {#if !isReadonly}
           <button class="ghost" on:click={toggleShelf} disabled={!!busy}>
             {book.on_shelf ? '归还' : '借阅'}

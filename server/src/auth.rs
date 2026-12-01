@@ -434,6 +434,24 @@ pub async fn auth_middleware(
     {
         return Ok(next.run(req).await);
     }
+    // 整机数据导出：浏览器要直接把大 zip 写进下载目录，不能走 fetch+Blob
+    // （几 GB 会把标签页内存打爆）。这里只认随机的短时下载 token；token 由
+    // 管理员接口生成，2 小时后自动失效。
+    if path == "/api/admin/data/export/download" {
+        let token = req
+            .uri()
+            .query()
+            .and_then(|q| {
+                url::form_urlencoded::parse(q.as_bytes())
+                    .find(|(k, _)| k == "token")
+                    .map(|(_, v)| v.into_owned())
+            })
+            .unwrap_or_default();
+        if crate::data_transfer::download_token_valid(&token) {
+            return Ok(next.run(req).await);
+        }
+        return Err(AppError::Unauthorized);
+    }
     // Kindle 极简端 /k：表单登录页公开，其余用 HttpOnly Cookie 会话；
     // 校验失败不重定向 JSON 401，而是 303 回登录页（老浏览器友好）
     if path.starts_with("/k") {

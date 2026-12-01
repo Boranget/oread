@@ -6,6 +6,7 @@ pub mod bookshelf;
 pub mod catalog;
 pub mod comic;
 pub mod content_clean;
+pub mod data;
 pub mod export;
 pub mod health;
 pub mod image;
@@ -143,6 +144,7 @@ pub fn build_router_with_state(state: AppState) -> Router {
         .merge(comic::routes())
         .merge(import_url::routes())
         .merge(import_epub::routes())
+        .merge(data::routes())
         .merge(image::routes());
     app.layer(axum::middleware::from_fn_with_state(
         state.clone(),

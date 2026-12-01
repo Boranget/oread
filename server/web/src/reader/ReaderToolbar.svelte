@@ -5,6 +5,8 @@
   export let title = '';
   export let showToc = false;
   export let showBookmarks = false;
+  export let prevPos = -1;
+  export let nextPos = -1;
 
   const dispatch = createEventDispatcher();
 </script>
@@ -15,7 +17,23 @@
 -->
 <header class="rd-bar" class:hidden={!visible} aria-hidden={!visible}>
   <button class="rd-btn" on:click={() => dispatch('back')} aria-label="返回书架">‹ 返回</button>
-  <div class="rd-title">{title}</div>
+  <div class="rd-chapter-nav">
+    <button
+      class="rd-step"
+      on:click={() => dispatch('prev-chapter')}
+      disabled={prevPos < 0}
+      aria-label="上一章"
+      title="上一章">‹</button
+    >
+    <div class="rd-title">{title}</div>
+    <button
+      class="rd-step"
+      on:click={() => dispatch('next-chapter')}
+      disabled={nextPos < 0}
+      aria-label="下一章"
+      title="下一章">›</button
+    >
+  </div>
   <button
     class="rd-btn"
     on:click={() => dispatch('toc')}
@@ -64,6 +82,27 @@
     font-size: 14px;
     text-align: center;
   }
+  .rd-chapter-nav {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+  .rd-step {
+    flex: none;
+    background: transparent;
+    color: var(--rd-fg);
+    border: 1px solid var(--rd-border);
+    border-radius: 8px;
+    padding: 0 7px;
+    min-width: 32px;
+    min-height: 38px;
+    font-size: 18px;
+    line-height: 1;
+  }
+  .rd-step:hover { background: var(--rd-border); }
+  .rd-step:disabled { opacity: 0.35; }
   .rd-btn {
     background: transparent;
     color: var(--rd-fg);

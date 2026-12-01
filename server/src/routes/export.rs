@@ -287,7 +287,7 @@ async fn write_cbz(
 }
 
 /// 把临时文件 16 KiB 一块地流式回传，正常读完即删；中断时靠 [`cleanup_stale`] 兜底。
-async fn temp_file_response(
+pub(crate) async fn temp_file_response(
     path: PathBuf,
     filename: &str,
     content_type: &'static str,

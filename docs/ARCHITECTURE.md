@@ -235,7 +235,10 @@ Bearer 访问 `/opds*`，便于调试。
   穿越 / 加密 / 条目数 / 单条与总大小 / 压缩比检查，图片再按文件头识别格式
   （JPEG / PNG / WebP / GIF），其余条目跳过并告警。图片按自然序扁平化为
   `{章:04}-{页:03}.{ext}`，同一父目录算一章、根目录固定第 1 章；随后写 `oread.json` 与
-  `ComicInfo.xml`（含 `Title` / `Writer` / `Series` / `Summary` / `Publisher` / 日期）。
+  `ComicInfo.xml`（标准字段 `Title` / `Writer` / `Series` / `Number` / `Genre` / `ISBN` /
+  `Summary` / `Publisher` / `LanguageISO` / `Year-Month-Day` / `PageCount`，`Pages` 逐页写
+  `Type`（封面 `FrontCover`，其余 `Story`）与已知宽高/字节数）。`Number` → `series_index`，
+  `Genre`（逗号/分号/中文标点分隔）→ `subjects`，`ISBN` → `isbn`，`Writer` 缺失时回退 `Penciller`。
   入库时 `kind='comic'`、`book_source_type=2`、`tier='collection'`，刷新索引与占用；
   查重与 EPUB 相同，内容指纹为按页顺序的「扩展名 + 图片字节」SHA-256。覆盖导入要求目标
   也是漫画；EPUB 覆盖同样拒绝漫画。CBZ 不复制独立封面文件：优先取 `ComicInfo.xml`
@@ -255,11 +258,11 @@ Bearer 访问 `/opds*`，便于调试。
 ### 4.2 数据库分工（现状）
 
 - **`shared.db`**：账户、书源、导入账本、体检语料。全局一份。
-- **`library.db`**：馆藏目录层，全局一份。`library_books`（书目 + `tier` + 冗余统计）、`library_chapters`（TOC 缓存与 `chapter_url → book_url` 反查，后续移除）、`library_identifiers` / `library_tags`（OPF 语义扩展，键 `book_url`）、`library_jobs`/`library_job_items`（采购单）。正文与漫画图片不在库里，只存书目录。
+- **`library.db`**：馆藏目录层，全局一份。`library_books`（`book_url`、`tier`、来源 `origin`/`origin_name`、`book_source_type`、查重指纹、用量与访问时间等运行状态）、`library_chapters`（TOC 缓存与 `chapter_url → book_url` 反查，后续移除）、`library_identifiers` / `library_tags`（从书目录刷新的派生缓存，供搜索/筛选）、`library_jobs`/`library_job_items`（采购单）。书目元数据与正文、漫画图片都不在库里，只存书目录。
   - `tier=collection`：馆藏，永久保存，不自动淘汰；只有管理员能移出或删除。
   - `tier=temp`：临时缓存，按 `last_accessed_at` 做 TTL 回收（默认 30 天），每小时后台清理。
   - **不设容量上限**，只做占用监控；`/api/healthz` 与 `/api/library/stats` 暴露分层占用。
-  - **元数据分层**：系列、语言、出版社、出版日期、标识（ISBN 等）、标签属于「谁抓到都一样」的全局字段，写在 `library_books` / `library_identifiers` / `library_tags`；星级、私人标签留在用户库。读写接口见 [API.md](API.md) 6.12.3。
+  - **元数据以书目录为唯一权威**：书名、作者、系列、语言、出版社、出版日期、标识（ISBN 等）、标签都只存在 `content.opf` / `oread.json` / `ComicInfo.xml`，`library_books` 的元数据列已在迁移 `0006_drop_metadata.sql` 删除。`library_identifiers` / `library_tags` 只是供搜索与筛选的派生缓存（`library_store::meta::sync_extras` 从文件刷新），任何路径都不反向覆盖书目录；星级、私人标签留在用户库。读写接口见 [API.md](API.md) 6.12.3。
   - **详情页自动映射**：书源可选配 `seriesName` / `seriesIndex` / `tags` 详情规则（非 Legado 标准字段）；未配 `tags` 时把 `kind` 按 `,，、/;` 拆成标签。只填馆藏层空缺，管理员改过的值不会被书源覆盖；写入后同步书目录的 OPF/ComicInfo，导出直接带上。
 - **`users/<uid>.db`**：书架、阅读状态（`reading_status`）、阅读进度、设置、书签、替换规则、书源登录态（`book_vars`/`book_cache`）、个人覆盖字段。物理分桶，连接池有 LRU 上限。`book_meta.total_chapter_num` 保留为馆藏权威值的副本，书架进度口径不变。
   - `reading_status`（`book_id` 主键，`status ∈ want/reading/finished`）与书架解耦。UI 只提供在读 / 已读；`want` 保留在数据层兼容旧数据，并在「未读」筛选里与无状态同组。阅读进度写入会自动把未标记/想读推进到在读，已读不回退。

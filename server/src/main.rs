@@ -84,6 +84,14 @@ async fn run_doctor(cfg: Config, args: &[String]) -> anyhow::Result<()> {
         }
     }
 
+    if let Some(pending) = boranlib::data_transfer::pending_import(&cfg).await {
+        println!(
+            "doctor: 检测到待应用的导入包 {}（上传于 {}）。\n\
+             下次启动服务时会先替换数据；本命令仍按当前数据排查。",
+            pending.original_name, pending.created_at
+        );
+    }
+
     let library = db::init_library(&cfg).await?;
     let store = boranlib::library_store::Store::new(&cfg.data_dir);
     store.create_layout()?;
@@ -203,6 +211,10 @@ fn print_list(label: &str, items: &[String]) {
 }
 
 async fn run(cfg: Config) -> anyhow::Result<()> {
+    // 数据导入包在打开任何数据库之前替换文件；旧数据已整体移到 backups/。
+    if boranlib::data_transfer::apply_pending_import(&cfg).await? {
+        tracing::warn!("已应用待处理的数据导入包");
+    }
     // 上次启动失败（例如库版本高于二进制）时先退避，避免 systemd 风暴式重启。
     db_guard::throttle_startup(&cfg).await;
     // HTTP 抓取预算与 JS 规则预算在启动时一次性固化（进程内单例）

@@ -169,7 +169,28 @@ pub fn ext_for_mime(mime: &str) -> &'static str {
     }
 }
 
-/// 生成标准 `ComicInfo.xml`。`PageCount` 按当前页表合计，只写我们真正拥有的字段。
+/// 整数时去掉 `.0`，漫画标准里 `Number` 是字符串，避免写成 `2.0`。
+fn number_text(v: f64) -> String {
+    if v.fract().abs() < f64::EPSILON {
+        format!("{}", v as i64)
+    } else {
+        let mut s = format!("{v:.3}");
+        while s.ends_with('0') {
+            s.pop();
+        }
+        if s.ends_with('.') {
+            s.pop();
+        }
+        s
+    }
+}
+
+/// 生成标准 `ComicInfo.xml`。
+///
+/// 采用 ComicInfo 行业标准字段：`Title` / `Series` / `Number` / `Writer` / `Genre` /
+/// `ISBN` / `Summary` / `Publisher` / `LanguageISO` / `Year-Month-Day` / `PageCount`，
+/// 并给每一页写 `Pages/Page`（封面标 `FrontCover`，其余标 `Story`），尽量让外部阅读器
+/// 拿到完整页表；不支持的字段不凭空编造。
 pub fn to_comic_info(meta: &ComicMeta) -> String {
     use std::fmt::Write as _;
     let mut s = String::from(
@@ -189,6 +210,20 @@ pub fn to_comic_info(meta: &ComicMeta) -> String {
     field("Title", Some(meta.title.as_str()));
     field("Writer", meta.author.as_deref());
     field("Series", meta.series.as_deref());
+    if let Some(index) = meta.series_index.filter(|v| v.is_finite() && *v >= 0.0) {
+        field("Number", Some(&number_text(index)));
+    }
+    if !meta.subjects.is_empty() {
+        let genre = meta
+            .subjects
+            .iter()
+            .map(|v| v.trim())
+            .filter(|v| !v.is_empty())
+            .collect::<Vec<_>>()
+            .join(", ");
+        field("Genre", Some(&genre));
+    }
+    field("ISBN", meta.isbn.as_deref());
     field("Summary", meta.description.as_deref());
     field("Publisher", meta.publisher.as_deref());
     field("LanguageISO", meta.language.as_deref());
@@ -204,19 +239,33 @@ pub fn to_comic_info(meta: &ComicMeta) -> String {
             }
         }
     }
-    let pages: usize = meta.chapters.iter().map(|c| c.pages.len()).sum();
-    let _ = writeln!(s, "  <PageCount>{pages}</PageCount>");
-    if let Some(cover) = meta.cover.as_deref() {
-        let found = meta
-            .chapters
-            .iter()
-            .flat_map(|c| c.pages.iter())
-            .position(|page| page.href == cover);
-        if let Some(index) = found {
-            s.push_str("  <Pages>\n");
-            let _ = writeln!(s, "    <Page Image=\"{index}\" Type=\"FrontCover\"/>");
-            s.push_str("  </Pages>\n");
+    let pages: Vec<&ComicPage> = meta.chapters.iter().flat_map(|c| c.pages.iter()).collect();
+    let cover_index = meta
+        .cover
+        .as_deref()
+        .and_then(|cover| pages.iter().position(|page| page.href == cover));
+    let _ = writeln!(s, "  <PageCount>{}</PageCount>", pages.len());
+    if !pages.is_empty() {
+        s.push_str("  <Pages>\n");
+        for (index, page) in pages.iter().enumerate() {
+            let kind = if cover_index == Some(index) {
+                "FrontCover"
+            } else {
+                "Story"
+            };
+            let _ = write!(s, "    <Page Image=\"{index}\" Type=\"{kind}\"");
+            if let Some(w) = page.width.filter(|v| *v > 0) {
+                let _ = write!(s, " ImageWidth=\"{w}\"");
+            }
+            if let Some(h) = page.height.filter(|v| *v > 0) {
+                let _ = write!(s, " ImageHeight=\"{h}\"");
+            }
+            if let Some(bytes) = page.bytes.filter(|v| *v > 0) {
+                let _ = write!(s, " ImageSize=\"{bytes}\"");
+            }
+            s.push_str("/>\n");
         }
+        s.push_str("  </Pages>\n");
     }
     s.push_str("</ComicInfo>\n");
     s
@@ -261,10 +310,13 @@ async fn synth_meta(dir: &Path, book_url: &str) -> io::Result<ComicMeta> {
     let mut meta = ComicMeta::new(book_url, &title);
     meta.author = info.writer;
     meta.series = info.series;
+    meta.series_index = info.series_index;
     meta.description = info.summary;
     meta.language = info.language;
     meta.publisher = info.publisher;
     meta.pubdate = info.pubdate;
+    meta.subjects = info.subjects;
+    meta.isbn = info.isbn;
 
     let mut files = list_image_files(dir).await?;
     files.sort();
@@ -360,10 +412,13 @@ pub(super) struct ComicInfo {
     pub(super) title: Option<String>,
     pub(super) writer: Option<String>,
     pub(super) series: Option<String>,
+    pub(super) series_index: Option<f64>,
     pub(super) summary: Option<String>,
     pub(super) language: Option<String>,
     pub(super) publisher: Option<String>,
     pub(super) pubdate: Option<String>,
+    pub(super) subjects: Vec<String>,
+    pub(super) isbn: Option<String>,
     /// `<Pages><Page Image="0" Type="FrontCover"/></Pages>` 指定的封面页（0 基）。
     pub(super) front_cover: Option<usize>,
 }
@@ -392,6 +447,7 @@ pub(super) fn parse_comic_info(xml: &str) -> ComicInfo {
     };
     let mut info = ComicInfo::default();
     let (mut year, mut month, mut day) = (None, None, None);
+    let mut penciller = None;
     for child in root.children().into_iter().filter_map(|c| c.element()) {
         if child.name().local_part() == "Pages" {
             for page in child.children().into_iter().filter_map(|c| c.element()) {
@@ -422,7 +478,18 @@ pub(super) fn parse_comic_info(xml: &str) -> ComicInfo {
         match child.name().local_part() {
             "Title" => info.title = Some(text.to_string()),
             "Writer" => info.writer = Some(text.to_string()),
+            "Penciller" => penciller = Some(text.to_string()),
             "Series" => info.series = Some(text.to_string()),
+            "Number" => info.series_index = text.parse::<f64>().ok(),
+            "Genre" => {
+                info.subjects = text
+                    .split([',', ';', '，', '；'])
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty())
+                    .map(str::to_string)
+                    .collect();
+            }
+            "ISBN" => info.isbn = Some(text.to_string()),
             "Summary" => info.summary = Some(text.to_string()),
             "LanguageISO" => info.language = Some(text.to_string()),
             "Publisher" => info.publisher = Some(text.to_string()),
@@ -431,6 +498,10 @@ pub(super) fn parse_comic_info(xml: &str) -> ComicInfo {
             "Day" => day = Some(text.to_string()),
             _ => {}
         }
+    }
+    // 有些源只有 Penciller 没有 Writer；作者字段仍然应该有值。
+    if info.writer.is_none() {
+        info.writer = penciller;
     }
     info.pubdate = compose_pubdate(year, month, day);
     info
@@ -578,13 +649,65 @@ mod tests {
     #[test]
     fn parses_comic_info_fields() {
         let xml = r#"<?xml version="1.0"?><ComicInfo><Title>书名</Title><Writer>作者</Writer>
-            <Series>系列</Series><Summary>简介</Summary><LanguageISO>zh</LanguageISO></ComicInfo>"#;
+            <Series>系列</Series><Number>3.5</Number><Genre>科幻, 冒险</Genre>
+            <ISBN>978-7-111-11111-1</ISBN><Summary>简介</Summary>
+            <LanguageISO>zh</LanguageISO></ComicInfo>"#;
         let info = parse_comic_info(xml);
         assert_eq!(info.title.as_deref(), Some("书名"));
         assert_eq!(info.writer.as_deref(), Some("作者"));
         assert_eq!(info.series.as_deref(), Some("系列"));
+        assert_eq!(info.series_index, Some(3.5));
+        assert_eq!(info.subjects, vec!["科幻".to_string(), "冒险".to_string()]);
+        assert_eq!(info.isbn.as_deref(), Some("978-7-111-11111-1"));
         assert_eq!(info.summary.as_deref(), Some("简介"));
         assert_eq!(info.language.as_deref(), Some("zh"));
+    }
+
+    #[test]
+    fn comic_info_round_trips_standard_metadata() {
+        let mut meta = ComicMeta::new("https://x/book", "漫画");
+        meta.author = Some("作者".into());
+        meta.series = Some("系列".into());
+        meta.series_index = Some(2.0);
+        meta.subjects = vec!["科幻".into(), "冒险".into()];
+        meta.isbn = Some("978-7-111-11111-1".into());
+        meta.description = Some("简介".into());
+        meta.publisher = Some("出版社".into());
+        meta.language = Some("zh".into());
+        meta.pubdate = Some("2024-05-06".into());
+        meta.chapters.push(ComicChapter {
+            id: "ch-0001".into(),
+            title: "第一章".into(),
+            url: None,
+            is_volume: false,
+            pages: vec![
+                ComicPage {
+                    href: "0001-001.jpg".into(),
+                    mime: "image/jpeg".into(),
+                    width: Some(800),
+                    height: Some(1200),
+                    bytes: Some(1234),
+                    source_url: None,
+                },
+                page_of("0001-002.jpg".into()),
+            ],
+        });
+        meta.cover = Some("0001-001.jpg".into());
+        let out = to_comic_info(&meta);
+        assert!(out.contains("<Number>2</Number>"));
+        assert!(out.contains("<Genre>科幻, 冒险</Genre>"));
+        assert!(out.contains("<ISBN>978-7-111-11111-1</ISBN>"));
+        assert!(out.contains(r#"<Page Image="0" Type="FrontCover" ImageWidth="800" ImageHeight="1200" ImageSize="1234"/>"#));
+        assert!(out.contains(r#"<Page Image="1" Type="Story"/>"#));
+
+        let parsed = parse_comic_info(&out);
+        assert_eq!(parsed.series_index, Some(2.0));
+        assert_eq!(
+            parsed.subjects,
+            vec!["科幻".to_string(), "冒险".to_string()]
+        );
+        assert_eq!(parsed.isbn, meta.isbn);
+        assert_eq!(parsed.front_cover, Some(0));
     }
 
     #[test]

@@ -23,7 +23,6 @@
   export let emptyTitle = '';
   export let emptyHint = '';
   export let imgState = {};
-  export let prevPos = -1;
   export let nextPos = -1;
   export let controlsVisible = true;
   export let dimOpacity = 0;
@@ -206,11 +205,6 @@
               {/if}
             {/each}
           {/if}
-          <div class="rd-navrow">
-            <button class="rd-btn" disabled={prevPos < 0} on:click={() => openChapter(prevPos, { ratio: 0.999 })}>上一章</button>
-            <button class="rd-btn" on:click={toggleToc}>目录</button>
-            <button class="rd-btn" disabled={nextPos < 0} on:click={() => openChapter(nextPos, { ratio: 0 })}>下一章</button>
-          </div>
         {/if}
       </div>
     {/if}
@@ -330,13 +324,10 @@
   .rd-content.paged .rd-meta,
   .rd-content.paged .rd-chapter-title,
   .rd-content.paged .rd-p,
-  .rd-content.paged .rd-code,
-  .rd-content.paged .rd-navrow {
+  .rd-content.paged .rd-code {
     padding-left: 18px;
     padding-right: 18px;
   }
-  .rd-content.paged .rd-meta { padding-top: 18px; }
-  .rd-content.paged .rd-navrow { margin-bottom: 18px; }
   /* 跨页中线：只画一条淡线，不改变列宽 */
   .rd-gutter {
     position: absolute;
@@ -567,14 +558,6 @@
   :global(html[data-vp='sm']) .rd-img img {
     width: 100%;
   }
-  .rd-navrow {
-    display: flex;
-    gap: 8px;
-    margin-top: 28px;
-    padding-top: 16px;
-    border-top: 1px solid var(--rd-border);
-  }
-  .rd-navrow .rd-btn { flex: 1; }
   .rd-state {
     padding: 48px 24px;
     text-align: center;

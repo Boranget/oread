@@ -6,6 +6,7 @@
 
 pub mod auth;
 pub mod cache_metrics;
+pub mod data_transfer;
 pub mod db;
 pub mod db_guard;
 pub mod ebook_source;

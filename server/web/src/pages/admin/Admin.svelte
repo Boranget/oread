@@ -15,10 +15,12 @@
   const TABS = [
     { id: 'overview', label: '总览' },
     { id: 'users', label: '用户' },
+    { id: 'data', label: '数据迁移' },
   ];
 
   const LOADERS = {
     users: () => import('./Users.svelte'),
+    data: () => import('./DataTransfer.svelte'),
   };
 
   let comps = {};

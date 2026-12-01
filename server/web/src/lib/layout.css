@@ -127,8 +127,7 @@ html[data-vp='sm'] .rd-content:not(.paged) {
 }
 html[data-vp='sm'] .rd-content.paged .rd-meta,
 html[data-vp='sm'] .rd-content.paged .rd-chapter-title,
-html[data-vp='sm'] .rd-content.paged .rd-p,
-html[data-vp='sm'] .rd-content.paged .rd-navrow {
+html[data-vp='sm'] .rd-content.paged .rd-p {
   padding-left: 16px;
   padding-right: 16px;
 }
@@ -144,6 +143,11 @@ html[data-vp='sm'] .rd-bar .rd-btn {
   font-size: 12px;
   min-height: 44px;
   min-width: 44px;
+}
+html[data-vp='sm'] .rd-bar .rd-step {
+  min-height: 44px;
+  min-width: 36px;
+  padding: 0 5px;
 }
 html[data-vp='sm'] .rd-title {
   font-size: 12px;

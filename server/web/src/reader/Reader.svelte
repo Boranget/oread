@@ -434,7 +434,7 @@
       : '可能是书源规则失效、源站返回占位页，或上一次抓取失败。可以重试本章，或先阅读其他章节。';
   $: dimOpacity = ((100 - brightness) / 100) * 0.82;
   $: contentStyle = isPaged && viewW > 0 && viewH > 0
-    ? `width:${viewW}px;height:${viewH}px;max-width:none;margin:0;padding:0 0 env(safe-area-inset-bottom) 0;column-width:${pagedColW}px;column-gap:0;column-fill:auto;font-size:${effFont}px;line-height:${effLine};font-family:${FONT_STACKS[fontFamily]}`
+    ? `width:${viewW}px;height:${viewH}px;max-width:none;margin:0;padding:18px 0 calc(18px + env(safe-area-inset-bottom)) 0;column-width:${pagedColW}px;column-gap:0;column-fill:auto;font-size:${effFont}px;line-height:${effLine};font-family:${FONT_STACKS[fontFamily]}`
     : `max-width:${widthCss(width)};font-size:${effFont}px;line-height:${effLine};font-family:${FONT_STACKS[fontFamily]}`;
   async function measurePages() {
     await tick();
@@ -809,8 +809,10 @@
         leafLeft: baseLeft,
         html,
         frontOffset: oldLeft,
-        backHtml: '',
-        backOffset: 0,
+        // 单页前进：纸张背面放“下一页”，转过 90° 后接住底下已滚到的新页，
+        // 避免中途出现整片空白再把新页闪出来。
+        backHtml: html,
+        backOffset: newLeft,
         staticHtml: '',
         staticOffset: 0,
         staticLeft: baseLeft,
@@ -898,6 +900,21 @@
       return;
     }
     scrollEl.scrollBy({ top: Math.max(120, scrollEl.clientHeight * 0.9), behavior: 'smooth' });
+  }
+
+  // 标题栏的章节导航：上一章从末页进入，下一章从首页进入。
+  function goPrevChapter() {
+    if (prevPos >= 0) {
+      if (autoOn) auto.stop();
+      openChapter(prevPos, { ratio: 0.999 });
+    }
+  }
+
+  function goNextChapter() {
+    if (nextPos >= 0) {
+      if (autoOn) auto.stop();
+      openChapter(nextPos, { ratio: 0 });
+    }
   }
 
   // 控制栏是覆盖层：显隐只切换浮层，正文视口尺寸不变，因此这里不重新分页。
@@ -1011,11 +1028,15 @@
     title={info?.name || book.name || '阅读'}
     {showToc}
     {showBookmarks}
+    {prevPos}
+    {nextPos}
     on:back={close}
     on:toc={toggleToc}
     on:bookmarks={toggleBookmarks}
     on:export={() => (showExport = true)}
     on:settings={togglePanel}
+    on:prev-chapter={goPrevChapter}
+    on:next-chapter={goNextChapter}
   />
 
   <ReaderContent
@@ -1041,7 +1062,6 @@
     {emptyTitle}
     {emptyHint}
     imgState={$imgState}
-    {prevPos}
     {nextPos}
     {controlsVisible}
     {dimOpacity}

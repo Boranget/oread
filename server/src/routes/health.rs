@@ -97,7 +97,7 @@ pub fn disk_write_bytes() -> Option<u64> {
 /// 直接读 `library_books` 的冗余统计，避免每次健康检查都扫整张正文表。
 async fn cache_usage_by_book(pool: &SqlitePool) -> Vec<(String, String, i64)> {
     sqlx::query_as(
-        "SELECT book_url, COALESCE(name, '') AS name, (content_bytes + image_bytes) AS total \
+        "SELECT book_url, '' AS name, (content_bytes + image_bytes) AS total \
          FROM library_books WHERE (content_bytes + image_bytes) > 0 \
          ORDER BY total DESC LIMIT 5",
     )
