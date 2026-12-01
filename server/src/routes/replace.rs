@@ -47,7 +47,7 @@ pub struct SettingsQ {
 
 /// 设置默认值表（GET 时缺省返回，前端可直接绑定）
 const SETTINGS_DEFAULTS: &[(&str, &str)] = &[
-    ("use_replace_rule", "1"),
+    ("use_replace_rule", "0"),
     ("image_style", "0"),
     ("theme", "light"),
     ("font_size", "18"),

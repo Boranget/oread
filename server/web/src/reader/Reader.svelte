@@ -71,8 +71,9 @@
   let editorSaved = false;
   let controlsVisible = true;
   let toast = '';
-  // 正文替换规则：账号设置 use_replace_rule 控制的显式开关
-  let useReplaceRules = true;
+  // 沉浸阅读：控制栏在无操作后自动隐藏，鼠标移到顶部/底部或点击中间区域再唤出。
+  const CHROME_HIDE_MS = 4000;
+  let chromeTimer = null;
 
   // 排版偏好：初始来自后端 user_settings，宽度/亮度/字形/速度仅存本机
   let font = 18;
@@ -199,6 +200,44 @@
     },
   });
 
+  // 面板/弹窗打开、自动滚动时保持控制栏；其余时间按阅读节奏自动隐藏。
+  $: panelsOpen =
+    showToc || showPanel || showBookmarks || showSearch || showJump || showExport || showEditor;
+  $: if (panelsOpen || !controlsVisible || autoOn) {
+    clearTimeout(chromeTimer);
+    chromeTimer = null;
+  } else {
+    scheduleChromeHide();
+  }
+
+  function scheduleChromeHide() {
+    clearTimeout(chromeTimer);
+    chromeTimer = setTimeout(() => {
+      chromeTimer = null;
+      if (!controlsVisible || panelsOpen || autoOn) return;
+      if (window.getSelection && String(window.getSelection()).trim()) {
+        scheduleChromeHide();
+        return;
+      }
+      void setControlsVisible(false);
+    }, CHROME_HIDE_MS);
+  }
+
+  function noteChromeActivity() {
+    if (controlsVisible && !panelsOpen && !autoOn) scheduleChromeHide();
+  }
+
+  function onChromePointer(e) {
+    if (controlsVisible) {
+      noteChromeActivity();
+      return;
+    }
+    if (e.pointerType && e.pointerType !== 'mouse' && e.pointerType !== 'pen') return;
+    if (e.clientY <= 64 || e.clientY >= window.innerHeight - 80) {
+      void setControlsVisible(true);
+    }
+  }
+
   onMount(() => {
     winW = window.innerWidth;
     try {
@@ -212,6 +251,7 @@
     window.addEventListener('beforeunload', onPageHide);
     document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('keydown', gestures.onKeydown);
+    window.addEventListener('keydown', noteChromeActivity);
     window.addEventListener('resize', onResize);
     window.addEventListener('orientationchange', onResize);
     return () => {
@@ -219,6 +259,7 @@
       window.removeEventListener('beforeunload', onPageHide);
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('keydown', gestures.onKeydown);
+      window.removeEventListener('keydown', noteChromeActivity);
       window.removeEventListener('resize', onResize);
       window.removeEventListener('orientationchange', onResize);
     };
@@ -228,6 +269,7 @@
     clearTurn();
     clearTimeout(resizeTimer);
     clearTimeout(toastTimer);
+    clearTimeout(chromeTimer);
     clearInterval(statsTimer);
     stats.flush(true);
     auto.dispose();
@@ -255,7 +297,6 @@
       if (s.font_size) font = s.font_size;
       if (s.line_height) lineHeight = s.line_height;
       if (['light', 'dark', 'sepia', 'eink'].includes(s.theme)) theme = s.theme;
-      if (typeof s.use_replace_rule === 'boolean') useReplaceRules = s.use_replace_rule;
       if (MODES.includes(s.read_mode) && s.read_mode !== readMode) {
         changeMode(s.read_mode, false);
       }
@@ -275,33 +316,7 @@
     }
   }
 
-  // 替换规则开关：写入账号设置，并立即按当前章内比例重载本章，让效果可见
-  async function setUseReplace(v) {
-    useReplaceRules = !!v;
-    try {
-      await api.saveSettings({ use_replace_rule: useReplaceRules });
-    } catch (e) {
-      toast = '设置保存失败：' + (e.message || '未知错误');
-      return;
-    }
-    toast = useReplaceRules ? '已开启替换规则' : '已关闭替换规则';
-    // 目录标题与正文用同一个开关：切换后立刻拉一次目录，抽屉里的章名同步变化
-    if (book.bookUrl) {
-      try {
-        const toc = await api.toc(book.sourceId, book.bookUrl, seed, useReplaceRules);
-        if (Array.isArray(toc) && toc.length) {
-          chapters = toc.slice().sort((x, y) => x.index - y.index);
-        }
-      } catch {
-        /* 目录刷新失败不阻塞正文切换 */
-      }
-    }
-    if (currentPos >= 0) {
-      const ratio = progress.currentRatio();
-      await openChapter(currentPos, { ratio });
-    }
-  }
-
+  // 替换规则只在「入馆 → 内容净化」里对落库文件执行，阅读时不再自动套用。
   async function loadAll() {
     tocLoading = true;
     tocError = '';
@@ -444,12 +459,12 @@
 
   async function fetchContent(chapterUrl, bookUrl, title) {
     try {
-      return await api.content(book.sourceId, chapterUrl, bookUrl, title, useReplaceRules);
+      return await api.content(book.sourceId, chapterUrl, bookUrl, title, false);
     } catch (e) {
       if (!isMissingBookUrl(e)) throw e;
       const localId = book.bookUrl || (info && info.book_url) || '';
       if (!localId || localId === bookUrl) throw e;
-      return api.content(book.sourceId, chapterUrl, localId, title, useReplaceRules);
+      return api.content(book.sourceId, chapterUrl, localId, title, false);
     }
   }
 
@@ -812,12 +827,17 @@
     scrollEl.scrollBy({ top: Math.max(120, scrollEl.clientHeight * 0.9), behavior: 'smooth' });
   }
 
-  async function toggleControls() {
+  async function setControlsVisible(visible) {
+    if (controlsVisible === visible) return;
     const keep = progress.currentRatio();
-    controlsVisible = !controlsVisible;
+    controlsVisible = visible;
     await tick();
     await measurePages();
     progress.applyRatio(keep);
+  }
+
+  async function toggleControls() {
+    await setControlsVisible(!controlsVisible);
   }
 
   // ---- 排版调整：保持当前阅读比例不跳动 ----
@@ -916,7 +936,11 @@
   }
 </script>
 
-<div class="rd-root theme-{theme}">
+<div
+  class="rd-root theme-{theme}"
+  on:pointermove={onChromePointer}
+  on:wheel={noteChromeActivity}
+>
   <ReaderToolbar
     visible={controlsVisible}
     title={info?.name || book.name || '阅读'}
@@ -994,7 +1018,6 @@
     fontFamily={fontFamily}
     theme={theme}
     zhMode={zhMode}
-    useReplaceRules={useReplaceRules}
     isPaged={isPaged}
     width={width}
     brightness={brightness}
@@ -1009,7 +1032,6 @@
     on:jump={openJump}
     on:theme={(e) => setTheme(e.detail)}
     on:zh={(e) => setZh(e.detail)}
-    on:replace={(e) => setUseReplace(e.detail)}
     on:width={(e) => setWidth(e.detail)}
     on:brightness={(e) => setBrightness(e.detail)}
     on:toggle-auto={auto.toggle}

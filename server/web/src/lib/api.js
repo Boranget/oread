@@ -657,6 +657,11 @@ export const api = {
   libraryJobs: (opts = {}) =>
     request('GET', `/library/jobs?${buildQuery({ status: opts.status, limit: opts.limit })}`),
   libraryJobCancel: (id) => request('POST', '/library/jobs/cancel', { id }),
+  // 馆藏正文体检 / 净化：对已落库的 XHTML 章节执行替换规则（管理员）
+  libraryContentScan: (body) =>
+    request('POST', '/library/content/scan', body, { timeout: 180000 }),
+  libraryContentClean: (body) =>
+    request('POST', '/library/content/clean', body, { timeout: 180000 }),
   // 本地 EPUB / CBZ 导入（管理员）：先 inspect 解压/查重，再按用户选择 commit。
   libraryImportEpub: (file, onProgress) =>
     uploadFile('/library/import/epub', file, onProgress),

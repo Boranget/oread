@@ -21,7 +21,7 @@
     { id: 'discover', label: '发现搜书' },
     { id: 'sources', label: '书源管理' },
     { id: 'temp', label: '临时缓存' },
-    { id: 'replace', label: '正文替换' },
+    { id: 'replace', label: '内容净化' },
   ];
 
   const LOADERS = {
@@ -165,7 +165,7 @@
       <button class="card entry-card" on:click={() => navigate(buildPath('/acquire', { tab: 'online' }))}>
         <span class="entry-kicker">在线书源</span>
         <b>发现、搜索与书源规则</b>
-        <span class="muted tiny-note">搜索在线书源、按链接打开、维护书源与正文替换规则；临时缓存与入馆也在这一栏。</span>
+        <span class="muted tiny-note">搜索在线书源、按链接打开、维护书源与内容净化规则；临时缓存与入馆也在这一栏。</span>
         <span class="entry-go">打开在线书源 →</span>
       </button>
       <button class="card entry-card" on:click={() => setTab('collection')}>

@@ -81,21 +81,15 @@ pub(super) async fn read(
     if c.title.is_none() {
         c.title = chapter.title.clone();
     }
-    // 与主站一致：正文输出前应用用户替换规则
+    // 阅读时不再自动套用替换规则：广告净化改为管理员对落库文件执行的显式操作。
     let book_name = load_book_meta(&s.library, &db.0, &q.book)
         .await
         .ok()
         .flatten()
         .and_then(|b| b.name)
         .unwrap_or_default();
-    let (title, body_html) = replace::purify(
-        &db.0,
-        &book_name,
-        &q.source,
-        c.title.clone(),
-        c.content.clone(),
-    )
-    .await;
+    let title = c.title.clone();
+    let body_html = c.content.clone();
     // 正文先归一化为语义块：文字按行预算分页，插图单独成页。
     let blocks = boranlib_ebook::html::to_blocks(body_html.as_deref().unwrap_or(""));
     let spec = vp.fs(fs);

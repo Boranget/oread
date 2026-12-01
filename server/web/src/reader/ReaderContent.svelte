@@ -118,10 +118,6 @@
           <div class="stale-hint" role="note">书源暂不可用，显示已缓存内容</div>
         {/if}
 
-        {#if current && current.replace_applied}
-          <div class="replace-hint" role="note">已应用替换规则 · 可在 Aa 设置中关闭</div>
-        {/if}
-
         {#if contentLoading && !current}
           <div class="rd-state slim"><div class="spinner"></div><p>加载正文…</p></div>
         {:else if contentError}
@@ -440,7 +436,6 @@
     align-items: center;
   }
   .dot { opacity: 0.6; }
-  .replace-hint,
   .stale-hint {
     font-size: 12px;
     color: var(--rd-muted);

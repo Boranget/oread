@@ -49,6 +49,11 @@
   let jobsErr = '';
   let jobsLoading = false;
   let pollTimer = null;
+  // 采购单默认只显示进行中的任务；已完成/失败记录收进可展开的历史，避免下载完后
+  // 一长串“已完成”一直占着列表。
+  let showFinished = false;
+  $: activeJobs = jobs.filter((j) => j.status === 'queued' || j.status === 'running');
+  $: finishedJobs = jobs.filter((j) => j.status !== 'queued' && j.status !== 'running');
 
   onMount(() => {
     loadStats();
@@ -68,7 +73,7 @@
   });
 
   function hasActiveJobs() {
-    return jobs.some((j) => j.status === 'queued' || j.status === 'running');
+    return activeJobs.length > 0;
   }
 
   function fmtBytes(n) {
@@ -250,6 +255,14 @@
 
   async function release(b) {
     if (!isAdmin) return;
+    const title = b.name || b.book_url;
+    if (
+      !window.confirm(
+        `把《${title}》移出馆藏？\n\n内容会降级为临时缓存，按 TTL 回收或手动删除；书架上的阅读进度不受影响。`
+      )
+    ) {
+      return;
+    }
     busyUrl = b.book_url;
     error = '';
     notice = '';
@@ -498,28 +511,51 @@
     {#if jobs.length === 0}
       <p class="muted tiny-note">还没有采购单。入馆一本书后，服务端会排队下载整本。</p>
     {:else}
-      <div class="lib-job-list">
-        {#each jobs as j (j.id)}
-          <div class="lib-job">
-            <div class="lib-job-main">
-              <div class="lib-book-head">
-                <b class="lib-book-name">{j.book_url}</b>
-                <span class="badge">{STATUS_LABEL[j.status] || j.status}</span>
+      {#if activeJobs.length}
+        <div class="lib-job-list">
+          {#each activeJobs as j (j.id)}
+            <div class="lib-job">
+              <div class="lib-job-main">
+                <div class="lib-book-head">
+                  <b class="lib-book-name">{j.book_url}</b>
+                  <span class="badge">{STATUS_LABEL[j.status] || j.status}</span>
+                </div>
+                <div class="muted tiny-note">
+                  {j.done} 新下载 · 已完成 {jobDone(j)} / {j.total || '?'} 章 · 跳过 {j.skipped} · 失败 {j.failed}
+                  {#if j.error} · {j.error}{/if}
+                </div>
+                {#if jobPercent(j) != null}
+                  <div class="lib-meter" aria-hidden="true"><div style={`width:${jobPercent(j)}%`}></div></div>
+                {/if}
               </div>
-              <div class="muted tiny-note">
-                {j.done} 新下载 · 已完成 {jobDone(j)} / {j.total || '?'} 章 · 跳过 {j.skipped} · 失败 {j.failed}
-                {#if j.error} · {j.error}{/if}
-              </div>
-              {#if jobPercent(j) != null}
-                <div class="lib-meter" aria-hidden="true"><div style={`width:${jobPercent(j)}%`}></div></div>
-              {/if}
-            </div>
-            {#if j.status === 'queued' || j.status === 'running'}
               <button class="ghost" on:click={() => cancelJob(j)}>取消</button>
-            {/if}
+            </div>
+          {/each}
+        </div>
+      {:else}
+        <p class="muted tiny-note">当前没有进行中的采购单。下载完成后任务会自动从上方列表消失。</p>
+      {/if}
+      {#if finishedJobs.length}
+        <details class="lib-job-history" bind:open={showFinished}>
+          <summary>已结束 {finishedJobs.length} 条（点击查看）</summary>
+          <div class="lib-job-list">
+            {#each finishedJobs as j (j.id)}
+              <div class="lib-job">
+                <div class="lib-job-main">
+                  <div class="lib-book-head">
+                    <b class="lib-book-name">{j.book_url}</b>
+                    <span class="badge">{STATUS_LABEL[j.status] || j.status}</span>
+                  </div>
+                  <div class="muted tiny-note">
+                    已完成 {jobDone(j)} / {j.total || '?'} 章 · 跳过 {j.skipped} · 失败 {j.failed}
+                    {#if j.error} · {j.error}{/if}
+                  </div>
+                </div>
+              </div>
+            {/each}
           </div>
-        {/each}
-      </div>
+        </details>
+      {/if}
     {/if}
   </div>
 {/if}
@@ -543,6 +579,13 @@
   .lib-meter div { height: 100%; background: var(--accent); }
   .lib-more { display: flex; justify-content: center; }
   .lib-job-list { display: grid; gap: 10px; }
+  .lib-job-history { margin-top: 12px; }
+  .lib-job-history summary {
+    cursor: pointer;
+    color: var(--muted);
+    font-size: 13px;
+    padding: 4px 0;
+  }
   .lib-job {
     display: flex;
     align-items: flex-start;

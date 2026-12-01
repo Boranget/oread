@@ -764,6 +764,237 @@ pub async fn replace_all(
 }
 
 // ---------------------------------------------------------------------------
+// 馆藏正文净化：同一批规则只读一遍文件、只写一次
+// ---------------------------------------------------------------------------
+
+/// 一条已按作用域筛选过的净化规则。与 `ReplaceRule` 解耦，方便调用方
+/// 只把适用于某本书的规则传进来。
+#[derive(Debug, Clone)]
+pub struct PurifyRule {
+    pub id: Option<i64>,
+    pub name: String,
+    pub pattern: String,
+    pub replacement: String,
+    pub regex: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct PurifyRuleReport {
+    pub id: Option<i64>,
+    pub name: String,
+    pub hits: usize,
+    pub changed_files: Vec<String>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct PurifyHit {
+    pub rule: String,
+    pub path: String,
+    pub line: usize,
+    pub text: String,
+    pub matched: String,
+    pub replacement: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct PurifyOutcome {
+    pub total: usize,
+    pub changed_files: Vec<String>,
+    pub hits: Vec<PurifyHit>,
+    pub rules: Vec<PurifyRuleReport>,
+    pub truncated: bool,
+    pub applied: bool,
+    pub revision: u64,
+}
+
+/// 对书目录里的文本文件按顺序叠加执行规则。
+///
+/// 与 [`replace_all`] 的区别：多条规则共享一次读取与一次写入，命中数按规则
+/// 分别统计；`dry_run` 时只返回将命中的位置，不落盘。写入仍走原子写并推进
+/// OPF 修订号，成功后同步索引。
+pub async fn purify_all(
+    store: &Store,
+    book_url: &str,
+    revision: u64,
+    rules: &[PurifyRule],
+    paths: Option<&[String]>,
+    dry_run: bool,
+) -> Result<PurifyOutcome, EditError> {
+    if rules.is_empty() {
+        return Err(EditError::BadRequest("没有可执行的规则".into()));
+    }
+    let _guard = if dry_run {
+        None
+    } else {
+        Some(lock_book(book_url).await)
+    };
+    let opened = open_text(store, book_url).await?;
+    if !dry_run {
+        require_revision(opened.meta.revision, revision)?;
+    }
+    let all = walk_files(&opened.dir).await?;
+    let mut targets = Vec::new();
+    if let Some(paths) = paths {
+        for p in paths {
+            let rel = normalize_path(p)?;
+            if rel == "mimetype" || !is_text_path(&rel) || targets.contains(&rel) {
+                continue;
+            }
+            targets.push(rel);
+        }
+    } else {
+        for f in &all {
+            if f.kind == FileKind::Text && f.path != "mimetype" {
+                targets.push(f.path.clone());
+            }
+        }
+    }
+    if targets.len() > MAX_FILES {
+        return Err(EditError::BadRequest(format!(
+            "文件过多（最多 {MAX_FILES} 个）"
+        )));
+    }
+
+    let mut reports: Vec<PurifyRuleReport> = rules
+        .iter()
+        .map(|r| PurifyRuleReport {
+            id: r.id,
+            name: r.name.clone(),
+            hits: 0,
+            changed_files: Vec::new(),
+            error: None,
+        })
+        .collect();
+    let mut compiled: Vec<(usize, Regex)> = Vec::new();
+    for (i, r) in rules.iter().enumerate() {
+        if r.pattern.trim().is_empty() {
+            reports[i].error = Some("pattern 为空".into());
+            continue;
+        }
+        if r.pattern.chars().count() > 500 {
+            reports[i].error = Some("pattern 最多 500 字".into());
+            continue;
+        }
+        let pattern = if r.regex {
+            r.pattern.clone()
+        } else {
+            regex::escape(&r.pattern)
+        };
+        match RegexBuilder::new(&pattern).build() {
+            Ok(re) => compiled.push((i, re)),
+            Err(e) => reports[i].error = Some(format!("正则不合法: {e}")),
+        }
+    }
+
+    let mut total = 0usize;
+    let mut hits = Vec::new();
+    let mut truncated = false;
+    let mut changes: Vec<(String, String)> = Vec::new();
+    for rel in targets {
+        let path = resolve_path(&opened.dir, &rel)?;
+        let bytes = tokio::fs::read(&path).await?;
+        if bytes.len() as u64 > MAX_TEXT_BYTES {
+            return Err(EditError::BadRequest(format!(
+                "文件 {rel} 超过上限（最多 {} MB）",
+                MAX_TEXT_BYTES / (1024 * 1024)
+            )));
+        }
+        let mut text = String::from_utf8(bytes)
+            .map_err(|_| EditError::BadRequest(format!("文件 {rel} 不是 UTF-8 文本")))?;
+        let mut changed = false;
+        for (idx, re) in &compiled {
+            let count = re.find_iter(&text).count();
+            if count == 0 {
+                continue;
+            }
+            total = total.saturating_add(count);
+            if total > MAX_REPLACE_MATCHES {
+                return Err(EditError::BadRequest(format!(
+                    "匹配超过 {MAX_REPLACE_MATCHES} 处，请缩小范围"
+                )));
+            }
+            reports[*idx].hits = reports[*idx].hits.saturating_add(count);
+            if !reports[*idx].changed_files.contains(&rel) {
+                reports[*idx].changed_files.push(rel.clone());
+            }
+            for m in re.find_iter(&text).take(5) {
+                if hits.len() >= MAX_PREVIEW_HITS {
+                    truncated = true;
+                    break;
+                }
+                let line = text[..m.start()].matches('\n').count() + 1;
+                hits.push(PurifyHit {
+                    rule: rules[*idx].name.clone(),
+                    path: rel.clone(),
+                    line,
+                    text: line_at(&text, m.start()),
+                    matched: m.as_str().to_string(),
+                    replacement: replacement_preview(
+                        re,
+                        m.as_str(),
+                        &rules[*idx].replacement,
+                        !rules[*idx].regex,
+                    ),
+                });
+            }
+            let new_text = if rules[*idx].regex {
+                re.replace_all(&text, rules[*idx].replacement.as_str())
+                    .to_string()
+            } else {
+                re.replace_all(&text, regex::NoExpand(rules[*idx].replacement.as_str()))
+                    .to_string()
+            };
+            if new_text != text {
+                text = new_text;
+                changed = true;
+            }
+        }
+        if changed {
+            validate_text(&rel, &text, book_url)?;
+            changes.push((rel, text));
+        }
+    }
+
+    let mut changed_files: Vec<String> = changes.iter().map(|(p, _)| p.clone()).collect();
+    changed_files.sort();
+    changed_files.dedup();
+    for r in &mut reports {
+        r.changed_files.sort();
+        r.changed_files.dedup();
+    }
+
+    if dry_run || changes.is_empty() {
+        return Ok(PurifyOutcome {
+            total,
+            changed_files,
+            hits,
+            rules: reports,
+            truncated,
+            applied: false,
+            revision: opened.meta.revision,
+        });
+    }
+
+    let new_rev = opened.meta.revision.saturating_add(1);
+    for (rel, text) in changes.iter() {
+        let path = resolve_path(&opened.dir, rel)?;
+        atomic_write(&path, text.as_bytes()).await?;
+    }
+    bump_opf_file(&opened.dir, new_rev).await?;
+    super::index::sync_book(store, book_url).await;
+    Ok(PurifyOutcome {
+        total,
+        changed_files,
+        hits,
+        rules: reports,
+        truncated,
+        applied: true,
+        revision: new_rev,
+    })
+}
+
+// ---------------------------------------------------------------------------
 // Check book
 // ---------------------------------------------------------------------------
 
@@ -1988,6 +2219,62 @@ mod tests {
             i.severity == "error"
                 && i.path.as_deref() == Some("OEBPS/chapters/ch-0001-kai-duan.xhtml")
         }));
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[tokio::test]
+    async fn purify_all_scans_then_rewrites_once() {
+        let root = temp_root("purify");
+        let (store, book_url, _dir) = text_book(&root).await;
+        let chapter = "OEBPS/chapters/ch-0001-kai-duan.xhtml";
+        let (meta, read) = read_file(&store, &book_url, chapter).await.unwrap();
+        let text = text_of(read).replace("第一段", "第一段 一秒记住【广告站】 www.ad.example.com");
+        let written = write_text_file(&store, &book_url, chapter, meta.revision, &text)
+            .await
+            .unwrap();
+
+        let rules = vec![PurifyRule {
+            id: Some(1),
+            name: "广告行".into(),
+            pattern: "一秒记住[^\\n<]*".into(),
+            replacement: String::new(),
+            regex: true,
+        }];
+        let paths = vec![chapter.to_string()];
+
+        let scan = purify_all(
+            &store,
+            &book_url,
+            written.revision,
+            &rules,
+            Some(&paths),
+            true,
+        )
+        .await
+        .unwrap();
+        assert_eq!(scan.total, 1);
+        assert_eq!(scan.rules[0].hits, 1);
+        assert!(!scan.applied);
+        assert_eq!(scan.hits[0].rule, "广告行");
+        let (_, read) = read_file(&store, &book_url, chapter).await.unwrap();
+        assert!(text_of(read).contains("一秒记住"));
+
+        let clean = purify_all(
+            &store,
+            &book_url,
+            written.revision,
+            &rules,
+            Some(&paths),
+            false,
+        )
+        .await
+        .unwrap();
+        assert!(clean.applied);
+        assert_eq!(clean.revision, written.revision + 1);
+        let (_, read) = read_file(&store, &book_url, chapter).await.unwrap();
+        let after = text_of(read);
+        assert!(!after.contains("一秒记住"));
+        assert!(after.contains("第一段"));
         std::fs::remove_dir_all(root).ok();
     }
 }

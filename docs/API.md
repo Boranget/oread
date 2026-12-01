@@ -1682,7 +1682,7 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
   - **`book_url` 回填链**（依次尝试，任一命中即用）：① 抓取结果自带；② 请求参数 `book_url`；③ `SELECT book_url FROM library_chapters WHERE url = chapter_url`。都为空 → 返回 `400 {"error":"missing_book_url","message":"缺少书籍地址，请从书架重新打开"}`，不再返回空 `book_url`。
   - **`title` 回填链**：① 抓取结果；② 请求参数 `title`；③ 按 `chapter_url` 反查 `library_chapters.title`；都无则为 `null`。前端无需自行补 `book_url`，`title` 仅用于展示，缺失不影响正文。
   - 正文抓取支持 `nextContentUrl` 拼接（最多 10 页）；`sourceRegex` → `replaceRegex` 先源清洗后可读性替换。
-  - **有在线书源时每次都执行用户替换规则**（包括目录命中）：本地导入的 EPUB / CBZ（`origin` 为空）跳过替换规则，避免归一化后的正文被站点广告正则误伤。若 `use_replace_rule` 未关闭，按 `replace_rules.order,id` 应用；标题受 `scope_title` 控制，正文受 `scope_content` 控制；`scope`/`exclude_scope` 每行一个书名或书源域名，命中任一即生效（[replace.rs](../server/src/routes/replace.rs#L335-L359)）。
+  - **阅读时默认不再执行用户替换规则**（`use_replace_rule` 缺省关闭）：广告/水印清理改为管理员在「在线书源 → 内容净化」里对已落库的 EPUB 章节显式扫描并写回（见 6.12.10.1）。请求仍可用 `use_replace=true` 显式开启，或账号设置 `use_replace_rule` 为开时沿用；本地导入的 EPUB / CBZ（`origin` 为空）始终跳过，避免误伤归一化后的正文。执行时按 `replace_rules.order,id` 应用：标题受 `scope_title` 控制，正文受 `scope_content` 控制；`scope`/`exclude_scope` 每行一个书名或书源域名，命中任一即生效（[replace_pipeline.rs](../server/src/routes/replace_pipeline.rs)）。
   - 书名取自馆藏书目（`library_books.name`），读时用当前账号的 `book_meta` 覆盖；回填成功（即响应 `book_url` 非空）时书名作用域规则可正常匹配，回填失败已直接 400，不会带着空书名执行规则。
   - 随后按用户 `image_style` 改写 `<img>`：`0` 原样、`1` 追加 `max-width:100%;height:auto;`、`2` 追加 `display:block;margin:0 auto;`、`3` 删除图片标签（[replace.rs](../server/src/routes/replace.rs#L229-L255)）。
   - 抓取成功后**书目录已存在**时写入章节文件（`save_text_prefer_dir`）；目录不存在时本次只返回结果、不落盘，等目录同步后下一次再写。目录是正文唯一副本，不再写 `library_content`。
@@ -2560,6 +2560,39 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
 - 成功 `200`：`{ "ok": true, "id": "lj1234-7", "cancelled": true }`；任务已结束时 `cancelled=false`。
 - 行为：worker 在每章开始前检查状态，取消后尽快停止；已下载章节保留在馆藏。
 
+### 6.12.10.1 `POST /api/library/content/scan`、`POST /api/library/content/clean`（管理员）
+
+- 鉴权：登录 + **admin**
+- 用途：对已落库的 EPUB 章节做「广告体检 / 内容净化」。`scan` 只匹配不写盘；`clean` 把命中写回书目录。
+- 请求体：`{ "book_urls": ["..."], "rule_ids": [1, 2] }`（`book_urls` 别名 `book_ids`；`rule_ids` 缺省表示全部已启用且适用于该书的正文规则）。
+- 成功 `200`：
+
+```json
+{
+  "ok": true,
+  "dry_run": true,
+  "books": [
+    {
+      "book_url": "https://example.com/book/123",
+      "name": "示例书",
+      "hits": 12,
+      "applied": false,
+      "revision": 7,
+      "changed_files": ["OEBPS/chapters/ch-0001.xhtml"],
+      "rules": [{ "id": 1, "name": "去广告行", "hits": 12, "changed_files": ["OEBPS/chapters/ch-0001.xhtml"], "error": null }],
+      "samples": [{ "rule": "去广告行", "path": "OEBPS/chapters/ch-0001.xhtml", "line": 42, "text": "……", "matched": "一秒记住【广告站】", "replacement": "" }],
+      "truncated": false,
+      "error": null
+    }
+  ]
+}
+```
+
+- 规则作用域：只取 `is_enabled=1` 且 `scope_content=1` 的规则；`scope` / `exclude_scope` 与阅读时一致。`rule_ids` 缺省时自动套用全部正文规则；显式传入时只跑选中规则。
+- 文件范围：书目录里的 `.xhtml` / `.html`（跳过 `mimetype` 与 `nav.xhtml`）；漫画（`book_source_type=2` 或 `kind=comic`）直接返回该书级错误，不影响其他书。
+- 写回：复用 `files::purify_all`，多条规则共享一次读取与一次原子写；成功后推进 OPF 修订号并刷新 `index.db`。扫描/净化单本失败只记在该书的 `error` 字段，不中断整批。
+- 上限：一次最多 50 本书；单文件与总匹配数沿用 `files::replace_all` 的安全阀（超大文件或命中过多直接 400）。
+
 ### 6.12.11 后台执行器与安全阀
 
 - 独立低优先级通道：默认 1 个任务并发（`LIBRARY_JOB_PARALLEL`），每任务 3 章并发（`LIBRARY_JOB_CHAPTER_PARALLEL`）。
@@ -2593,7 +2626,7 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
 | `GET /api/library/book/edit?book_url=` | 编辑视图：`{ok, kind:"text"\|"comic", book_url, book_id, tier, revision, meta, cover, chapters}` |
 | `GET /api/library/book/edit/chapter?book_url=&chapter_url=` | `{ok, revision, title, paragraphs[]}`；卷标题/占位章返回 `400`/`404` |
 | `POST /api/library/book/edit/chapter` | body `{book_url, chapter_url, revision, paragraphs[]}` → `{ok, revision}` |
-| `POST /api/library/book/edit/cover` | body `{book_url, revision, mime, data}` → `{ok, revision, cover:{href, media_type, url}}` |
+| `POST /api/library/book/edit/cover` | body `{book_url, revision, mime, data}` 或 `{book_url, revision, url}` → `{ok, revision, cover:{href, media_type, url}}` |
 | `POST /api/library/book/edit/page` | body `{book_url, chapter_url, href, revision, mime, data}` → `{ok, revision, page:{href, mime, width, height, bytes}}` |
 
 - 编辑视图字段：
@@ -2601,7 +2634,7 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
   - `cover`：文字书为 `{href, media_type, data_url}`（≤4 MB 才带 `data_url`），无封面为 `null`；漫画恒为 `null`。
   - `chapters[]`：文字书 `{id, title, url, is_volume, cached}`；漫画 `{id, title, url, is_volume, pages, cached}`。
 - 正文限制：最多 5000 段、单段 20000 字、总计 200 万字；空正文返回 `400`。
-- 换封面：写 `OEBPS/images/cover.<ext>` 并更新 OPF；旧扩展名不同会删除旧文件，同时把
+- 换封面：接受 base64（`mime` + `data`）或图片网络地址（`url`）。网络地址由服务端经 `image_fetch` 下载（SSRF / MIME 校验，上限 10 MB），再写 `OEBPS/images/cover.<ext>` 并更新 OPF；旧扩展名不同会删除旧文件，同时把
   `library_books.cover_url` 指到 `oread-img://<book_id>/OEBPS/images/cover.<ext>?v=<revision>`。
 - 换漫画页：保持页序号与文件名前缀，扩展名随实际格式变化；页表更新 `mime/width/height/bytes`，
   旧扩展名文件删除。
@@ -3385,9 +3418,9 @@ Cookie、本地 BLOB 优先、墨水屏可转码）。相对封面地址按 `boo
 - 错误：缺参 → 400 纯文本；`401`；`500`。
 - 行为：删除不存在 id 仍 `ok:true`。
 
-### 8.7 规则执行语义（正文输出时）
+### 8.7 规则执行语义（阅读输出，默认关闭）
 
-- 总开关：`user_settings.use_replace_rule`；缺省/值不是 `"0"`/`"false"` 视为开启（[replace.rs](../server/src/routes/replace.rs#L206-L215)）。
+- 总开关：`user_settings.use_replace_rule`；缺省为**关闭**（阅读时不再自动净化；内容净化走 6.12.10.1 的文件级扫描/写回）。值不是 `"0"`/`"false"` 时视为开启（[replace_pipeline.rs](../server/src/routes/replace_pipeline.rs)）。
 - 只取 `is_enabled=1` 的规则，按 `order, id` 升序。
 - 标题应用条件：`scope_title == true`；正文应用条件：`scope_content == true`。
 - `pattern.trim()` 为空则跳过。
@@ -3414,7 +3447,7 @@ Cookie、本地 BLOB 优先、墨水屏可转码）。相对封面地址按 `boo
 
 | 字段 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
-| `use_replace_rule` | boolean | `true` | 是否启用用户替换规则 |
+| `use_replace_rule` | boolean | `false` | 是否在阅读输出时启用用户替换规则（缺省关闭） |
 | `builtin_clean` | boolean | `false` | 内置净化开关；开启后与用户替换规则走同一条 `apply_rules` 链路，默认关闭 |
 | `image_style` | integer | `0` | 0 原样 / 1 宽度自适应 / 2 居中 / 3 隐藏 |
 | `theme` | string | `"light"` | 阅读器主题；设置页与阅读器共用 |
@@ -3428,7 +3461,7 @@ Cookie、本地 BLOB 优先、墨水屏可转码）。相对封面地址按 `boo
 
 ```json
 {
-  "use_replace_rule": true,
+  "use_replace_rule": false,
   "builtin_clean": false,
   "image_style": 1,
   "theme": "light",
@@ -3833,6 +3866,8 @@ Cookie、本地 BLOB 优先、墨水屏可转码）。相对封面地址按 `boo
 | 64 | POST | `/api/library/temp/clean` | JWT | **是** | — | `{ok,books,chapters,contents,bytes_freed,ttl_days}` |
 | 65 | GET | `/api/library/jobs` | JWT | **是** | `status?,limit?` | `{ok,items[]}` |
 | 66 | POST | `/api/library/jobs/cancel` | JWT | **是** | `id` | `{ok,id,cancelled}` |
+| 66.1 | POST | `/api/library/content/scan` | JWT | **是** | `book_urls`（别名 `book_ids`）`,rule_ids?` | `{ok,dry_run,books[]}` |
+| 66.2 | POST | `/api/library/content/clean` | JWT | **是** | `book_urls`（别名 `book_ids`）`,rule_ids?` | `{ok,dry_run,books[]}` |
 | 67 | GET | `/api/book/export/cbz/info` | JWT | 否 | `book_url` | `{book_url,name,author,source,image_chapters,total_pages,available_pages,missing_pages,available_bytes,complete,export_url}` |
 | 68 | GET | `/api/book/export/cbz` | JWT | 否 | `book_url` | `application/vnd.comicbook+zip` 附件 + `x-total-pages`、`x-available-pages`、`x-missing-pages`、`x-written-chapters`、`x-written-pages`、`x-file-bytes` |
 | 69 | GET | `/api/book/export/epub/info` | JWT | 否 | `book_url` | `{book_url,name,author,source,text_chapters,cached_chapters,missing_chapters,cached_bytes,complete,export_url}` |

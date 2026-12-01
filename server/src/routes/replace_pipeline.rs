@@ -4,7 +4,7 @@ use super::*;
 
 // ---------------- 替换规则在正文输出时生效 ----------------
 
-/// 读取用户是否开启替换规则（缺省开启）
+/// 读取用户是否开启替换规则（缺省关闭：阅读时不再自动净化，改由馆藏体检显式执行）
 pub async fn replace_rule_enabled(db: &SqlitePool) -> bool {
     let row: Option<(String,)> =
         sqlx::query_as("SELECT value FROM user_settings WHERE key='use_replace_rule'")
@@ -12,7 +12,7 @@ pub async fn replace_rule_enabled(db: &SqlitePool) -> bool {
             .await
             .ok()
             .flatten();
-    row.map(|(v,)| v != "0" && v != "false").unwrap_or(true)
+    row.map(|(v,)| v != "0" && v != "false").unwrap_or(false)
 }
 
 /// 读取用户图片样式：0 原始 / 1 宽度自适应 / 2 居中 / 3 隐藏。
@@ -69,7 +69,7 @@ pub(crate) fn merge_img_style(tag: &str, add: &str) -> String {
 
 /// Legado 作用域匹配：`scope` 每行一个书名或书源域名，命中任一即生效；
 /// `excludeScope` 命中则跳过。空 scope 表示全体书籍。
-pub(crate) fn scope_hit(scope: &Option<String>, book: &str, origin: &str) -> bool {
+pub fn scope_hit(scope: &Option<String>, book: &str, origin: &str) -> bool {
     let raw = match scope.as_deref() {
         Some(s) => s.trim(),
         None => return false,

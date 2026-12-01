@@ -5,6 +5,7 @@ pub mod books;
 pub mod bookshelf;
 pub mod catalog;
 pub mod comic;
+pub mod content_clean;
 pub mod export;
 pub mod health;
 pub mod image;
@@ -131,6 +132,7 @@ pub fn build_router_with_state(state: AppState) -> Router {
         .merge(replace::routes())
         .merge(stats::routes())
         .merge(library::routes())
+        .merge(content_clean::routes())
         .merge(book_edit::routes())
         .merge(book_edit_files::routes())
         .merge(opds::routes())

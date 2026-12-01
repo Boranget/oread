@@ -30,6 +30,32 @@
   let previewRes = null;
   let selected = new Set();
 
+  // ---- 馆藏体检 / 净化 ----
+  let books = [];
+  let booksLoading = false;
+  let booksErr = '';
+  let bookQ = '';
+  let selectedBooks = new Set();
+  let scanBusy = false;
+  let cleanBusy = false;
+  let scanErr = '';
+  let scanNotice = '';
+  let scanRes = null;
+
+  function isComic(b) {
+    if (Number(b.book_source_type) === 2) return true;
+    const kind = String(b.kind || '').toLowerCase();
+    return kind === 'comic' || kind === 'manga' || kind === '漫画';
+  }
+
+  function totalHits(res) {
+    return (res?.books || []).reduce((n, b) => n + (Number(b.hits) || 0), 0);
+  }
+
+  function cleanTargets() {
+    return (scanRes?.books || []).filter((b) => !b.error && Number(b.hits) > 0);
+  }
+
   const SKIP_REASONS = {
     disabled: '规则已停用',
     scope_flag: '作用域开关不含此目标',
@@ -53,7 +79,10 @@
     };
   }
 
-  onMount(load);
+  onMount(() => {
+    load();
+    loadBooks();
+  });
 
   async function load() {
     loading = true;
@@ -66,6 +95,104 @@
       error = e.message;
     } finally {
       loading = false;
+    }
+  }
+
+  async function loadBooks() {
+    booksLoading = true;
+    booksErr = '';
+    try {
+      const res = await api.libraryBooks({
+        tier: 'collection',
+        sort: 'title',
+        q: bookQ,
+        limit: 200,
+      });
+      books = (res.items || []).filter((b) => !isComic(b));
+    } catch (e) {
+      booksErr = e.message;
+    } finally {
+      booksLoading = false;
+    }
+  }
+
+  function toggleBook(url) {
+    const next = new Set(selectedBooks);
+    if (next.has(url)) next.delete(url);
+    else next.add(url);
+    selectedBooks = next;
+  }
+
+  function selectAllBooks(on) {
+    selectedBooks = on ? new Set(books.map((b) => b.book_url)) : new Set();
+  }
+
+  function chosenRuleIds() {
+    return rules.filter((r) => selected.has(r.id)).map((r) => r.id);
+  }
+
+  async function scanBooks() {
+    scanErr = '';
+    scanNotice = '';
+    scanRes = null;
+    if (!selectedBooks.size) {
+      scanErr = '请至少选择一本书';
+      return;
+    }
+    const ruleIds = chosenRuleIds();
+    if (!ruleIds.length) {
+      scanErr = '请至少勾选一条参与体检的规则';
+      return;
+    }
+    scanBusy = true;
+    try {
+      const res = await api.libraryContentScan({
+        book_urls: [...selectedBooks],
+        rule_ids: ruleIds,
+      });
+      scanRes = res;
+      scanNotice = `扫描完成：${res.books.length} 本，命中 ${totalHits(res)} 处`;
+    } catch (e) {
+      scanErr = e.message;
+    } finally {
+      scanBusy = false;
+    }
+  }
+
+  async function cleanBooks() {
+    scanErr = '';
+    scanNotice = '';
+    const targets = cleanTargets();
+    if (!targets.length) {
+      scanErr = '先扫描并确认有命中，再执行净化';
+      return;
+    }
+    const ruleIds = chosenRuleIds();
+    if (!ruleIds.length) {
+      scanErr = '请至少勾选一条参与净化的规则';
+      return;
+    }
+    if (
+      !confirm(
+        `将把 ${targets.length} 本书里命中的广告文本写回书目录（共 ${totalHits(scanRes)} 处）。\n\n` +
+          '写入后会推进 EPUB 修订号并刷新索引；建议先确认命中样例。继续？'
+      )
+    ) {
+      return;
+    }
+    cleanBusy = true;
+    try {
+      const urls = targets.map((b) => b.book_url);
+      const cleanRes = await api.libraryContentClean({ book_urls: urls, rule_ids: ruleIds });
+      const applied = (cleanRes.books || []).filter((b) => b.applied).length;
+      // 写回后立即复扫，确认没有残留命中。
+      const after = await api.libraryContentScan({ book_urls: urls, rule_ids: ruleIds });
+      scanRes = after;
+      scanNotice = `已净化 ${applied} 本；复扫剩余命中 ${totalHits(after)} 处`;
+    } catch (e) {
+      scanErr = e.message;
+    } finally {
+      cleanBusy = false;
     }
   }
 
@@ -252,10 +379,10 @@
 </script>
 
 <div class="toolbar">
-  <span class="muted wide">仅在线书源</span>
+  <span class="muted wide">馆藏正文维护</span>
   <div class="spacer"></div>
   <button on:click={openNew}>新建规则</button>
-  <button class="ghost" on:click={openPreview}>预览</button>
+  <button class="ghost" on:click={openPreview}>规则试跑</button>
   <button class="ghost" disabled={exportBusy} on:click={exportRules}>
     {exportBusy ? '导出中…' : '导出'}
   </button>
@@ -263,13 +390,138 @@
 
 <div class="card rule-scope">
   <p class="muted tiny-note">
-    归一化解析已经处理标题、段落、列表、表格、公式与图片结构；这里只负责在线书源正文里的站点广告、水印和反爬提示。
-    本地导入的 EPUB / CBZ 不再经过替换规则，避免误伤正文。
+    阅读时不再自动套用替换规则。这里用于对已经落库的 EPUB 章节做广告体检：先扫描命中，
+    确认样例后再把清理结果写回书目录；漫画没有文字正文，会自动跳过。
   </p>
 </div>
 
 {#if error}<p class="err">{error}</p>{/if}
 {#if exportMsg}<p class="muted">{exportMsg}</p>{/if}
+
+<div class="card clean-box">
+  <div class="section-head">
+    <h3>馆藏体检</h3>
+    <span class="muted tiny-note">选择书籍与规则，先扫描，再决定是否写回。</span>
+  </div>
+  <div class="clean-pick-head">
+    <input
+      placeholder="搜索馆藏书名或作者"
+      bind:value={bookQ}
+      on:keydown={(e) => e.key === 'Enter' && loadBooks()}
+    />
+    <button class="ghost" on:click={loadBooks} disabled={booksLoading}>
+      {booksLoading ? '读取中…' : '搜索'}
+    </button>
+    <button class="ghost" on:click={() => selectAllBooks(true)} disabled={!books.length}>全选</button>
+    <button class="ghost" on:click={() => selectAllBooks(false)} disabled={!selectedBooks.size}>
+      清空
+    </button>
+    <span class="muted tiny-note">已选 {selectedBooks.size} 本</span>
+  </div>
+  {#if booksErr}<p class="err">{booksErr}</p>{/if}
+  {#if booksLoading}
+    <p class="loading">读取馆藏…</p>
+  {:else if books.length === 0}
+    <p class="muted tiny-note">馆藏里没有可体检的文字书（漫画会跳过）。</p>
+  {:else}
+    <div class="pick-list book-pick">
+      {#each books as b (b.book_url)}
+        <label class="pick-item">
+          <input
+            type="checkbox"
+            style="width:auto"
+            checked={selectedBooks.has(b.book_url)}
+            on:change={() => toggleBook(b.book_url)}
+          />
+          <span>
+            <b>{b.name || b.book_url}</b>{#if b.author}<span class="muted"> · {b.author}</span>{/if}
+          </span>
+        </label>
+      {/each}
+    </div>
+  {/if}
+
+  <details class="clean-rules">
+    <summary>参与体检的规则：{selected.size} / {rules.length}</summary>
+    <div class="row" style="margin:6px 0">
+      <button class="ghost" on:click={() => selectAll(true)}>全选</button>
+      <button class="ghost" on:click={() => selectAll(false)}>全不选</button>
+    </div>
+    <div class="pick-list">
+      {#each rules as r (r.id)}
+        <label class="pick-item">
+          <input
+            type="checkbox"
+            style="width:auto"
+            checked={selected.has(r.id)}
+            on:change={() => toggleSelect(r.id)}
+          />
+          <span>{r.name || r.pattern}{#if !r.is_enabled}<span class="badge">已禁用</span>{/if}</span>
+        </label>
+      {/each}
+    </div>
+  </details>
+
+  {#if scanErr}<p class="err">{scanErr}</p>{/if}
+  {#if scanNotice}<p class="muted">{scanNotice}</p>{/if}
+  <div class="row clean-actions">
+    <button disabled={scanBusy || cleanBusy || !selectedBooks.size} on:click={scanBooks}>
+      {scanBusy ? '扫描中…' : `扫描所选（${selectedBooks.size} 本）`}
+    </button>
+    <button
+      class="danger"
+      disabled={cleanBusy || scanBusy || !cleanTargets().length}
+      on:click={cleanBooks}
+    >
+      {cleanBusy ? '净化中…' : `净化命中（${cleanTargets().length} 本）`}
+    </button>
+  </div>
+
+  {#if scanRes}
+    <div class="clean-results">
+      {#each scanRes.books as b (b.book_url)}
+        <div class="clean-book">
+          <div class="clean-book-head">
+            <b>{b.name || b.book_url}</b>
+            {#if b.error}
+              <span class="io-tag fail">失败</span>
+              <span class="muted">{b.error}</span>
+            {:else if Number(b.hits) === 0}
+              <span class="io-tag ok">未发现</span>
+            {:else}
+              <span class="io-tag skip">{b.hits} 处命中</span>
+              {#if b.applied}<span class="io-tag ok">已写回</span>{/if}
+            {/if}
+          </div>
+          {#if b.rules && b.rules.some((r) => Number(r.hits) > 0)}
+            <div class="muted tiny-note">
+              {b.rules
+                .filter((r) => Number(r.hits) > 0)
+                .map((r) => `${r.name} ${r.hits}`)
+                .join(' · ')}
+            </div>
+          {/if}
+          {#if b.samples && b.samples.length}
+            <details>
+              <summary class="muted tiny-note">
+                查看命中样例（{b.samples.length}{b.truncated ? '+' : ''}）
+              </summary>
+              {#each b.samples as s}
+                <div class="clean-sample">
+                  <div class="muted tiny-note">{s.rule} · {s.path}:{s.line}</div>
+                  <pre class="pv-pre">{s.text}</pre>
+                  <div class="muted tiny-note">
+                    命中：{s.matched}{#if s.replacement} → {s.replacement}{/if}
+                  </div>
+                </div>
+              {/each}
+            </details>
+          {/if}
+        </div>
+      {/each}
+    </div>
+  {/if}
+</div>
 
 <div class="io-box">
   <div class="io-title">导入（Legado 导出的规则 JSON）</div>
@@ -443,6 +695,57 @@
     border-radius: 8px;
     padding: 10px 12px;
     margin-bottom: 14px;
+  }
+  .clean-box {
+    display: block;
+    padding: 12px 14px;
+    margin-bottom: 14px;
+  }
+  .clean-pick-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin: 8px 0;
+  }
+  .clean-pick-head input {
+    flex: 1;
+    min-width: 180px;
+  }
+  .book-pick {
+    max-height: 220px;
+  }
+  .clean-rules {
+    margin-top: 10px;
+    border-top: 1px solid var(--border, #eee);
+    padding-top: 8px;
+  }
+  .clean-rules summary {
+    cursor: pointer;
+    color: var(--muted);
+    font-size: 13px;
+  }
+  .clean-actions {
+    margin-top: 12px;
+    flex-wrap: wrap;
+  }
+  .clean-results {
+    display: grid;
+    gap: 8px;
+    margin-top: 12px;
+  }
+  .clean-book {
+    border-top: 1px solid var(--border, #eee);
+    padding-top: 8px;
+  }
+  .clean-book-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .clean-sample {
+    margin-top: 6px;
   }
   .io-title { font-weight: 600; margin-bottom: 6px; }
   .io-results {

@@ -309,8 +309,13 @@ struct CoverBody {
     #[serde(alias = "book_id")]
     book_url: String,
     revision: u64,
+    #[serde(default)]
     mime: String,
+    #[serde(default)]
     data: String,
+    /// 网络图片直链：服务端下载后写入书目录（与 base64 二选一）。
+    #[serde(default, alias = "cover_url")]
+    url: String,
 }
 
 /// 换文字书封面：写目录并同步 `library_books.cover_url`。
@@ -324,8 +329,19 @@ async fn save_cover(
     if book_url.is_empty() {
         return Err(AppError::BadRequest("book_url 不能为空".into()));
     }
-    let data = decode_image(&q.data)?;
-    let (meta, cover) = edit::replace_cover(&s.store(), book_url, q.revision, &q.mime, &data)
+    let (mime, data) = if !q.url.trim().is_empty() {
+        let source = crate::entities::BookSource::default();
+        let img = crate::image_fetch::fetch(&source, q.url.trim(), Some(book_url), MAX_IMAGE_BYTES)
+            .await
+            .map_err(|e| AppError::BadRequest(format!("封面下载失败：{e}")))?;
+        (img.mime, img.data)
+    } else {
+        if q.data.trim().is_empty() {
+            return Err(AppError::BadRequest("请上传图片或填写图片网络地址".into()));
+        }
+        (q.mime, decode_image(&q.data)?)
+    };
+    let (meta, cover) = edit::replace_cover(&s.store(), book_url, q.revision, &mime, &data)
         .await
         .map_err(edit_error)?;
     // 封面是全局内容：让馆藏列表也显示新封面。个人书架里的封面副本不在这里批量改。

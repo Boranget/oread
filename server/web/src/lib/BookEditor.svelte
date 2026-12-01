@@ -31,6 +31,7 @@
   let coverPreview = '';
   let coverHref = '';
   let coverMime = '';
+  let coverUrl = '';
   let pageBusy = '';
   let thumbUrls = {};
   let fileDirty = false;
@@ -305,6 +306,30 @@
     }
   }
 
+  async function saveCoverFromUrl() {
+    const url = coverUrl.trim();
+    if (!url) {
+      err = '请填写图片网络地址';
+      return;
+    }
+    err = '';
+    notice = '';
+    busy = 'cover-url';
+    try {
+      const res = await api.saveBookCover({ book_url: bookUrl, revision, url });
+      revision = Number(res.revision) || revision;
+      if (res.cover && res.cover.href) coverHref = res.cover.href;
+      await load();
+      coverUrl = '';
+      notice = '封面已从网络地址替换';
+      dispatch('saved');
+    } catch (e) {
+      err = describeFailure(e, '下载并替换封面');
+    } finally {
+      busy = '';
+    }
+  }
+
   async function onPageFile(e, page) {
     const file = e.currentTarget.files && e.currentTarget.files[0];
     e.currentTarget.value = '';
@@ -482,7 +507,23 @@
             {busy === 'cover' ? '保存中…' : '保存封面'}
           </button>
         </div>
-        <p class="muted tiny-note">只接受 JPEG / WebP；替换后写入书目录的 content.opf，馆藏列表会立即使用新封面。</p>
+        <div class="be-row">
+          <input
+            type="url"
+            placeholder="https://example.com/cover.jpg"
+            bind:value={coverUrl}
+            disabled={busy === 'cover-url'}
+          />
+          <button
+            on:click={saveCoverFromUrl}
+            disabled={!coverUrl.trim() || busy === 'cover-url'}
+          >
+            {busy === 'cover-url' ? '下载中…' : '从网络地址保存'}
+          </button>
+        </div>
+        <p class="muted tiny-note">
+          只接受 JPEG / WebP；也可以填图片直链，由服务端下载后写入书目录的 content.opf，馆藏列表会立即使用新封面。
+        </p>
       {:else if tab === 'files'}
         <BookFileEditor
           bookUrl={bookUrl}
@@ -573,6 +614,10 @@
   .be-row select {
     flex: 1;
     min-width: 180px;
+  }
+  .be-row input[type='url'] {
+    flex: 1;
+    min-width: 220px;
   }
   .be-actions {
     display: flex;

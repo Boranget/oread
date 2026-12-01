@@ -71,14 +71,14 @@ GET /api/book/content
  → auth_middleware（Bearer；公开路径白名单）
  → UserDb（users/<uid>.db，LRU 限制同时打开的库数；只取书源登录态/个人覆盖）
  → 书目录（library_store）：Store::open_book 按 `oread:chapter-url` 读章节 XHTML
-     命中 → 有在线书源时应用替换规则 → 返回（不查缓存、不回源）
+     命中 → 默认直接返回原文（阅读时不再自动套用替换规则）
      未命中 → 同用户同章节并发闸门；拿到闸门后重查目录
              → load_source(shared.db)
              → BookStore(book_key) 预载跨请求变量/cache（用户库）
              → web_book::chapter_content_book(&dyn Fetcher, ...)
                   → req：预算/并发槽/字符集解码
                   → rule_engine：目录/正文规则
-             → 正文清洗 + 用户替换规则
+             → 正文清洗（阅读时默认不套用用户替换规则；广告净化改由管理员对落库文件执行）
              → 目录已存在时 save_text_prefer_dir 写章节文件；目录不存在则本次只返回结果
  → JSON（text 源带 content；image 源带 images）
 ```
@@ -207,6 +207,11 @@ Bearer 访问 `/opds*`，便于调试。
     书锁与原子写；保存非 OPF 文件时只把 OPF 的 `oread:revision` / `dcterms:modified` 文本节点
     替换掉，不重建 manifest，手工加的字体/样式条目不会被覆盖。路径解析拒绝绝对路径与 `..`，
     章节图片的 `../images/...` 由专用解析器在书目录内回退。
+  - 内容净化（`library_store::files::purify_all` + `/api/library/content/{scan,clean}`）：
+    把替换规则从「阅读输出时」移到「落库文件维护」。管理员勾选书籍与规则，先 dry-run 扫描
+    XHTML 章节里的命中并查看样例，再一次性写回。多条规则共享一次读取与一次原子写，按规则分别
+    统计命中；写回后推进 OPF 修订号并刷新 `index.db`。漫画与没有 XHTML 正文的书直接返回书级错误，
+    不阻塞同批其他书。单批上限 50 本，单文件/总匹配数沿用文件编辑的安全阀。
 - EPUB 导入（`library_store::import` + `/api/library/import*`）：两步式。inspect 把上传包流式
   写入 `library/.import/<token>/source.epub`，解压到同目录 `book/`，校验并清理后返回摘要与
   三层查重；commit 才按用户选择搬进 `collection/`、写 `library.db`、刷新索引与占用，并跑一次
@@ -271,9 +276,9 @@ Bearer 访问 `/opds*`，便于调试。
   - `pages/Catalog.svelte`：图书馆（全局馆藏）与书架（当前账号已借阅 + 个人阅读状态）共用同一目录组件；状态 tabs 为 全部 / 未读 / 在读 / 已读（「未读」= 无状态或历史 `want`；`want` 仍保留在数据层但 UI 不再提供）、搜索、排序、网格/列表、维度筛选、分页与批量管理（状态 / 加入书架 / 移出书架）。URL query 是唯一状态源。管理员在图书馆页头看到「入馆 / 采购」。
   - `pages/BookDetail.svelte`：`#/book?url=...`，元数据、标签、标识、目录、简介、阅读状态与书架操作。
   - `pages/Browse.svelte`：作者 / 系列 / 标签 / 出版社 / 语言索引，点击跳到带筛选的图书馆。
-  - `pages/Acquire.svelte`：`#/acquire?tab=overview|local|online|collection`，入馆/采购的唯一入口。总览显示馆藏、临时缓存、磁盘与搜索任务；本地导入用 `lib/LocalImport.svelte`；在线书源下再分「发现搜书 / 书源管理 / 临时缓存 / 正文替换」；馆藏维护复用 `CollectionAdmin.svelte` 的嵌入模式。在线搜索结果卡对管理员提供「入馆」，直接调用 `POST /api/library/collect` 并排队整本下载；阅读产生的临时缓存统一在「在线书源 → 临时缓存」里补入馆或删除，馆藏维护只显示永久层。
+  - `pages/Acquire.svelte`：`#/acquire?tab=overview|local|online|collection`，入馆/采购的唯一入口。总览显示馆藏、临时缓存、磁盘与搜索任务；本地导入用 `lib/LocalImport.svelte`；在线书源下再分「发现搜书 / 书源管理 / 临时缓存 / 内容净化」；馆藏维护复用 `CollectionAdmin.svelte` 的嵌入模式。在线搜索结果卡对管理员提供「入馆」，直接调用 `POST /api/library/collect` 并排队整本下载；阅读产生的临时缓存统一在「在线书源 → 临时缓存」里补入馆或删除，馆藏维护只显示永久层。
   - `pages/Account.svelte`（我的）：个人账户与改密、阅读排版、阅读模式与主题、内联阅读统计卡片（KPI 复用 `lib/StatsKpi.svelte`，区间与 `#/stats` 共用 `oread_stats_days`），并保留「完整统计」入口；管理员额外看到「管理视图」开关。正文净化属于内容生产流程，全局缓存占用/清理属于管理端运维，均不在这里。
-  - `pages/admin/Admin.svelte`：`#/admin?tab=overview|users`，只保留总览、用户与只读「系统状态」（`admin/SystemHealth.svelte`）；不再有「系统入口」卡片，用户入口只在 tabs 里。用户页支持新建用户（指定角色）、改角色、停用/启用、分配/收回书籍。入馆、书源、发现与替换规则都移到 `/acquire`，避免两套入口。
+  - `pages/admin/Admin.svelte`：`#/admin?tab=overview|users`，只保留总览、用户与只读「系统状态」（`admin/SystemHealth.svelte`）；不再有「系统入口」卡片，用户入口只在 tabs 里。用户页支持新建用户（指定角色）、改角色、停用/启用、分配/收回书籍。入馆、书源、发现与内容净化都移到 `/acquire`，避免两套入口。
   - **二级页面导航**：`#/book`、`#/browse`、`#/acquire`、`#/admin`、`#/stats` 统一在页头左侧用 `lib/BackLink.svelte`（文字 + 箭头，无边框/无底色，桌面 32px、移动端 44px 触控高度）返回上一级，不再用页面各自实现的文字链接。
   - `pages/admin/CollectionAdmin.svelte`：馆藏维护列表标注来源、入馆时间与下载进度；嵌入 `/acquire` 时由外层 `PageHead` 承担标题与返回，内部不再渲染页头。组件接受 `initialTier`（`collection` / `temp`）：馆藏维护只列永久层，在线书源下的「临时缓存」复用同一组件只列 `temp`。
   - Kindle / 老设备入口固定在桌面侧栏「主导航」下方，不再占「我的」卡片。

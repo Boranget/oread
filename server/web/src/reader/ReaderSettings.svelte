@@ -11,7 +11,6 @@
   export let fontFamily = 'serif';
   export let theme = 'light';
   export let zhMode = 'off';
-  export let useReplaceRules = true;
   export let isPaged = false;
   export let width = 'normal';
   export let brightness = 100;
@@ -107,13 +106,6 @@
             <button class:on={zhMode === m} on:click={() => dispatch('zh', m)}>{zhLabels[m]}</button>
           {/each}
         </div>
-      </div>
-
-      <div class="panel-row">
-        <span>替换规则</span>
-        <button class="rd-btn" class:solid={useReplaceRules} on:click={() => dispatch('replace', !useReplaceRules)}>
-          {useReplaceRules ? '已开启' : '已关闭'}
-        </button>
       </div>
 
       {#if !isPaged}
