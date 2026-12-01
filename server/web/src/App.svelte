@@ -322,7 +322,7 @@
     {:else if (page === 'admin' || page === 'acquire') && role !== 'admin'}
       <div class="card">
         {#if realRole === 'admin' && !adminView}
-          <p>管理视图已关闭。开启后可继续访问管理与入馆页面。</p>
+          <p>管理视图已关闭。开启后可继续访问管理与采购页面。</p>
           <button class="ghost" on:click={() => setAdminView(true)}>开启管理视图</button>
         {:else}
           <p class="err">需要管理员权限。</p>

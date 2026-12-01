@@ -1967,7 +1967,7 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
   - 以 `library_books.last_accessed_at < now - LIBRARY_TEMP_TTL_DAYS` 为过期口径（默认 30 天）。
   - 只删 `tier=temp` 的书目/目录/正文；馆藏不受影响。
   - 后台每小时自动执行同一函数（见 `library_worker::cleanup_loop`），本接口用于「立即回收」。
-  - 普通账号调用返回 `403`；界面入口在「管理 → 馆藏维护 → 临时缓存」。
+  - 普通账号调用返回 `403`；界面入口在「采购 → 在线书源 → 临时缓存」。
 
 ### 6.10 `GET /api/book/export/info`
 
@@ -3705,6 +3705,14 @@ Cookie、本地 BLOB 优先、墨水屏可转码）。相对封面地址按 `boo
     "image_cache_bytes": 2097152,
     "total_bytes": 12582912,
     "books": [{ "book_url": "https://example.com/book/123", "name": "示例书名", "bytes": 8388608 }]
+  },
+  "storage": {
+    "data_dir": "D:/boranlib-data",
+    "library_dir": "D:/boranlib-data/library",
+    "index_db": "D:/boranlib-data/library/index.db",
+    "shared_db": "D:/boranlib-data/shared.db",
+    "users_dir": "D:/boranlib-data/users",
+    "exports_dir": "D:/boranlib-data/exports"
   }
 }
 ```
@@ -3720,9 +3728,10 @@ Cookie、本地 BLOB 优先、墨水屏可转码）。相对封面地址按 `boo
 | `cache.image_cache_bytes` | integer | 否 | 进程级图片 LRU 占用（所有账号共享） |
 | `cache.total_bytes` | integer | 否 | `bytes + image_cache_bytes` |
 | `cache.books[]` | object[] | 否 | 占用最高的 5 本书：`book_url`、`name`（可能为空串）、`bytes` |
+| `storage` | object | 是 | **仅管理员返回**。磁盘真实路径：`data_dir`、`library_dir`、`index_db`、`shared_db`、`users_dir`、`exports_dir` |
 
 - 错误：`401`；`500`（缓存查询失败被 `unwrap_or(0)` 吞掉，实际不会 500）。
-- 行为：与 `/healthz` 共用 `base_metrics`，追加馆藏分层统计：占用、馆藏/临时拆分、按书 Top5（[health.rs](../server/src/routes/health.rs)）。
+- 行为：与 `/healthz` 共用 `base_metrics`，追加馆藏分层统计：占用、馆藏/临时拆分、按书 Top5（[health.rs](../server/src/routes/health.rs)）。`storage` 只对 `role=admin` 输出，普通账号与只读账号拿不到服务器绝对路径。
 
 ### 11.4 其他
 
@@ -3799,7 +3808,7 @@ Cookie、本地 BLOB 优先、墨水屏可转码）。相对封面地址按 `boo
 |---|---|---|---|---|---|---|
 | 1 | GET | `/api/health` | 公开 | 否 | — | `text/plain: ok` |
 | 2 | GET | `/healthz` | 公开 | 否 | — | 进程指标 JSON |
-| 3 | GET | `/api/healthz` | JWT | 否 | — | 进程指标 + 馆藏/临时缓存占用 |
+| 3 | GET | `/api/healthz` | JWT | 否 | — | 进程指标 + 馆藏/临时缓存占用（管理员额外含 `storage` 路径） |
 | 4 | POST | `/api/auth/register` | 公开 | 否 | `username,password` | `{token}` |
 | 5 | POST | `/api/auth/login` | 公开 | 否 | `username,password` | `{token}` |
 | 6 | GET | `/api/sources` | JWT | 否 | — | `BookSourceListItem[]` |

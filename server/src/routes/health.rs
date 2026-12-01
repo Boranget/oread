@@ -192,7 +192,7 @@ pub async fn healthz(State(state): State<AppState>) -> Json<serde_json::Value> {
 /// 需要登录：在公开指标上追加馆藏占用（全局共享，不设上限，只做监控）。
 pub async fn healthz_user(
     State(state): State<AppState>,
-    _u: AuthUser,
+    u: AuthUser,
     _db: UserDb,
 ) -> AppResult<Json<serde_json::Value>> {
     let stats = crate::library::stats(&state.library, state.cfg.library_temp_ttl_secs).await;
@@ -202,6 +202,22 @@ pub async fn healthz_user(
     let mut v = base_metrics(&state);
     if let Some(obj) = v.as_object_mut() {
         obj.insert("ok".into(), json!(true));
+        // 存储位置只对管理员暴露：普通读者不需要知道服务器绝对路径。
+        if u.role == "admin" {
+            let root = std::path::Path::new(&state.cfg.data_dir);
+            let p = |path: std::path::PathBuf| path.to_string_lossy().to_string();
+            obj.insert(
+                "storage".into(),
+                json!({
+                    "data_dir": p(root.to_path_buf()),
+                    "library_dir": p(root.join("library")),
+                    "index_db": p(root.join("library").join("index.db")),
+                    "shared_db": p(root.join("shared.db")),
+                    "users_dir": p(root.join("users")),
+                    "exports_dir": p(root.join("exports")),
+                }),
+            );
+        }
         obj.insert(
             "cache".into(),
             json!({

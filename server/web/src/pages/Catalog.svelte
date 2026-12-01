@@ -4,6 +4,7 @@
   import { route, navigate, href, buildPath } from '../lib/router.js';
   import BookCard from '../lib/BookCard.svelte';
   import BookCover from '../lib/BookCover.svelte';
+  import BookEditor from '../lib/BookEditor.svelte';
   import PageHead from '../lib/PageHead.svelte';
 
   const dispatch = createEventDispatcher();
@@ -58,6 +59,13 @@
   let batchFailures = [];
 
   let view = 'grid';
+  // 管理视图：图书馆首页直接提供编辑与移出馆藏（仅永久馆藏列表）。
+  let editingUrl = '';
+  let actionBusy = '';
+  let actionMsg = '';
+  let actionErr = '';
+  $: canAdminBooks = isAdmin && !isShelf;
+
   onMount(() => {
     try {
       const v = localStorage.getItem('oread_catalog_view');
@@ -278,6 +286,29 @@
     }
   }
 
+  async function releaseBook(book) {
+    if (!canAdminBooks) return;
+    const title = book.name || book.book_url;
+    if (
+      !window.confirm(
+        `把《${title}》移出馆藏？\n\n内容会降级为临时缓存，按 TTL 回收或手动删除；书架上的阅读进度不受影响。`
+      )
+    ) {
+      return;
+    }
+    actionBusy = book.book_url;
+    actionMsg = '';
+    actionErr = '';
+    try {
+      await api.libraryRelease(book.book_url);
+      actionMsg = `《${title}》已移出馆藏，转为临时缓存`;
+      await load();
+    } catch (e) {
+      actionErr = `移出馆藏失败：${e.message}`;
+    } finally {
+      actionBusy = '';
+    }
+  }
 </script>
 
 <PageHead
@@ -288,11 +319,11 @@
     {#if !isShelf}
       <a class="ghost-link" href={href('/browse')}>浏览维度</a>
       {#if isAdmin}
-        <a class="ghost-link" href={href('/acquire')}>入馆 / 采购</a>
+        <a class="ghost-link" href={href('/acquire')}>采购</a>
       {/if}
     {/if}
     {#if !isReadonly}
-      <button class="ghost" on:click={toggleSelectMode}>{selectMode ? '退出多选' : '批量管理'}</button>
+      <button class="ghost" on:click={toggleSelectMode}>{selectMode ? '退出多选' : '多选'}</button>
     {/if}
     <button class="ghost" on:click={load} disabled={loading}>{loading ? '读取中…' : '刷新'}</button>
   </svelte:fragment>
@@ -368,6 +399,8 @@
 
 {#if batchMsg}<p class="ok-line">{batchMsg}</p>{/if}
 {#if batchErr}<p class="err">{batchErr}</p>{/if}
+{#if actionMsg}<p class="ok-line">{actionMsg}</p>{/if}
+{#if actionErr}<p class="err">{actionErr}</p>{/if}
 {#if batchFailures.length}
   <ul class="fail-list">
     {#each batchFailures as line}<li>{line}</li>{/each}
@@ -407,8 +440,11 @@
         {book}
         selectable={selectMode}
         selected={selected.includes(book.book_url)}
+        adminActions={canAdminBooks}
         on:select={onSelect}
         on:read={(e) => dispatchRead(e.detail)}
+        on:edit={(e) => (editingUrl = e.detail.book_url)}
+        on:release={(e) => releaseBook(e.detail)}
       />
     {/each}
   </div>
@@ -446,6 +482,10 @@
         <div class="row-actions">
           <button class="ghost mini" on:click={() => dispatchRead(book)}>阅读</button>
           <a class="ghost mini link-btn" href={href(`/book?url=${encodeURIComponent(book.book_url)}`)}>详情</a>
+          {#if canAdminBooks}
+            <button class="ghost mini" on:click={() => (editingUrl = book.book_url)} disabled={!!actionBusy}>编辑</button>
+            <button class="ghost mini" on:click={() => releaseBook(book)} disabled={!!actionBusy}>移出馆藏</button>
+          {/if}
         </div>
       </div>
     {/each}
@@ -460,6 +500,19 @@
   </div>
 {/if}
 </div>
+
+{#if editingUrl}
+  <BookEditor
+    bookUrl={editingUrl}
+    on:close={() => (editingUrl = '')}
+    on:saved={() => {
+      editingUrl = '';
+      actionMsg = '已保存书籍信息';
+      actionErr = '';
+      load();
+    }}
+  />
+{/if}
 
 <style>
   .readonly-hint { font-size: 12px; margin: 0; }

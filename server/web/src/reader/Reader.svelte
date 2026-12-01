@@ -303,12 +303,14 @@
       // 页宽/字体族：服务端优先；首次读取时把旧本机值迁移到账号（服务端仍为默认值才写）
       const layout = await syncLayoutSettings(s);
       if (layout.width !== width || layout.fontFamily !== fontFamily) {
-        const keep = restored ? progress.currentRatio() : 0;
-        width = layout.width;
-        fontFamily = layout.fontFamily;
         if (restored) {
-          await measurePages();
-          progress.applyRatio(keep);
+          await reflowKeepingPlace(() => {
+            width = layout.width;
+            fontFamily = layout.fontFamily;
+          });
+        } else {
+          width = layout.width;
+          fontFamily = layout.fontFamily;
         }
       }
     } catch {
@@ -432,7 +434,7 @@
       : '可能是书源规则失效、源站返回占位页，或上一次抓取失败。可以重试本章，或先阅读其他章节。';
   $: dimOpacity = ((100 - brightness) / 100) * 0.82;
   $: contentStyle = isPaged && viewW > 0 && viewH > 0
-    ? `width:${viewW}px;height:${viewH}px;max-width:none;margin:0;padding:0;column-width:${pagedColW}px;column-gap:0;column-fill:auto;font-size:${effFont}px;line-height:${effLine};font-family:${FONT_STACKS[fontFamily]}`
+    ? `width:${viewW}px;height:${viewH}px;max-width:none;margin:0;padding:0 0 env(safe-area-inset-bottom) 0;column-width:${pagedColW}px;column-gap:0;column-fill:auto;font-size:${effFont}px;line-height:${effLine};font-family:${FONT_STACKS[fontFamily]}`
     : `max-width:${widthCss(width)};font-size:${effFont}px;line-height:${effLine};font-family:${FONT_STACKS[fontFamily]}`;
   async function measurePages() {
     await tick();
@@ -448,6 +450,77 @@
     } else {
       pageCount = 1;
       pageIndex = 0;
+    }
+  }
+
+  // 重排锚点：记录「当前视口左上角所在的段落」，而不是一个 0..1 的比例。
+  // 比例在分页下会随每页行数漂移（同样的比例落在不同的句子），
+  // 段落锚点能保证全屏/缩放/换字号后仍从同一句话继续读。
+  function captureAnchor() {
+    if (!scrollEl) return null;
+    const host = scrollEl.getBoundingClientRect();
+    const nodes = scrollEl.querySelectorAll('[data-para]');
+    if (!nodes.length) return null;
+    if (isPaged) {
+      const w = Math.max(1, viewW);
+      const pageLeft = scrollEl.scrollLeft;
+      const pageRight = pageLeft + w;
+      let best = null;
+      for (const el of nodes) {
+        const r = el.getBoundingClientRect();
+        const left = r.left - host.left + pageLeft;
+        // 只认从当前页开始的段落：跨页续排的段落在上一页就开始了，
+        // 拿它当锚点会把页面拉回上一页。
+        if (left < pageLeft - 2 || left >= pageRight - 2) continue;
+        const top = r.top - host.top;
+        // 阅读顺序：先列（从左到右），同列再按纵向位置
+        const key = Math.round((left - pageLeft) / w) * 100000 + Math.max(0, top);
+        if (!best || key < best.key) best = { key, index: Number(el.dataset.para) };
+      }
+      return best ? { index: best.index } : null;
+    }
+    // 滚动模式：第一个底边进入视口的段落
+    for (const el of nodes) {
+      const r = el.getBoundingClientRect();
+      if (r.bottom - host.top > 2) return { index: Number(el.dataset.para) };
+    }
+    return null;
+  }
+
+  // 把锚点段落放回视口顶部；找不到时返回 false，由调用方回退到比例还原。
+  async function restoreAnchor(anchor) {
+    if (!anchor || !scrollEl) return false;
+    await tick();
+    const el = scrollEl.querySelector(`[data-para="${anchor.index}"]`);
+    if (!el) return false;
+    const prevSuppress = suppressScroll;
+    suppressScroll = true;
+    const host = scrollEl.getBoundingClientRect();
+    if (isPaged) {
+      const w = Math.max(1, viewW);
+      const left = el.getBoundingClientRect().left - host.left + scrollEl.scrollLeft;
+      scrollEl.scrollLeft = Math.max(0, Math.floor(left / w) * w);
+    } else {
+      const top = el.getBoundingClientRect().top - host.top + scrollEl.scrollTop;
+      scrollEl.scrollTop = Math.max(0, top - 6);
+    }
+    await measurePages();
+    suppressScroll = prevSuppress;
+    progress.recordRatio(progress.currentRatio());
+    return true;
+  }
+
+  // 真实视口变化后的重排：先抓段落锚点，重排后用锚点定位；没有锚点才退回比例。
+  async function reflowKeepingPlace(mutate) {
+    if (!scrollEl) return;
+    const anchor = captureAnchor();
+    const keep = progress.currentRatio();
+    clearTurn();
+    if (mutate) mutate();
+    await tick();
+    await measurePages();
+    if (!(await restoreAnchor(anchor))) {
+      progress.applyRatio(keep);
     }
   }
 
@@ -827,26 +900,21 @@
     scrollEl.scrollBy({ top: Math.max(120, scrollEl.clientHeight * 0.9), behavior: 'smooth' });
   }
 
+  // 控制栏是覆盖层：显隐只切换浮层，正文视口尺寸不变，因此这里不重新分页。
+  // 只有真实视口变化（全屏、缩放、横竖屏）才需要重排，见 onResize。
   async function setControlsVisible(visible) {
     if (controlsVisible === visible) return;
-    const keep = progress.currentRatio();
     controlsVisible = visible;
-    await tick();
-    await measurePages();
-    progress.applyRatio(keep);
+    if (visible) noteChromeActivity();
   }
 
   async function toggleControls() {
     await setControlsVisible(!controlsVisible);
   }
 
-  // ---- 排版调整：保持当前阅读比例不跳动 ----
+  // ---- 排版调整：保持当前阅读位置（段落锚点）不跳动 ----
   async function applyStyle(mutator) {
-    const keep = progress.currentRatio();
-    clearTurn();
-    mutator();
-    await measurePages();
-    progress.applyRatio(keep);
+    await reflowKeepingPlace(mutator);
     queueSettingsSave();
   }
 
@@ -914,17 +982,14 @@
     toastTimer = setTimeout(() => (toast = ''), 2200);
   }
 
-  // 窗口缩放/横竖屏切换：滚动与分页都保留章内阅读比例
+  // 窗口缩放/横竖屏切换：按当前视口顶部段落重排，而不是按章内比例。
   function onResize() {
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(async () => {
       if (!scrollEl) return;
-      clearTurn();
-      winW = window.innerWidth;
-      const keep = progress.currentRatio();
-      await tick();
-      await measurePages();
-      progress.applyRatio(keep);
+      await reflowKeepingPlace(() => {
+        winW = window.innerWidth;
+      });
     }, 280);
   }
 

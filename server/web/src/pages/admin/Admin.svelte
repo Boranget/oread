@@ -109,7 +109,7 @@
       <p class="loading">读取中…</p>
     {:else}
       <div class="stat-grid">
-        <a class="card stat-card" href={href('/acquire?tab=collection')}>
+        <a class="card stat-card" href={href('/library')}>
           <span class="stat-label">馆藏</span>
           <span class="stat-num">{stats ? stats.collection.books : '—'} 本</span>
           <span class="stat-note">{stats ? `${stats.collection.chapters} 章 · ${fmtBytes(stats.collection.bytes)}` : ''}</span>

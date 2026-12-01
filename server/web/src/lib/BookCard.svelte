@@ -7,6 +7,8 @@
   export let compact = false;
   export let selectable = false;
   export let selected = false;
+  // 管理视图在图书馆首页直接给出编辑 / 移出馆藏，不进入独立维护页。
+  export let adminActions = false;
 
   const dispatch = createEventDispatcher();
   // want 只作为历史数据保留；UI 统一按「未读」展示。
@@ -65,6 +67,10 @@
   <div class="actions">
     <button class="ghost mini" on:click={() => dispatch('read', book)}>阅读</button>
     <a class="ghost mini detail-link" href={detailHref}>详情</a>
+    {#if adminActions}
+      <button class="ghost mini" on:click={() => dispatch('edit', book)}>编辑</button>
+      <button class="ghost mini" on:click={() => dispatch('release', book)}>移出馆藏</button>
+    {/if}
   </div>
 </div>
 

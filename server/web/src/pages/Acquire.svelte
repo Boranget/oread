@@ -11,23 +11,23 @@
   const isAdmin = role === 'admin';
   const dispatch = createEventDispatcher();
 
+  // 采购页只保留两个入口：本地文件进馆、在线书源找书。
   const TABS = [
-    { id: 'overview', label: '总览' },
     { id: 'local', label: '本地导入' },
     { id: 'online', label: '在线书源' },
-    { id: 'collection', label: '馆藏维护' },
   ];
   const ONLINE_TABS = [
     { id: 'discover', label: '发现搜书' },
     { id: 'sources', label: '书源管理' },
+    { id: 'jobs', label: '采购单' },
     { id: 'temp', label: '临时缓存' },
     { id: 'replace', label: '内容净化' },
   ];
 
   const LOADERS = {
-    collection: () => import('./admin/CollectionAdmin.svelte'),
     discover: () => import('./Discover.svelte'),
     sources: () => import('./Sources.svelte'),
+    jobs: () => import('./admin/PurchaseOrders.svelte'),
     temp: () => import('./admin/TempCache.svelte'),
     replace: () => import('./ReplaceRules.svelte'),
   };
@@ -41,10 +41,15 @@
   let statsLoading = false;
   let lastImport = null;
 
-  $: tab = TABS.some((t) => t.id === $route.query.tab) ? $route.query.tab : 'overview';
+  $: tab = TABS.some((t) => t.id === $route.query.tab) ? $route.query.tab : 'local';
   $: sub = ONLINE_TABS.some((t) => t.id === $route.query.sub) ? $route.query.sub : 'discover';
   $: if (isAdmin && tab === 'online') ensure(sub);
-  $: if (isAdmin && tab === 'collection') ensure('collection');
+  // 旧链接 /acquire?tab=collection 与已删除的总览页统一落到新结构。
+  $: if ($route.query.tab === 'collection') {
+    navigate(buildPath('/acquire', { tab: 'online', sub: 'temp' }), { replace: true });
+  } else if ($route.query.tab === 'overview') {
+    navigate('/acquire', { replace: true });
+  }
 
   onMount(() => {
     if (isAdmin) loadStats();
@@ -67,7 +72,7 @@
   }
 
   function setTab(id) {
-    const query = { tab: id === 'overview' ? undefined : id };
+    const query = { tab: id === 'local' ? undefined : id };
     if (id === 'online') query.sub = sub === 'discover' ? undefined : sub;
     navigate(buildPath('/acquire', query));
   }
@@ -93,6 +98,11 @@
     loadStats();
   }
 
+  function goLibrary() {
+    const q = lastImport && lastImport.title ? { q: lastImport.title } : {};
+    navigate(buildPath('/library', q));
+  }
+
   function fmtBytes(n) {
     const v = Number(n) || 0;
     if (v >= 1024 * 1024 * 1024) return (v / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
@@ -102,9 +112,9 @@
   }
 </script>
 
-<PageHead backTo="/library" backLabel="图书馆" title="入馆">
+<PageHead backTo="/library" backLabel="图书馆" title="采购">
   <svelte:fragment slot="actions">
-    {#if tab === 'overview'}
+    {#if tab === 'local'}
       <button class="ghost" on:click={loadStats} disabled={statsLoading}>{statsLoading ? '读取中…' : '刷新'}</button>
     {/if}
   </svelte:fragment>
@@ -112,7 +122,7 @@
 
 {#if !isAdmin}
   <div class="card">
-    <p class="err">入馆、书源与馆藏维护需要管理员权限。</p>
+    <p class="err">采购、书源与临时缓存管理需要管理员权限。</p>
     <BackLink to="/library" label="图书馆" />
   </div>
 {:else}
@@ -123,7 +133,37 @@
     {/each}
   </div>
 
-  {#if tab === 'overview'}
+  {#if tab === 'local'}
+    <LocalImport on:imported={onImported} />
+    <div class="steps">
+      <div class="card step">
+        <span class="step-num">1</span>
+        <b>上传解析</b>
+        <span class="muted tiny-note">选择 EPUB 或 CBZ，服务端解压并读取元数据、目录与图片。</span>
+      </div>
+      <div class="card step">
+        <span class="step-num">2</span>
+        <b>查重确认</b>
+        <span class="muted tiny-note">按文件、正文与书名作者查重；覆盖或新增都由你确认后才写入。</span>
+      </div>
+      <div class="card step">
+        <span class="step-num">3</span>
+        <b>写入馆藏</b>
+        <span class="muted tiny-note">永久保存一份内容，书架、进度与阅读器立即可以打开。</span>
+      </div>
+    </div>
+    {#if lastImport}
+      <div class="card after-import">
+        <div>
+          <b>《{lastImport.title || '未命名'}》已写入馆藏</b>
+          <p class="muted tiny-note">
+            {#if lastImport.errs}体检发现 {lastImport.errs} 个错误，可在图书馆首页用管理员「编辑」运行 Check book。{:else}可以继续导入下一本，或去图书馆首页查看这本书。{/if}
+          </p>
+        </div>
+        <button class="ghost" on:click={goLibrary}>去图书馆查看</button>
+      </div>
+    {/if}
+
     {#if statsErr}<p class="err">{statsErr}</p>{/if}
     <div class="stat-grid">
       <div class="card stat-card">
@@ -155,61 +195,10 @@
       </div>
     {/if}
 
-    <div class="entry-grid">
-      <button class="card entry-card" on:click={() => setTab('local')}>
-        <span class="entry-kicker">本地文件</span>
-        <b>导入 EPUB / CBZ</b>
-        <span class="muted tiny-note">先解析查重，确认后写入馆藏；同一本书只保留一份内容。</span>
-        <span class="entry-go">打开本地导入 →</span>
-      </button>
-      <button class="card entry-card" on:click={() => navigate(buildPath('/acquire', { tab: 'online' }))}>
-        <span class="entry-kicker">在线书源</span>
-        <b>发现、搜索与书源规则</b>
-        <span class="muted tiny-note">搜索在线书源、按链接打开、维护书源与内容净化规则；临时缓存与入馆也在这一栏。</span>
-        <span class="entry-go">打开在线书源 →</span>
-      </button>
-      <button class="card entry-card" on:click={() => setTab('collection')}>
-        <span class="entry-kicker">馆藏</span>
-        <b>维护已入馆的书</b>
-        <span class="muted tiny-note">查看永久馆藏的占用与下载进度、编辑元数据；在线阅读产生的临时缓存已移到「在线书源 → 临时缓存」。</span>
-        <span class="entry-go">打开馆藏维护 →</span>
-      </button>
-    </div>
-
     <div class="card acquire-note">
       <b>入馆规则</b>
       <p class="muted tiny-note">永久入馆只允许管理员操作。在线搜索时可以直接点「入馆」并排队下载整本；此前打开过的书会先落在临时缓存，也可以在「在线书源 → 临时缓存」里补入馆。本地 EPUB / CBZ 直接进入永久馆藏。</p>
     </div>
-  {:else if tab === 'local'}
-    <LocalImport on:imported={onImported} />
-    <div class="steps">
-      <div class="card step">
-        <span class="step-num">1</span>
-        <b>上传解析</b>
-        <span class="muted tiny-note">选择 EPUB 或 CBZ，服务端解压并读取元数据、目录与图片。</span>
-      </div>
-      <div class="card step">
-        <span class="step-num">2</span>
-        <b>查重确认</b>
-        <span class="muted tiny-note">按文件、正文与书名作者查重；覆盖或新增都由你确认后才写入。</span>
-      </div>
-      <div class="card step">
-        <span class="step-num">3</span>
-        <b>写入馆藏</b>
-        <span class="muted tiny-note">永久保存一份内容，书架、进度与阅读器立即可以打开。</span>
-      </div>
-    </div>
-    {#if lastImport}
-      <div class="card after-import">
-        <div>
-          <b>《{lastImport.title || '未命名'}》已写入馆藏</b>
-          <p class="muted tiny-note">
-            {#if lastImport.errs}体检发现 {lastImport.errs} 个错误，可在馆藏维护里打开编辑器运行 Check book。{:else}可以继续导入下一本，或去馆藏维护查看下载进度与元数据。{/if}
-          </p>
-        </div>
-        <button class="ghost" on:click={() => setTab('collection')}>去馆藏维护</button>
-      </div>
-    {/if}
   {:else if tab === 'online'}
     <div class="subtabs">
       {#each ONLINE_TABS as t (t.id)}
@@ -224,22 +213,12 @@
         {role}
         on:open={(e) => dispatch('open', e.detail)}
         on:read={(e) => dispatch('read', e.detail)}
+        on:saved={loadStats}
       />
     {:else if errs[sub]}
       <div class="card">
         <p class="err">{errs[sub]}</p>
         <button class="ghost" on:click={() => { comps = { ...comps }; ensure(sub); }}>重试</button>
-      </div>
-    {:else}
-      <p class="loading">正在加载…</p>
-    {/if}
-  {:else if tab === 'collection'}
-    {#if comps.collection}
-      <svelte:component this={comps.collection} />
-    {:else if errs.collection}
-      <div class="card">
-        <p class="err">{errs.collection}</p>
-        <button class="ghost" on:click={() => { comps = { ...comps }; ensure('collection'); }}>重试</button>
       </div>
     {:else}
       <p class="loading">正在加载…</p>
@@ -262,24 +241,6 @@
     text-align: center;
   }
   .subtabs button.on .tab-badge { background: #fff; color: var(--accent); }
-  .entry-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
-    gap: 12px;
-  }
-  .entry-card {
-    display: grid;
-    gap: 5px;
-    padding: 16px 18px;
-    text-align: left;
-    color: var(--fg);
-    cursor: pointer;
-  }
-  .entry-card:hover { border-color: var(--accent); }
-  .entry-card b { font-size: 15px; }
-  .entry-kicker { font-size: 11px; letter-spacing: 0.4px; color: var(--muted); text-transform: uppercase; }
-  .entry-card .tiny-note { margin: 0; line-height: 1.55; }
-  .entry-go { margin-top: 6px; color: var(--accent); font-size: 12px; font-weight: 600; }
   .acquire-note { padding: 14px 16px; }
   .acquire-note .tiny-note { margin: 4px 0 0; line-height: 1.6; }
   .steps {

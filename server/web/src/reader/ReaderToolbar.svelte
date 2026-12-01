@@ -9,30 +9,36 @@
   const dispatch = createEventDispatcher();
 </script>
 
-{#if visible}
-  <header class="rd-bar">
-    <button class="rd-btn" on:click={() => dispatch('back')} aria-label="返回书架">‹ 返回</button>
-    <div class="rd-title">{title}</div>
-    <button
-      class="rd-btn"
-      on:click={() => dispatch('toc')}
-      aria-expanded={showToc}
-      aria-label="打开目录">目录</button
-    >
-    <button
-      class="rd-btn"
-      on:click={() => dispatch('bookmarks')}
-      aria-expanded={showBookmarks}
-      aria-label="书签">书签</button
-    >
-    <button class="rd-btn" on:click={() => dispatch('export')} aria-label="导出 TXT">导出</button>
-    <button class="rd-btn" on:click={() => dispatch('settings')} aria-label="阅读设置">Aa</button>
-  </header>
-{/if}
+<!--
+  控制栏始终留在 DOM 里，只用 hidden 类切换显隐：
+  这样显示/隐藏不会改变正文视口高度，也就不会触发重新分页。
+-->
+<header class="rd-bar" class:hidden={!visible} aria-hidden={!visible}>
+  <button class="rd-btn" on:click={() => dispatch('back')} aria-label="返回书架">‹ 返回</button>
+  <div class="rd-title">{title}</div>
+  <button
+    class="rd-btn"
+    on:click={() => dispatch('toc')}
+    aria-expanded={showToc}
+    aria-label="打开目录">目录</button
+  >
+  <button
+    class="rd-btn"
+    on:click={() => dispatch('bookmarks')}
+    aria-expanded={showBookmarks}
+    aria-label="书签">书签</button
+  >
+  <button class="rd-btn" on:click={() => dispatch('export')} aria-label="导出 TXT">导出</button>
+  <button class="rd-btn" on:click={() => dispatch('settings')} aria-label="阅读设置">Aa</button>
+</header>
 
 <style>
+  /* 覆盖式控制栏：绝对定位浮在正文之上，不参与 .rd-root 的纵向布局。 */
   .rd-bar {
-    position: relative;
+    position: absolute;
+    top: 0;
+    right: 0;
+    left: 0;
     z-index: 22;
     display: flex;
     align-items: center;
@@ -40,7 +46,13 @@
     padding: calc(env(safe-area-inset-top) + 6px) 8px 6px;
     background: var(--rd-panel);
     border-bottom: 1px solid var(--rd-border);
-    flex: 0 0 auto;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.14);
+    transition: opacity 0.16s ease;
+  }
+  .rd-bar.hidden {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
   }
   .rd-title {
     flex: 1;

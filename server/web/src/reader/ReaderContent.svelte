@@ -261,8 +261,9 @@
 
   <div class="dim-layer" style={`opacity:${dimOpacity}`}></div>
 
-  {#if isPaged && controlsVisible}
-    <div class="rd-pager">
+  {#if isPaged}
+    <!-- 分页底栏同样是覆盖层：显隐不改变正文视口高度。 -->
+    <div class="rd-pager" class:hidden={!controlsVisible}>
       <button class="rd-btn" on:click={prevPage}>‹ 上一页</button>
       <span class="pager-num">{pageIndex + 1} / {pageCount}</span>
       <button class="rd-btn" on:click={nextPage}>下一页 ›</button>
@@ -618,17 +619,18 @@
   }
 
   /* 分页底栏 / 自动滚动 / 提示 */
-  /* 作为 flex 子项占位，避免浮层压住正文最后一行 */
+  /* 覆盖在正文底部，不再作为 flex 子项占位；显隐不影响分页。 */
   .rd-pager {
-    position: relative;
+    position: absolute;
+    right: 0;
+    bottom: calc(6px + env(safe-area-inset-bottom));
+    left: 0;
     z-index: 23;
-    flex: 0 0 auto;
-    align-self: center;
+    width: max-content;
+    margin: 0 auto;
     display: flex;
     align-items: center;
     gap: 8px;
-    margin: 4px auto 6px;
-    margin-bottom: calc(6px + env(safe-area-inset-bottom));
     padding: 5px 8px;
     background: var(--rd-panel);
     border: 1px solid var(--rd-border);
@@ -636,6 +638,12 @@
     box-shadow: 0 2px 10px rgba(0,0,0,0.14);
     font-size: 12px;
     color: var(--rd-muted);
+    transition: opacity 0.16s ease;
+  }
+  .rd-pager.hidden {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
   }
   .rd-pager .rd-btn { min-height: 32px; padding: 4px 10px; border: none; }
   .pager-num { min-width: 54px; text-align: center; font-variant-numeric: tabular-nums; }

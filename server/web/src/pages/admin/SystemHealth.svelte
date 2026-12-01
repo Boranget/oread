@@ -64,8 +64,22 @@
       <div><span class="muted">搜索整批预算</span><b>{health.search ? `${health.search.total_curated_secs}s / ${health.search.total_all_secs}s` : '未返回'}</b></div>
     </div>
 
+    {#if health.storage}
+      <div class="storage-paths">
+        <div class="muted field-hint note-block">存储位置（磁盘上的真实路径，只读）</div>
+        <dl>
+          <dt>数据根目录</dt><dd>{health.storage.data_dir}</dd>
+          <dt>馆藏目录</dt><dd>{health.storage.library_dir}</dd>
+          <dt>馆藏索引</dt><dd>{health.storage.index_db}</dd>
+          <dt>共享库</dt><dd>{health.storage.shared_db}</dd>
+          <dt>用户库目录</dt><dd>{health.storage.users_dir}</dd>
+          <dt>导出目录</dt><dd>{health.storage.exports_dir}</dd>
+        </dl>
+      </div>
+    {/if}
+
     {#if health.cache?.temp?.expired_books > 0}
-      <p class="muted field-hint">临时缓存中有 {health.cache.temp.expired_books} 本已超过 TTL，可在「馆藏维护 → 临时缓存」回收。</p>
+      <p class="muted field-hint">临时缓存中有 {health.cache.temp.expired_books} 本已超过 TTL，可在「在线书源 → 临时缓存」回收。</p>
     {/if}
 
     {#if health.cache?.books?.length}
@@ -97,4 +111,18 @@
   .top-books li { display: flex; justify-content: space-between; gap: 10px; }
   .top-books .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .top-books b { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .storage-paths { margin-top: 14px; }
+  .storage-paths dl {
+    margin: 6px 0 0;
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 4px 12px;
+    font-size: 12px;
+  }
+  .storage-paths dt { color: var(--muted); }
+  .storage-paths dd {
+    margin: 0;
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    overflow-wrap: anywhere;
+  }
 </style>
