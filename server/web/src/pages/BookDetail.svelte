@@ -20,7 +20,6 @@
   let notice = '';
   let showEditor = false;
   let showExport = false;
-  let tocOpen = false;
 
   $: isAdmin = role === 'admin';
   $: isReadonly = role === 'readonly';
@@ -96,7 +95,7 @@
       if (book.on_shelf) {
         await api.removeFromShelf(book.book_url);
         book = { ...book, on_shelf: false };
-        notice = '已移出书架；馆藏内容与阅读记录保留';
+        notice = '已归还；馆藏内容与阅读记录保留';
       } else {
         await api.addToShelf({
           book_id: book.book_url,
@@ -106,7 +105,7 @@
           cover: book.cover_url,
         });
         book = { ...book, on_shelf: true };
-        notice = '已加入书架';
+        notice = '已借阅';
       }
     } catch (e) {
       notice = `操作失败：${e.message}`;
@@ -188,7 +187,7 @@
         <button on:click={read}>{pct > 0 ? '继续阅读' : '开始阅读'}</button>
         {#if !isReadonly}
           <button class="ghost" on:click={toggleShelf} disabled={!!busy}>
-            {book.on_shelf ? '移出书架' : '加入书架'}
+            {book.on_shelf ? '归还' : '借阅'}
           </button>
         {/if}
         <button class="ghost" on:click={() => (showExport = true)}>导出</button>
@@ -258,29 +257,19 @@
       <div class="section-head">
         <h3>目录</h3>
         <span class="page-count">{toc.length} 章</span>
-        {#if toc.length > 30}
-          <div class="page-actions">
-            <button class="ghost mini" on:click={() => (tocOpen = !tocOpen)}>{tocOpen ? '收起' : '展开'}</button>
-          </div>
-        {/if}
       </div>
       {#if !toc.length}
         <p class="muted">这本书还没有目录数据。</p>
       {:else}
-        <ol class="toc" class:expanded={tocOpen}>
+        <ol class="toc">
           {#each toc as ch, i}
-            {#if tocOpen || i < 30}
-              <li>
-                <span class="toc-index">{i + 1}</span>
-                <span class="toc-title">{ch.title || ch.url}</span>
-                {#if i === Number(book.chapter_index)}<span class="badge">当前</span>{/if}
-              </li>
-            {/if}
+            <li>
+              <span class="toc-index">{i + 1}</span>
+              <span class="toc-title">{ch.title || ch.url}</span>
+              {#if i === Number(book.chapter_index)}<span class="badge">当前</span>{/if}
+            </li>
           {/each}
         </ol>
-        {#if !tocOpen && toc.length > 30}
-          <p class="muted small">仅显示前 30 章，展开查看全部。</p>
-        {/if}
       {/if}
     </div>
   </div>
@@ -349,7 +338,6 @@
   .sub-title { font-size: 12px; color: var(--muted); margin-bottom: 6px; }
   .tag-list { display: flex; gap: 6px; flex-wrap: wrap; }
   .toc { margin: 0; padding: 0; list-style: none; max-height: 360px; overflow-y: auto; }
-  .toc.expanded { max-height: none; }
   .toc li { display: flex; align-items: baseline; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
   .toc li:last-child { border-bottom: 0; }
   .toc-index { color: var(--muted); font-size: 11px; min-width: 2.4em; text-align: right; font-variant-numeric: tabular-nums; }

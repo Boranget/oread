@@ -3,6 +3,7 @@
   import Login from './pages/Login.svelte';
   import Catalog from './pages/Catalog.svelte';
   import AppShell from './layout/AppShell.svelte';
+  import DialogHost from './lib/DialogHost.svelte';
   import { api, getToken, getRole, clearToken } from './lib/api.js';
   import { route, startRouter, navigate } from './lib/router.js';
   import { syncTheme, applyTheme } from './lib/theme.js';
@@ -355,6 +356,9 @@
     {/if}
   </AppShell>
 {/if}
+
+<!-- 全局确认/提示框：替代浏览器原生 confirm/alert -->
+<DialogHost />
 
 <style>
   .load-fail {

@@ -6,6 +6,7 @@
   import BookCover from '../lib/BookCover.svelte';
   import BookEditor from '../lib/BookEditor.svelte';
   import PageHead from '../lib/PageHead.svelte';
+  import { confirmDialog } from '../lib/dialog.js';
 
   const dispatch = createEventDispatcher();
   function dispatchRead(book) {
@@ -270,7 +271,16 @@
   async function batchRemove() {
     const targets = selectedOnShelf;
     if (!targets.length) return;
-    if (!confirm(`从书架归还选中的 ${targets.length} 本书？\n不会删除阅读记录与正文缓存；馆藏内容不受影响。`)) return;
+    if (
+      !(await confirmDialog({
+        title: '归还',
+        message: `从书架归还选中的 ${targets.length} 本书？\n不会删除阅读记录与正文缓存；馆藏内容不受影响。`,
+        confirmText: '归还',
+        danger: true,
+      }))
+    ) {
+      return;
+    }
     batchBusy = 'remove';
     batchMsg = '';
     batchErr = '';
@@ -290,9 +300,12 @@
     if (!canAdminBooks) return;
     const title = book.name || book.book_url;
     if (
-      !window.confirm(
-        `把《${title}》移出馆藏？\n\n内容会降级为临时缓存，按 TTL 回收或手动删除；书架上的阅读进度不受影响。`
-      )
+      !(await confirmDialog({
+        title: '移出馆藏',
+        message: `把《${title}》移出馆藏？\n\n内容会降级为临时缓存，按 TTL 回收或手动删除；书架上的阅读进度不受影响。`,
+        confirmText: '移出馆藏',
+        danger: true,
+      }))
     ) {
       return;
     }

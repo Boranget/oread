@@ -2,6 +2,7 @@
   import { onMount, onDestroy } from 'svelte';
   import { api, getRole } from '../../lib/api.js';
   import { describeFailure } from '../../lib/apiErrors.js';
+  import { confirmDialog } from '../../lib/dialog.js';
 
   // 临时缓存 = 在线阅读时落下的正文/图片，按 TTL 回收。
   // 永久馆藏的编辑与移出已经回到图书馆首页，这里只保留临时层所需操作。
@@ -144,10 +145,27 @@
           const body = low === '未知'
             ? '无法取得足够样本，体积只能按实际下载计算。'
             : `预计占 ${low}～${high}，当前剩余 ${free}。`;
-          if (!window.confirm(`${body}${enough}\n\n抽样估算，以实际下载为准。确定入馆吗？`)) return;
+          if (
+            !(await confirmDialog({
+              title: '入馆',
+              message: `${body}${enough}\n\n抽样估算，以实际下载为准。确定入馆吗？`,
+              confirmText: '入馆',
+            }))
+          ) {
+            return;
+          }
         }
       } catch (e) {
-        if (!window.confirm(`体积预检失败：${describeFailure(e, '体积预估')}\n仍要入馆吗？`)) return;
+        if (
+          !(await confirmDialog({
+            title: '入馆',
+            message: `体积预检失败：${describeFailure(e, '体积预估')}\n仍要入馆吗？`,
+            confirmText: '仍然入馆',
+            danger: true,
+          }))
+        ) {
+          return;
+        }
       } finally {
         estimatingUrl = '';
       }

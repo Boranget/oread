@@ -1,6 +1,7 @@
 <script>
   import { onMount } from 'svelte';
   import { api, getRole } from '../lib/api.js';
+  import { confirmDialog } from '../lib/dialog.js';
   import SourcesBenchPanel from '../lib/SourcesBenchPanel.svelte';
 
   // 书源写操作（导入/新增/编辑/启停/删除）需要 admin；普通用户给出明确只读态
@@ -408,7 +409,14 @@
           return;
         }
         if (!sameSource(editorBaseline, fresh)) {
-          if (!confirm('该源已被修改，是否覆盖？')) {
+          if (
+            !(await confirmDialog({
+              title: '覆盖书源',
+              message: '该源已被修改，是否覆盖？',
+              confirmText: '覆盖',
+              danger: true,
+            }))
+          ) {
             editorError = '已取消保存：该源在打开后被修改，请关闭后重新打开以获取最新内容。';
             return;
           }
@@ -466,7 +474,15 @@
   }
 
   async function remove(url) {
-    if (!confirm('删除该书源？此操作不可恢复。')) return;
+    if (
+      !(await confirmDialog({
+        message: '删除该书源？此操作不可恢复。',
+        confirmText: '删除',
+        danger: true,
+      }))
+    ) {
+      return;
+    }
     try {
       await api.deleteSource(url);
       await load();

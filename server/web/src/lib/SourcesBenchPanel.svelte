@@ -1,6 +1,7 @@
 <script>
   import { createEventDispatcher } from 'svelte';
   import { api } from './api.js';
+  import { confirmDialog } from './dialog.js';
 
   export let isAdmin = false;
   export let busy = '';
@@ -129,7 +130,15 @@
   }
 
   async function removeCorpus(c) {
-    if (!confirm(`删除语料「${c.title}」？删除后不再参与体检。`)) return;
+    if (
+      !(await confirmDialog({
+        message: `删除语料「${c.title}」？删除后不再参与体检。`,
+        confirmText: '删除',
+        danger: true,
+      }))
+    ) {
+      return;
+    }
     corpusError = '';
     corpusNotice = '';
     try {

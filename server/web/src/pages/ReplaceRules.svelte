@@ -1,6 +1,7 @@
 <script>
   import { onMount } from 'svelte';
   import { api } from '../lib/api.js';
+  import { confirmDialog } from '../lib/dialog.js';
 
   let rules = [];
   let error = '';
@@ -173,10 +174,14 @@
       return;
     }
     if (
-      !confirm(
-        `将把 ${targets.length} 本书里命中的广告文本写回书目录（共 ${totalHits(scanRes)} 处）。\n\n` +
-          '写入后会推进 EPUB 修订号并刷新索引；建议先确认命中样例。继续？'
-      )
+      !(await confirmDialog({
+        title: '写入净化结果',
+        message:
+          `将把 ${targets.length} 本书里命中的广告文本写回书目录（共 ${totalHits(scanRes)} 处）。\n\n` +
+          '写入后会推进 EPUB 修订号并刷新索引；建议先确认命中样例。继续？',
+        confirmText: '写入',
+        danger: true,
+      }))
     ) {
       return;
     }
@@ -222,7 +227,15 @@
     }
   }
   async function remove(id) {
-    if (!confirm('删除该替换规则？')) return;
+    if (
+      !(await confirmDialog({
+        message: '删除该替换规则？',
+        confirmText: '删除',
+        danger: true,
+      }))
+    ) {
+      return;
+    }
     try {
       await api.deleteReplaceRule(id);
       await load();

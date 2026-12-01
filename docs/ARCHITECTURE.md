@@ -202,6 +202,10 @@ Bearer 访问 `/opds*`，便于调试。
   每本书一把写锁，所有保存用 `oread:revision` 做乐观锁（冲突 409）。图片以文件内容识别格式并
   决定扩展名（只接受 JPEG/WebP），避免把非图片写进目录。本地图片 URL 带 `?v=<revision>`：
   换页/换封面后 URL 变化，图片缓存与 ETag 自动失效。
+  - 元数据修补（`write::repair_meta_from_db`）：书目录可能先按 `book_url` 建骨架（当时还没有书名），
+    之后书源详情才返回真实书名。详情页拿到元数据、打开 EPUB 编辑器或后台整本下载命中已缓存目录时，
+    只把 OPF / `oread.json` 里为空或等于 `book_url` 的 title 换成 DB 里的书名，并补其它空字段；
+    管理员手动改过的值不动。书架、图书馆与元数据编辑因此始终显示同一书名。
   - calibre 式文件编辑（`library_store::files`）：对文字书枚举目录文件树，按书内相对路径读/写
     任意文本或 JPEG/WebP，支持跨文件字面量/正则替换、语义块预览与 Check book。写入仍走同一把
     书锁与原子写；保存非 OPF 文件时只把 OPF 的 `oread:revision` / `dcterms:modified` 文本节点
@@ -296,6 +300,7 @@ Bearer 访问 `/opds*`，便于调试。
 - 搜索任务共享状态在 `lib/searchJobsStore.js`：App 登录后轮询 `/api/search/jobs`（有运行中任务 2.5s、空闲 15s），退出时停止并清空；Discover 的 `SearchJobsPanel` 只读取 store，支持取消、移除与「查看结果」重新挂载（运行中继续轮询，已结束直接读快照）。
 - 组件间共享 DOM 引用或双向状态用 Svelte 原生 `bind:`（如 `bind:scrollEl`），**不要**用函数 prop 在子组件 `$:` 里回传：函数 prop 每次 `$set` 都会被判定为“已变化”，容易形成「子更新 → 回传 → 父更新 → 重新 `$set` → 子更新」的更新回环；`bind:` 由编译器生成 `updating_*` 标志，结构上阻断反向回写。
 - 渲染期异常兜底：`App.svelte` 监听 `error` / `unhandledrejection`，用原生 DOM 挂出可关闭的提示条与「重新加载」按钮。Svelte 的 `flush()` 抛错后调度器不会复位，之后所有状态更新都不再执行，因此不能依赖 Svelte 自身状态来提示错误。
+- **不使用浏览器原生 `confirm` / `alert`**：`lib/dialog.js` 提供 `confirmDialog` / `alertDialog`（返回 Promise），`lib/DialogHost.svelte` 在 App 根部统一渲染。Esc 取消、Enter 确认都在捕获阶段处理并截断，避免对话框关闭后页面自己的快捷键又被触发一次。
 - 阅读偏好与 eink 主题走 CSS 变量；墨水屏样式门禁见 [EINK_STYLE.md](EINK_STYLE.md)。
 
 ### 5.1 页面骨架与控件规范

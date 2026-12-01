@@ -130,6 +130,12 @@ async fn edit_view(
         return Err(AppError::BadRequest("book_url 不能为空".into()));
     }
     let store = s.store();
+    // 旧书的书目录可能仍拿 URL 当书名（骨架先建、真实书名后到），编辑前一并补上。
+    if let Err(e) =
+        crate::library_store::write::repair_meta_from_db(&s.library, &store, book_url).await
+    {
+        tracing::warn!(book = %book_url, error = %e, "repair book meta from db failed");
+    }
     if let Some(opened) = store.open_book(book_url).await? {
         let mut chapters = Vec::with_capacity(opened.meta.chapters.len());
         for c in &opened.meta.chapters {

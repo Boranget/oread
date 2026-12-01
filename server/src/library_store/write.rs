@@ -149,6 +149,59 @@ pub async fn seed_from_db(pool: &SqlitePool, book_url: &str) -> anyhow::Result<O
     }))
 }
 
+/// 用 DB 里已有的元数据修补书目录。
+///
+/// 典型场景：目录先按 `book_url` 建了骨架，之后书源详情才返回真实书名。
+/// 此时 `library_books.name` 已是书名，但 OPF / `oread.json` 里的 title 仍是 URL。
+/// 只修 title 为空或等于 `book_url` 的占位值，并补其它空字段；管理员手动改过的值不动。
+/// 返回是否写盘。
+pub async fn repair_meta_from_db(
+    pool: &SqlitePool,
+    store: &Store,
+    book_url: &str,
+) -> anyhow::Result<bool> {
+    let Some(seed) = seed_from_db(pool, book_url).await? else {
+        return Ok(false);
+    };
+    // DB 也没有真实书名时（name 为空），seed 会退化成 book_url，没有可修的东西。
+    let title = seed.opf.title.trim();
+    if title.is_empty() || title == book_url {
+        return Ok(false);
+    }
+    // 与 sync_toc / 章节写入串行，避免两处同时改同一个 OPF。
+    let _guard = lock_book(book_url).await;
+    if seed.is_comic {
+        let Some(opened) = store.open_comic(book_url).await? else {
+            return Ok(false);
+        };
+        let mut meta = opened.meta;
+        let before = meta.clone();
+        fill_comic_meta(&mut meta, &seed.comic);
+        if meta == before {
+            return Ok(false);
+        }
+        meta.bump();
+        comic::write_meta(&opened.dir, &meta).await?;
+        comic::write_comic_info(&opened.dir, &meta).await?;
+        super::index::sync_book(store, &meta.book_url).await;
+        return Ok(true);
+    }
+    let Some(opened) = store.open_book(book_url).await? else {
+        return Ok(false);
+    };
+    let mut meta = opened.meta;
+    let before = meta.clone();
+    fill_text_meta(&mut meta, &seed.opf);
+    if meta == before {
+        return Ok(false);
+    }
+    meta.bump();
+    store.write_nav(&opened.dir, &meta).await?;
+    store.write_opf(&opened.dir, &meta).await?;
+    super::index::sync_book(store, &meta.book_url).await;
+    Ok(true)
+}
+
 /// 目录同步入口：按书源类型写 OPF（文字书）或 `oread.json`（漫画）。
 pub async fn sync_toc(
     pool: &SqlitePool,
@@ -1019,6 +1072,65 @@ mod tests {
         assert!(!opened.dir.join("0001-002.png").exists());
         let opened = store.open_comic(book_url).await.unwrap().unwrap();
         assert_eq!(opened.meta.chapters[0].pages.len(), 1);
+
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    async fn test_lib_pool() -> SqlitePool {
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::query(
+            "CREATE TABLE library_books (book_url TEXT PRIMARY KEY, name TEXT, author TEXT, \
+             language TEXT, publisher TEXT, pubdate TEXT, intro TEXT, series_name TEXT, \
+             series_index REAL, tier TEXT NOT NULL DEFAULT 'collection', \
+             book_source_type INTEGER NOT NULL DEFAULT 1)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("CREATE TABLE library_identifiers (book_url TEXT, scheme TEXT, value TEXT)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("CREATE TABLE library_tags (book_url TEXT, tag TEXT)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        pool
+    }
+
+    #[tokio::test]
+    async fn repair_meta_replaces_url_title_with_db_name() {
+        let root = temp_root("repair");
+        let store = Store::at(root.join("library"));
+        store.create_layout().unwrap();
+        let pool = test_lib_pool().await;
+        let book_url = "https://x/book/repair";
+        sqlx::query("INSERT INTO library_books (book_url, tier) VALUES (?1, 'collection')")
+            .bind(book_url)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        // 骨架阶段：DB 还没有书名，OPF 的 title 退化成 URL。
+        let skeleton = seed_from_db(&pool, book_url).await.unwrap().unwrap();
+        let chapters = vec![chapter("https://x/c1", "第一章", false)];
+        sync_text_toc(&store, &skeleton, &chapters).await.unwrap();
+        let opened = store.open_book(book_url).await.unwrap().unwrap();
+        assert_eq!(opened.meta.title, book_url);
+
+        // 书源详情补上真实书名后，修补 OPF；再跑一次应无写入。
+        sqlx::query(
+            "UPDATE library_books SET name = '真实书名', author = '作者' WHERE book_url = ?1",
+        )
+        .bind(book_url)
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert!(repair_meta_from_db(&pool, &store, book_url).await.unwrap());
+        let opened = store.open_book(book_url).await.unwrap().unwrap();
+        assert_eq!(opened.meta.title, "真实书名");
+        assert_eq!(opened.meta.author.as_deref(), Some("作者"));
+        assert!(!repair_meta_from_db(&pool, &store, book_url).await.unwrap());
 
         std::fs::remove_dir_all(root).ok();
     }

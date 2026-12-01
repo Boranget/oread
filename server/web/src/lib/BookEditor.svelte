@@ -1,6 +1,7 @@
 <script>
   import { createEventDispatcher, onMount } from 'svelte';
   import { api, describeFailure } from './api.js';
+  import { confirmDialog } from './dialog.js';
   import BookFileEditor from './BookFileEditor.svelte';
 
   export let bookUrl = '';
@@ -52,16 +53,32 @@
     if (e.key === 'Escape') close();
   }
 
-  function close() {
-    if (tab === 'files' && fileDirty && !confirm('文件编辑器里有未保存修改，关闭会丢弃。继续？')) {
+  async function close() {
+    if (
+      tab === 'files' &&
+      fileDirty &&
+      !(await confirmDialog({
+        message: '文件编辑器里有未保存修改，关闭会丢弃。继续？',
+        confirmText: '关闭',
+        danger: true,
+      }))
+    ) {
       return;
     }
     dispatch('close');
   }
 
-  function switchTab(next) {
+  async function switchTab(next) {
     if (tab === 'files' && next !== 'files' && fileDirty) {
-      if (!confirm('文件编辑器里有未保存修改，切换会丢弃。继续？')) return;
+      if (
+        !(await confirmDialog({
+          message: '文件编辑器里有未保存修改，切换会丢弃。继续？',
+          confirmText: '切换',
+          danger: true,
+        }))
+      ) {
+        return;
+      }
       fileDirty = false;
     }
     tab = next;

@@ -1,6 +1,7 @@
 <script>
   import { createEventDispatcher, onMount } from 'svelte';
   import { api, describeFailure } from './api.js';
+  import { confirmDialog } from './dialog.js';
 
   export let bookUrl = '';
   export let revision = 0;
@@ -137,7 +138,16 @@
   }
 
   async function openFile(path) {
-    if (dirty && !confirm('当前文件有未保存修改，确定切换？')) return;
+    if (
+      dirty &&
+      !(await confirmDialog({
+        message: '当前文件有未保存修改，确定切换？',
+        confirmText: '切换',
+        danger: true,
+      }))
+    ) {
+      return;
+    }
     activePath = path;
     await readActive();
   }
@@ -233,7 +243,15 @@
 
   async function removeActive() {
     if (!file) return;
-    if (!confirm(`删除 ${file.path}？删除后需要自己清理 OPF manifest。`)) return;
+    if (
+      !(await confirmDialog({
+        message: `删除 ${file.path}？删除后需要自己清理 OPF manifest。`,
+        confirmText: '删除',
+        danger: true,
+      }))
+    ) {
+      return;
+    }
     err = '';
     notice = '';
     try {
@@ -317,7 +335,11 @@
     if (
       !dryRun &&
       dirty &&
-      !confirm('当前文件有未保存修改，替换后会重新载入文件并丢弃这些修改。继续？')
+      !(await confirmDialog({
+        message: '当前文件有未保存修改，替换后会重新载入文件并丢弃这些修改。继续？',
+        confirmText: '继续替换',
+        danger: true,
+      }))
     ) {
       return;
     }

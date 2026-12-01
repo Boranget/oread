@@ -91,6 +91,13 @@ pub(super) async fn book_info(
     )
     .await?;
     crate::routes::library::sync_meta_to_store(&s.store(), &book.book_url, &patch).await;
+    // 详情拿到了真实书名：书目录若还拿 URL 当标题，就地修补。
+    if let Err(e) =
+        crate::library_store::write::repair_meta_from_db(&s.library, &s.store(), &book.book_url)
+            .await
+    {
+        tracing::warn!(book = %book.book_url, error = %e, "repair book meta from db failed");
+    }
     // 详情页知道真实书源：顺手把封面补进书目录（后台执行，不阻塞返回）。
     // 已有封面时函数会直接跳过，管理员换过的封面不会被覆盖。
     {

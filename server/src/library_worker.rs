@@ -383,6 +383,17 @@ async fn ensure_chapters(
     .fetch_all(&state.library)
     .await?;
     if !rows.is_empty() {
+        // 目录已有缓存，不会走下面的 sync_toc：单独补一次元数据，
+        // 避免早期以 URL 建骨架的书一直显示网络地址当书名。
+        if let Err(e) = crate::library_store::write::repair_meta_from_db(
+            &state.library,
+            &state.store(),
+            &job.book_url,
+        )
+        .await
+        {
+            tracing::warn!(book = %job.book_url, error = %e, "repair book meta from db failed");
+        }
         return Ok(rows);
     }
     let meta = library::load_book(&state.library, &job.book_url).await?;

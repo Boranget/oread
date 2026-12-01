@@ -1,6 +1,7 @@
 <script>
   import { onMount } from 'svelte';
   import { api, describeFailure, getRole, getToken, parseJwt } from '../../lib/api.js';
+  import { confirmDialog } from '../../lib/dialog.js';
 
   export let role = 'user';
 
@@ -72,7 +73,13 @@
 
   async function changeRole(u, next) {
     if (next === u.role) return;
-    if (!confirm(`把「${u.username}」的角色改为「${roleText(next)}」？\n该账号需要重新登录后生效。`)) {
+    if (
+      !(await confirmDialog({
+        title: '修改角色',
+        message: `把「${u.username}」的角色改为「${roleText(next)}」？\n该账号需要重新登录后生效。`,
+        confirmText: '修改',
+      }))
+    ) {
       await load();
       return;
     }

@@ -3,6 +3,7 @@
   import { api, describeSourceError, describeFailure, getRole } from '../lib/api.js';
   import { navigate } from '../lib/router.js';
   import { loadHistory, rememberKey } from '../lib/searchHistory.js';
+  import { confirmDialog } from '../lib/dialog.js';
   import DiscoverHistory from '../lib/DiscoverHistory.svelte';
   import DiscoverScopePicker from '../lib/DiscoverScopePicker.svelte';
   import DiscoverResults from '../lib/DiscoverResults.svelte';
@@ -154,7 +155,15 @@
     if (!isAdmin || !r || collectingUrl) return;
     if (!r.book_url) return;
     const name = r.name || r.book_url;
-    if (!window.confirm(`将《${name}》加入馆藏，并排队下载整本？`)) return;
+    if (
+      !(await confirmDialog({
+        title: '入馆',
+        message: `将《${name}》加入馆藏，并排队下载整本？`,
+        confirmText: '入馆',
+      }))
+    ) {
+      return;
+    }
     collectingUrl = r.book_url;
     error = '';
     notice = '';
