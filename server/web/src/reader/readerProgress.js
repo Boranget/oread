@@ -54,7 +54,8 @@ export function createProgressTracker({
       if (!later) return;
       if (isPaged()) {
         const w = Math.max(1, getViewW());
-        setPageCount(Math.max(1, Math.round(later.scrollWidth / w)));
+        // 跨页最后一屏可能只剩一栏；ceil 保留部分页，减 1px 吸收取整误差。
+        setPageCount(Math.max(1, Math.ceil((later.scrollWidth - 1) / w)));
         const idx = clamp(Math.round(later.scrollLeft / w), 0, getPageCount() - 1);
         later.scrollLeft = idx * w;
         setPageIndex(idx);

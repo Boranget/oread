@@ -52,7 +52,7 @@ Authorization: Bearer <jwt>
   - `POST /api/auth/login`
   - `POST /api/auth/register`
 - 特别注意：`GET /api/healthz` **不在公开列表**，必须登录。
-- 需要管理员（`role == "admin"`）的接口：`POST /api/sources`、`POST /api/sources/import`、`POST /api/sources/enabled`、`DELETE /api/sources/delete`、`GET/POST /api/admin/users`、`POST /api/admin/users/status`、`POST /api/admin/users/role`、`GET/POST /api/admin/users/shelf`。其余接口任何已登录用户均可访问。
+- 需要管理员（`role == "admin"`）的接口：`POST /api/sources`、`POST /api/sources/import`、`POST /api/sources/import-url`、`POST /api/sources/enabled`、`DELETE /api/sources/delete`、`GET/POST /api/admin/users`、`POST /api/admin/users/status`、`POST /api/admin/users/role`、`GET/POST /api/admin/users/shelf`。其余接口任何已登录用户均可访问。
 - 只读账号（`role == "readonly"`）不能写书架：`POST /api/bookshelf`、`DELETE /api/bookshelf`、`POST /api/bookshelf/batch` 返回 `403`。`GET /api/library/catalog` 强制只看书架；`GET /api/library/book` 与 `GET /api/book/content` 只放行已分配到书架的书；`GET /api/library/books` 返回 `403`。
 - **令牌实时校验**：每个需要鉴权的请求，除验签外还会按 `sub` 查 `users` 表，要求 `disabled = 0` 且 `token_version == claims.ver`；不满足即 401。因此**禁用账号或改密后，旧 JWT 立即失效**（详见 3.2~3.5）。
 - Kindle 端 `/k/*` 不使用 Bearer，而用 Cookie `k_session`（值为 JWT）；校验规则与 Bearer 相同，失败时返回 `303 Location: /k/login`，不是 401。`/k/login` 本身公开。
@@ -646,7 +646,23 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
   - 批内按 `book_source_url` 去重，**后者覆盖前者**；导入写库为逐条 upsert，非单一事务。
 
 
+### 4.3.1 `POST /api/sources/import-url`
+
+- 鉴权：**仅 admin**
+- 用途：从书源 JSON 直链抓取内容，再走与 4.3 完全相同的导入流水线（`source` 取直链 URL，`source_kind=url`）。
+- 请求体：
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `url` | string | 是 | 书源 JSON 直链，只接受 `http(s)` |
+| `probe` | boolean | 否 | 默认 `false`；`true` 时对新源做与文件导入相同的体检 |
+
+- 成功 `200`：响应与 4.3 相同（`count` / `inserted` / `updated` / `unchanged` / `probe_summary` 等）。
+- 错误：`400`（非 http(s)、抓取失败、非 2xx、响应不是合法 JSON、内容无法解析为书源）；`401`；`403`。
+- 安全：抓取复用书源请求层的逐跳 SSRF 校验与响应截断，不允许访问环回 / 私网地址；单次超时 30 秒。
+
 ### 4.4 `POST /api/sources/enabled`
+
 
 - 鉴权：**仅 admin**
 - 请求体：
@@ -2446,16 +2462,35 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
 - 误差来源：每章图片数只能抽样、单图大小波动、加密图解密后大小变化；前端必须展示「抽样估算，以实际下载为准」。
 - 错误：`400`（目录为空 / 书源不可用）；`401`。
 
+### 6.12.4.1 `POST /api/library/status`（登录）
+
+- 鉴权：登录即可（不要求 admin），供搜索结果卡判断“已在馆藏 / 入馆”。
+- 请求体：`{ "book_urls": ["...", "..."] }`（也接受别名 `book_ids`）；一次最多取前 200 个，空串跳过。
+- 成功 `200`：
+
+```json
+{
+  "ok": true,
+  "items": {
+    "https://example.com/book/123": { "tier": "collection", "collected_at": 1763500000000 }
+  }
+}
+```
+
+- 未落库的 `book_url` 不出现在 `items` 中；临时缓存返回 `tier=temp`。
+- 只读账号同样可调用，但目录浏览仍受角色限制。
+
 ### 6.12.5 `POST /api/library/collect`（管理员）
 
 - 鉴权：登录 + **admin**
-- 用途：把书置为馆藏（永久保存），并排一张后台整本下载任务。
+- 用途：把书置为馆藏（永久保存），并排一张后台整本下载任务。在线搜索结果可直接调用，无需先产生临时缓存。
 - 请求体：
 
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
 | `book_url` | string | 是 | 书籍 URL；也接受别名 `book_id` |
-| `source` | string | 否 | 书源 ID；缺省用 `library_books.origin` |
+| `source` | string | 否 | 书源 URL（`book_source_url`）；缺省用 `library_books.origin` |
+| `name` / `author` / `cover_url` / `intro` | string | 否 | 搜索结果带来的种子元数据；**只补空字段**，不覆盖已有值 |
 
 - 成功 `200`：
 
@@ -2466,7 +2501,7 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
 - 行为：
   - 已有 `queued`/`running` 采购单时**不重复创建**，直接返回已有 `job_id`（幂等）。
   - 没记录书源且未传 `source` 时仍会入馆，但 `queued=false`、`job_id=null`。
-  - 后台下载由 `library_worker` 执行，不依赖前端保持页面打开。
+  - 带 `source` 入馆会先补齐馆藏书目缺失的 `origin` / `origin_name` / `book_source_type`，再由 `library_worker` 后台下载，不依赖前端保持页面打开。
 
 ### 6.12.6 `POST /api/library/release`（管理员）
 
@@ -3718,7 +3753,7 @@ Cookie、本地 BLOB 优先、墨水屏可转码）。相对封面地址按 `boo
   - 设置 2 个
   - 统计 2 个
   - 缓存维护 1 个（`POST /api/book/cache/trim`）
-  - 馆藏 12 个（stats / books / collect / release / delete / temp/clean / jobs / jobs/cancel / **catalog / book / facets / home**）
+  - 馆藏 13 个（stats / books / status / collect / release / delete / temp/clean / jobs / jobs/cancel / **catalog / book / facets / home**）
   - 健康检查 3 个（`/api/health`、`/healthz`、`/api/healthz`）
   - K 埋点 2 个（`/api/k/metrics`、`/api/k/metrics/export`，仅管理员）
 - **另有 OPDS 1.2 路由 5 个**（`/opds`、`/opds/books`、`/opds/download/epub`、`/opds/download/cbz`、`/opds/cover`），响应为 Atom XML / 文件流，不计入上面的 JSON 接口数；鉴权为 HTTP Basic（也接受 Bearer）。
@@ -3737,6 +3772,7 @@ Cookie、本地 BLOB 优先、墨水屏可转码）。相对封面地址按 `boo
 | 6 | GET | `/api/sources` | JWT | 否 | — | `BookSourceListItem[]` |
 | 7 | POST | `/api/sources` | JWT | **是** | `BookSource` | `{ok}` |
 | 8 | POST | `/api/sources/import` | JWT | **是** | `BookSource[]`；`probe?,source?,source_kind?,force?,key?` | `{ok,batch_id,source,source_kind,collection_unchanged,count,inserted,added,updated,unchanged,update_rejected,conflict,resurrected,local_only,newly_quarantined,distinct_hosts,probe_summary,probe_results[]}` |
+| 8.1 | POST | `/api/sources/import-url` | JWT | **是** | `url,probe?` | 同 #8（直链抓取后走同一导入流水线） |
 | 9 | POST | `/api/sources/enabled` | JWT | **是** | `url?/urls?,enabled` | `{ok,enabled,updated,missing}` |
 | 10 | GET | `/api/sources/export` | JWT | 否 | — | `BookSource[]`（camelCase） |
 | 11 | GET | `/api/sources/detail` | JWT | 否 | `url` | `BookSource`（snake_case） |
@@ -3790,7 +3826,8 @@ Cookie、本地 BLOB 优先、墨水屏可转码）。相对封面地址按 `boo
 | 58 | POST | `/api/book/cache/trim` | JWT | **是** | — | `{ok,used_bytes_before,used_bytes_after,deleted,books_deleted,bytes_freed}`（回收过期临时缓存） |
 | 59 | GET | `/api/library/stats` | JWT | 否 | — | `{ok,collection,temp,total,disk}` |
 | 60 | GET | `/api/library/books` | JWT | 否 | `tier?,sort?,q?,cursor?,limit?` | `{ok,tier,sort,limit,items[],next_cursor}` |
-| 61 | POST | `/api/library/collect` | JWT | **是** | `book_url`（别名 `book_id`）`,source?` | `{ok,book_url,newly_collected,job_id,queued}` |
+| 60.1 | POST | `/api/library/status` | JWT | 否 | `book_urls`（别名 `book_ids`） | `{ok,items:{[book_url]:{tier,collected_at}}}` |
+| 61 | POST | `/api/library/collect` | JWT | **是** | `book_url`（别名 `book_id`）`,source?,name?,author?,cover_url?,intro?` | `{ok,book_url,newly_collected,job_id,queued}` |
 | 62 | POST | `/api/library/release` | JWT | **是** | `book_url`（别名 `book_id`） | `{ok,book_url,released,tier}` |
 | 63 | POST | `/api/library/delete` | JWT | **是** | `book_url`（别名 `book_id`） | `{ok,book_url,deleted_books,deleted_chapters,deleted_contents,bytes_freed}` |
 | 64 | POST | `/api/library/temp/clean` | JWT | **是** | — | `{ok,books,chapters,contents,bytes_freed,ttl_days}` |

@@ -349,3 +349,34 @@ async fn adopt_source_fills_only_missing_fields() {
     );
     assert_eq!(b.book_source_type, 2);
 }
+
+#[tokio::test]
+async fn seed_book_meta_fills_only_blanks() {
+    let p = pool().await;
+    ensure_book(&p, "b-seed").await.unwrap();
+    seed_book_meta(
+        &p,
+        "b-seed",
+        Some("  书名  "),
+        Some("作者"),
+        Some("https://img.example/c.jpg"),
+        Some("简介"),
+    )
+    .await
+    .unwrap();
+    let b = load_book(&p, "b-seed").await.unwrap().unwrap();
+    assert_eq!(b.name.as_deref(), Some("书名"));
+    assert_eq!(b.author.as_deref(), Some("作者"));
+    assert_eq!(b.cover_url.as_deref(), Some("https://img.example/c.jpg"));
+    assert_eq!(b.intro.as_deref(), Some("简介"));
+
+    // 已有值不被搜索结果覆盖；空串也不写入
+    seed_book_meta(&p, "b-seed", Some("别的书名"), Some(""), None, None)
+        .await
+        .unwrap();
+    let b = load_book(&p, "b-seed").await.unwrap().unwrap();
+    assert_eq!(b.name.as_deref(), Some("书名"));
+    assert_eq!(b.author.as_deref(), Some("作者"));
+    assert_eq!(b.cover_url.as_deref(), Some("https://img.example/c.jpg"));
+    assert_eq!(b.intro.as_deref(), Some("简介"));
+}

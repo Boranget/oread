@@ -1,6 +1,6 @@
 <script>
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
-  import { api, describeSourceError, describeFailure } from '../lib/api.js';
+  import { api, describeSourceError, describeFailure, getRole } from '../lib/api.js';
   import { navigate } from '../lib/router.js';
   import { loadHistory, rememberKey } from '../lib/searchHistory.js';
   import DiscoverHistory from '../lib/DiscoverHistory.svelte';
@@ -123,6 +123,58 @@
 
   // 书架状态（用于“已加入”标记）
   let shelfIds = new Set();
+
+  // 馆藏状态（用于搜索结果“入馆 / 已在馆藏”标记）；入馆只对管理员展示。
+  const isAdmin = getRole() === 'admin';
+  let collectedIds = new Set();
+  let collectingUrl = '';
+  let collectedSig = '';
+
+  // 结果变化时批量查一次馆藏状态，避免每张卡片单发请求。
+  $: if (isAdmin && results.length) refreshCollected(results);
+
+  async function refreshCollected(list) {
+    const urls = [...new Set(list.map((r) => r.book_url).filter(Boolean))];
+    const sig = urls.join('\n');
+    if (!urls.length || sig === collectedSig) return;
+    collectedSig = sig;
+    try {
+      const res = await api.libraryStatus(urls);
+      const next = new Set(collectedIds);
+      for (const [url, st] of Object.entries((res && res.items) || {})) {
+        if (st && st.tier === 'collection') next.add(url);
+      }
+      collectedIds = next;
+    } catch {
+      /* 馆藏状态查询失败不影响搜索 */
+    }
+  }
+
+  async function collect(r) {
+    if (!isAdmin || !r || collectingUrl) return;
+    if (!r.book_url) return;
+    const name = r.name || r.book_url;
+    if (!window.confirm(`将《${name}》加入馆藏，并排队下载整本？`)) return;
+    collectingUrl = r.book_url;
+    error = '';
+    notice = '';
+    try {
+      const res = await api.libraryCollect(r.book_url, r.origin || '', {
+        name: r.name,
+        author: r.author,
+        coverUrl: r.cover_url,
+        intro: r.intro,
+      });
+      collectedIds = new Set([...collectedIds, r.book_url]);
+      notice = res && res.queued
+        ? `《${name}》已入馆，后台整本下载已排队`
+        : `《${name}》已入馆；缺少书源记录，未能排队下载`;
+    } catch (e) {
+      error = describeFailure(e, '入馆');
+    } finally {
+      collectingUrl = '';
+    }
+  }
 
   // 已完成源 = 已结束 - 失败 - 未执行（两者也计入 finished）
   $: completedSources = Math.max(0, finishedSources - failedCount - skippedCount);
@@ -1005,6 +1057,9 @@
   retrying={retrying}
   retryNote={retryNote}
   shelfIds={shelfIds}
+  {isAdmin}
+  {collectedIds}
+  {collectingUrl}
   lastSearchKey={lastSearchKey}
   hasKey={!!key.trim()}
   loading={loading}
@@ -1018,6 +1073,7 @@
   on:loadMore={() => loadMore()}
   on:open={(e) => open(e.detail)}
   on:addShelf={(e) => addShelf(e.detail)}
+  on:collect={(e) => collect(e.detail)}
 />
 {/if}
 </div>

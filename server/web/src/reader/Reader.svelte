@@ -102,13 +102,19 @@
   // 分页 / 仿真翻页
   let viewW = 0;
   let viewH = 0;
+  // 窗口宽度用于判断是否跨页：viewW 会被桌面 780px 栏宽限制，不能用来判断宽屏。
+  let winW = typeof window !== 'undefined' ? window.innerWidth : 0;
   let pageCount = 1;
   let pageIndex = 0;
-  let flipDir = 0;
+  // 宽屏跨页：auto 在 >=1080px 时自动双页，on 强制双页，off 始终单页。
+  let spreadMode = ['auto', 'on', 'off'].includes(localStorage.getItem('oread_spread'))
+    ? localStorage.getItem('oread_spread')
+    : 'auto';
+  let turn = null;
 
   let scrollEl = null;
 
-  let flipTimer = null;
+  let turnTimer = null;
   let resizeTimer = null;
   let toastTimer = null;
   let reqId = 0;
@@ -194,6 +200,7 @@
   });
 
   onMount(() => {
+    winW = window.innerWidth;
     try {
       localStorage.setItem(`oread_lastread:${book.bookUrl}`, String(Date.now()));
     } catch {
@@ -218,7 +225,7 @@
   });
 
   onDestroy(() => {
-    clearTimeout(flipTimer);
+    clearTurn();
     clearTimeout(resizeTimer);
     clearTimeout(toastTimer);
     clearInterval(statsTimer);
@@ -371,6 +378,12 @@
   // 阅读模式由用户在阅读器内选择；墨水屏主题只改配色，不改布局与模式
   $: isPaged = readMode !== 'scroll';
   $: isFade = readMode === 'fade';
+  // 窄屏不跨页；auto 在宽屏自动开启，用户也可以强制开/关。
+  $: effSpread =
+    isPaged &&
+    winW >= 760 &&
+    (spreadMode === 'on' || (spreadMode === 'auto' && winW >= 1080));
+  $: pagedColW = effSpread ? Math.max(1, Math.floor(viewW / 2)) : viewW;
   $: effFont = font;
   $: effLine = lineHeight;
   $: displayTitle = convertZh(current?.title || chapters[currentPos]?.title || (info && info.name) || book.name || '', zhMode);
@@ -404,7 +417,7 @@
       : '可能是书源规则失效、源站返回占位页，或上一次抓取失败。可以重试本章，或先阅读其他章节。';
   $: dimOpacity = ((100 - brightness) / 100) * 0.82;
   $: contentStyle = isPaged && viewW > 0 && viewH > 0
-    ? `width:${viewW}px;height:${viewH}px;max-width:none;margin:0;padding:0;column-width:${viewW}px;column-gap:0;column-fill:auto;font-size:${effFont}px;line-height:${effLine};font-family:${FONT_STACKS[fontFamily]}`
+    ? `width:${viewW}px;height:${viewH}px;max-width:none;margin:0;padding:0;column-width:${pagedColW}px;column-gap:0;column-fill:auto;font-size:${effFont}px;line-height:${effLine};font-family:${FONT_STACKS[fontFamily]}`
     : `max-width:${widthCss(width)};font-size:${effFont}px;line-height:${effLine};font-family:${FONT_STACKS[fontFamily]}`;
   async function measurePages() {
     await tick();
@@ -414,7 +427,8 @@
     await tick();
     if (isPaged) {
       const w = Math.max(1, viewW);
-      pageCount = Math.max(1, Math.round(scrollEl.scrollWidth / w));
+      // 跨页时最后一屏可能只剩一栏，用 ceil 保留它；减 1px 吸收列宽取整误差。
+      pageCount = Math.max(1, Math.ceil((scrollEl.scrollWidth - 1) / w));
       pageIndex = clamp(Math.round(scrollEl.scrollLeft / w), 0, pageCount - 1);
     } else {
       pageCount = 1;
@@ -449,6 +463,7 @@
       pos = i;
     }
     if (!opts.initial) stats.flush();
+    clearTurn();
     const myReq = ++reqId;
     currentPos = pos;
     // 先渲染标题与加载态，正文接口返回后再填充：慢源（1–5s）下不再是整页空白。
@@ -629,6 +644,7 @@
     if (!MODES.includes(m) || m === readMode) return;
     const keep = restored ? progress.currentRatio() : 0;
     auto.stop();
+    clearTurn();
     readMode = m;
     localStorage.setItem('oread_read_mode', m);
     if (persist) queueSettingsSave();
@@ -636,13 +652,103 @@
     progress.applyRatio(keep);
   }
 
-  function triggerFlip(dir) {
-    flipDir = 0;
-    clearTimeout(flipTimer);
-    tick().then(() => {
-      flipDir = dir;
-      flipTimer = setTimeout(() => (flipDir = 0), 340);
-    });
+  // ---- 仿真翻页：把旧页（或翻入的新页）做成一层 3D 叶子，底下直接切到目标页 ----
+  function clearTurn() {
+    clearTimeout(turnTimer);
+    turnTimer = null;
+    turn = null;
+  }
+
+  function contentHtml() {
+    const el = scrollEl && scrollEl.querySelector('.rd-content');
+    return el ? el.outerHTML : '';
+  }
+
+  function startTurn(dir, oldLeft, newLeft) {
+    if (!isFade || !scrollEl || !viewW) return;
+    const html = contentHtml();
+    if (!html) return;
+    clearTurn();
+    const spread = effSpread;
+    const pageW = spread ? pagedColW : viewW;
+    // 桌面单页栏宽 780px 时会居中，翻页层必须跟着正文栏的左偏移，否则会横移。
+    const baseLeft = scrollEl.offsetLeft || 0;
+
+    // 跨页按“一张纸”翻：书脊在中间，纸张绕书脊旋转。
+    //  - 前进：旧右页绕左边缘翻到左半，背面是新左页；左半先垫旧左页。
+    //  - 后退：旧左页绕右边缘翻到右半，背面是新右页；右半先垫旧右页。
+    // 单页：前进让旧页翻出，后退让新页翻入并先垫旧页。
+    if (spread) {
+      if (dir > 0) {
+        turn = {
+          mode: 'out',
+          spread: true,
+          pageW,
+          baseLeft,
+          leafLeft: baseLeft + pageW,
+          html,
+          frontOffset: oldLeft + pageW,
+          backHtml: html,
+          backOffset: newLeft,
+          staticHtml: html,
+          staticOffset: oldLeft,
+          staticLeft: baseLeft,
+          staticW: pageW,
+        };
+      } else {
+        turn = {
+          mode: 'in',
+          spread: true,
+          pageW,
+          baseLeft,
+          leafLeft: baseLeft,
+          html,
+          frontOffset: oldLeft,
+          backHtml: html,
+          backOffset: newLeft + pageW,
+          staticHtml: html,
+          staticOffset: oldLeft + pageW,
+          staticLeft: baseLeft + pageW,
+          staticW: pageW,
+        };
+      }
+    } else if (dir > 0) {
+      turn = {
+        mode: 'out',
+        spread: false,
+        pageW,
+        baseLeft,
+        leafLeft: baseLeft,
+        html,
+        frontOffset: oldLeft,
+        backHtml: '',
+        backOffset: 0,
+        staticHtml: '',
+        staticOffset: 0,
+        staticLeft: baseLeft,
+        staticW: viewW,
+      };
+    } else {
+      turn = {
+        mode: 'in-single',
+        spread: false,
+        pageW,
+        baseLeft,
+        leafLeft: baseLeft,
+        html,
+        frontOffset: newLeft,
+        backHtml: '',
+        backOffset: 0,
+        staticHtml: html,
+        staticOffset: oldLeft,
+        staticLeft: baseLeft,
+        staticW: viewW,
+      };
+    }
+    turnTimer = setTimeout(() => {
+      turn = null;
+      turnTimer = null;
+    }, 700);
   }
 
   // ---- 翻页 ----
@@ -655,9 +761,15 @@
     pageIndex = target;
     suppressScroll = true;
 
-    scrollEl.scrollTo({ left: target * viewW, behavior: smooth ? 'smooth' : 'auto' });
+    const oldLeft = scrollEl.scrollLeft;
+    const newLeft = target * viewW;
+    // 先抓旧 DOM 再做滚动：仿真层需要旧页内容，滚过去之后就拿不到了。
+    if (isFade) startTurn(dir, oldLeft, newLeft);
+    scrollEl.scrollTo({
+      left: newLeft,
+      behavior: isFade ? 'auto' : smooth ? 'smooth' : 'auto',
+    });
     progress.recordRatio(ratio);
-    if (isFade) triggerFlip(dir);
     progress.cancelSnap();
     setTimeout(() => {
       suppressScroll = false;
@@ -711,6 +823,7 @@
   // ---- 排版调整：保持当前阅读比例不跳动 ----
   async function applyStyle(mutator) {
     const keep = progress.currentRatio();
+    clearTurn();
     mutator();
     await measurePages();
     progress.applyRatio(keep);
@@ -737,6 +850,12 @@
     if (!FONT_STACKS[f]) return;
     localStorage.setItem('oread_font_family', f);
     applyStyle(() => (fontFamily = f));
+  }
+  function setSpread(m) {
+    if (!['auto', 'on', 'off'].includes(m)) return;
+    clearTurn();
+    applyStyle(() => (spreadMode = m));
+    localStorage.setItem('oread_spread', m);
   }
   function setZh(m) {
     zhMode = m;
@@ -780,6 +899,8 @@
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(async () => {
       if (!scrollEl) return;
+      clearTurn();
+      winW = window.innerWidth;
       const keep = progress.currentRatio();
       await tick();
       await measurePages();
@@ -819,7 +940,10 @@
     {pageIndex}
     {pageCount}
     {contentStyle}
-    {flipDir}
+    {viewW}
+    {viewH}
+    spread={effSpread}
+    {turn}
     {displayTitle}
     {displayParas}
     {contentLoading}
@@ -864,6 +988,7 @@
   <ReaderSettings
     bind:show={showPanel}
     readMode={readMode}
+    spreadMode={spreadMode}
     effFont={effFont}
     effLine={effLine}
     fontFamily={fontFamily}
@@ -877,6 +1002,7 @@
     autoSpeed={autoSpeed}
     canEdit={isAdmin}
     on:mode={(e) => changeMode(e.detail)}
+    on:spread={(e) => setSpread(e.detail)}
     on:font-step={(e) => stepFont(e.detail)}
     on:line-step={(e) => stepLine(e.detail)}
     on:font-family={(e) => setFontFamily(e.detail)}

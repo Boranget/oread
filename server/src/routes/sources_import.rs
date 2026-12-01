@@ -67,8 +67,71 @@ pub async fn import(
     Query(pq): Query<ProbeQ>,
     Json(body): Json<Value>,
 ) -> AppResult<Json<serde_json::Value>> {
+    import_inner(s, u, pq, body).await
+}
+
+/// 从书源直链抓取 JSON 并走同一条批量导入流水线。
+///
+/// 直链只接受 http(s)，抓取仍复用书源请求层的逐跳 SSRF 校验；`probe=1` 时
+/// 会像文件导入一样对新源做体检，默认跳过体检，先快速落库。
+#[derive(Deserialize)]
+pub struct ImportUrlReq {
+    url: String,
+    #[serde(default)]
+    probe: Option<bool>,
+}
+
+pub async fn import_url(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Json(body): Json<ImportUrlReq>,
+) -> AppResult<Json<serde_json::Value>> {
     crate::auth::ensure_admin(&u)?;
-    let raw = body;
+    let url = body.url.trim().to_string();
+    let parsed =
+        url::Url::parse(&url).map_err(|_| AppError::BadRequest("书源直链不是合法 URL".into()))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(AppError::BadRequest("书源直链只支持 http(s)".into()));
+    }
+
+    let headers = std::collections::HashMap::new();
+    let resp = crate::req::fetch_page_for_source_timed(
+        &url,
+        &headers,
+        "source-import-url",
+        Some(std::time::Duration::from_secs(30)),
+    )
+    .await
+    .map_err(|e| AppError::BadRequest(format!("获取书源直链失败：{e}")))?;
+    if !(200..300).contains(&resp.status) {
+        return Err(AppError::BadRequest(format!(
+            "书源直链返回 HTTP {}",
+            resp.status
+        )));
+    }
+    let raw: Value = serde_json::from_str(&resp.body)
+        .map_err(|e| AppError::BadRequest(format!("直链内容不是合法书源 JSON：{e}")))?;
+
+    let pq = ProbeQ {
+        probe: Some(if body.probe.unwrap_or(false) {
+            "1".to_string()
+        } else {
+            "0".to_string()
+        }),
+        source: Some(url),
+        source_kind: Some("url".to_string()),
+        ..Default::default()
+    };
+    import_inner(s, u, pq, raw).await
+}
+
+async fn import_inner(
+    s: AppState,
+    u: AuthUser,
+    pq: ProbeQ,
+    raw: Value,
+) -> AppResult<Json<serde_json::Value>> {
+    crate::auth::ensure_admin(&u)?;
     let items: Vec<Value> = match raw.clone() {
         Value::Array(arr) => arr,
         single => vec![single],

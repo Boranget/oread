@@ -34,6 +34,8 @@
 
 ## 三、已完成（保留记录，避免重复设计）
 
+- **入馆入口与阅读器翻页**：在线搜索结果卡直接「入馆」（管理员，`POST /api/library/collect` 带种子元数据并排队整本下载），无需先产生临时缓存；临时缓存入口移到「在线书源 → 临时缓存」，馆藏维护只保留永久层。书源管理新增 JSON 直链导入（`POST /api/sources/import-url`，逐跳 SSRF 校验）。管理页移除「返回图书馆 / 去图书馆」。阅读器新增宽屏双页（`oread_spread` 自动/双页/单页）与 3D 仿真翻页（旧右页绕书脊翻出、背面接新左页，后退反向）。
+
 - **阅读器 / 书架功能减法**：移除阅读器「换源」（`ReaderSwitch.svelte`）、目录 VIP/付费角标与提示条；移除书架分组、自动刷新目录、新章节角标及对应批量操作；`api.js` 同步删除死接口封装，失败文案改为「联系管理员重新导入」。后端路由、handler、字段与测试已删；旧 SQLite 物理列不再引用，不做迁移。
 
 - **统一页面骨架与控件规范**：新增 `lib/PageHead.svelte`（返回行 + 标题行），所有二级页改用 `lib/BackLink.svelte` 文字返回；全局收敛 `.tabs / .subtabs / .seg / .page-stack / .section-head / .stat-* / .field*`，删除各页复制的 `.small`、`.ghost-link`、`.field*` 与局部 tabs/指标卡样式。`Admin`、`Users`、`CollectionAdmin`、`SystemHealth`、`Sources`、`ReplaceRules`、`Discover` 去掉嵌入时的重复页头；馆藏维护的档位切换改为 `.subtabs`，统计区间 `.seg` 不再折行；移动端页头、tabs、指标卡与用户行统一断点规则。

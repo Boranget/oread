@@ -21,6 +21,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/sources", get(list).post(upsert))
         .route("/api/sources/import", post(import))
+        .route("/api/sources/import-url", post(import_url))
         .route("/api/sources/enabled", post(set_enabled))
         .route("/api/sources/export", get(export_all))
         .route("/api/sources/check-updates", post(check_updates))
@@ -84,7 +85,7 @@ pub use sources_health::{
     health_check, health_reset, health_summary, prune, quarantine_sources, HealthCheckQ,
     HealthSummaryQ, PruneQ, PruneReq, QuarantineReq, ResetReq,
 };
-pub use sources_import::{import, upsert};
+pub use sources_import::{import, import_url, upsert, ImportUrlReq};
 pub use sources_probe::ProbeQ;
 pub use sources_sync::{check_updates, SourceUpdateItem};
 

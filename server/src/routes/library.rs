@@ -33,6 +33,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/library/books", get(books))
         .route("/api/library/book/meta", get(book_meta).post(set_book_meta))
         .route("/api/library/comic/estimate", post(comic_estimate))
+        .route("/api/library/status", post(book_statuses))
         .route("/api/library/collect", post(collect))
         .route("/api/library/release", post(release))
         .route("/api/library/delete", post(delete))
@@ -739,6 +740,12 @@ pub struct BookReq {
     pub book_url: String,
     /// 可选书源；缺省用馆藏书目里记录的 origin
     pub source: Option<String>,
+    /// 搜索结果带过来的种子元数据：只补空字段，避免入馆后列表只剩 URL
+    pub name: Option<String>,
+    pub author: Option<String>,
+    #[serde(default, alias = "cover")]
+    pub cover_url: Option<String>,
+    pub intro: Option<String>,
 }
 
 /// 体积预检结果缓存：30 分钟，键含 uid（登录态书源预检用的凭证按账号不同）。
@@ -993,6 +1000,40 @@ async fn estimate_chapters(
     Ok(non_volume)
 }
 
+#[derive(Deserialize)]
+pub struct StatusReq {
+    #[serde(default, alias = "book_ids")]
+    book_urls: Vec<String>,
+}
+
+/// 批量查询书籍的馆藏状态：搜索结果只显示“已在馆藏 / 入馆”，不拉整页列表。
+/// 一次最多 200 个 URL，未落库的书籍不出现在 `items` 里。
+async fn book_statuses(
+    State(s): State<AppState>,
+    _u: AuthUser,
+    Json(req): Json<StatusReq>,
+) -> AppResult<Json<serde_json::Value>> {
+    let mut items = serde_json::Map::new();
+    for url in req.book_urls.iter().take(200) {
+        let url = url.trim();
+        if url.is_empty() {
+            continue;
+        }
+        let row: Option<(String, Option<i64>)> =
+            sqlx::query_as("SELECT tier, collected_at FROM library_books WHERE book_url = ?1")
+                .bind(url)
+                .fetch_optional(&s.library)
+                .await?;
+        if let Some((tier, collected_at)) = row {
+            items.insert(
+                url.to_string(),
+                json!({ "tier": tier, "collected_at": collected_at }),
+            );
+        }
+    }
+    Ok(Json(json!({ "ok": true, "items": items })))
+}
+
 /// 入馆：置为永久保存，并排一张后台整本下载任务。仅管理员。
 async fn collect(
     State(s): State<AppState>,
@@ -1005,6 +1046,16 @@ async fn collect(
         return Err(AppError::BadRequest("book_url 不能为空".into()));
     }
     let created = library::collect(&s.library, &book_url).await?;
+    // 在线搜索直接入馆时，书目行还是空的；先把搜索结果里的元数据补进去。
+    library::seed_book_meta(
+        &s.library,
+        &book_url,
+        q.name.as_deref(),
+        q.author.as_deref(),
+        q.cover_url.as_deref(),
+        q.intro.as_deref(),
+    )
+    .await?;
     // 目录即书：整目录搬进 collection/。搬不动（Windows 占用等）就留标记，
     // 后台维护循环重试；DB 已是 collection，读路径不受影响。
     if let Err(e) = s.store().promote(&book_url).await {

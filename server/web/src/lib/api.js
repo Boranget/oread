@@ -336,6 +336,9 @@ export const api = {
   sourceDetail: (url) => request('GET', `/sources/detail?url=${encodeURIComponent(url)}`),
   saveSource: (s) => request('POST', '/sources', s),
   importSources: (list) => request('POST', '/sources/import', list),
+  // 从书源 JSON 直链导入：后端抓取后走同一条导入流水线
+  importSourcesFromUrl: (url, opts = {}) =>
+    request('POST', '/sources/import-url', { url, probe: !!opts.probe }, { timeout: 120000 }),
   exportSources: (tier = 'all') => request('GET', `/sources/export?tier=${encodeURIComponent(tier)}`),
   deleteSource: (url) => request('DELETE', `/sources/delete?url=${encodeURIComponent(url)}`),
   setSourcesEnabled: (urls, enabled) =>
@@ -631,9 +634,20 @@ export const api = {
       book_url: bookUrl,
       ...(source ? { source } : {}),
     }),
-  // 入馆（管理员）：置为永久保存并排队后台整本下载
-  libraryCollect: (bookUrl, source = '') =>
-    request('POST', '/library/collect', { book_url: bookUrl, ...(source ? { source } : {}) }),
+  // 批量查询馆藏状态：返回 { items: { [book_url]: { tier, collected_at } } }
+  libraryStatus: (bookUrls) =>
+    request('POST', '/library/status', { book_urls: Array.isArray(bookUrls) ? bookUrls : [bookUrls] }),
+  // 入馆（管理员）：置为永久保存并排队后台整本下载；
+  // seed 可带书名/作者/封面/简介，后端只补空字段。
+  libraryCollect: (bookUrl, source = '', seed = {}) =>
+    request('POST', '/library/collect', {
+      book_url: bookUrl,
+      ...(source ? { source } : {}),
+      name: seed.name,
+      author: seed.author,
+      cover_url: seed.coverUrl,
+      intro: seed.intro,
+    }),
   // 移出馆藏（管理员）：降级为临时缓存
   libraryRelease: (bookUrl) => request('POST', '/library/release', { book_url: bookUrl }),
   // 整本删除（管理员）：馆藏需先移出

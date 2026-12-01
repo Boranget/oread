@@ -31,6 +31,9 @@
   export let searchDone = false;
   export let sourcesReady = false;
   export let searchableCount = 0;
+  export let isAdmin = false;
+  export let collectedIds = new Set();
+  export let collectingUrl = '';
   export let requestedScope = 'all';
   export let searchCoverage = 'expanded';
   export let failedCount = 0;
@@ -249,6 +252,15 @@
         <div class="row card-actions">
           <button style="flex:1" on:click={() => dispatch('open', r)}>阅读</button>
           <button class="ghost" disabled={shelfIds.has(r.book_url)} on:click={() => dispatch('addShelf', r)}>{shelfIds.has(r.book_url) ? '已加入' : '加入书架'}</button>
+          {#if isAdmin}
+            <button
+              class="ghost collect-btn"
+              disabled={collectedIds.has(r.book_url) || collectingUrl === r.book_url}
+              on:click={() => dispatch('collect', r)}
+            >
+              {collectedIds.has(r.book_url) ? '已在馆藏' : collectingUrl === r.book_url ? '入馆中…' : '入馆'}
+            </button>
+          {/if}
         </div>
       </div>
     {/each}
@@ -339,6 +351,7 @@
   .card.book { display: flex; flex-direction: column; gap: 4px; height: 100%; }
   .card.book .author { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .latest { min-height: 1.45em; }
-  .card-actions { margin-top: auto; padding-top: 8px; align-items: stretch; }
+  .card-actions { margin-top: auto; padding-top: 8px; align-items: stretch; flex-wrap: wrap; }
   .card-actions > button { min-height: 32px; padding: 6px 10px; font-size: 12px; }
+  .card-actions .collect-btn { font-weight: 600; }
 </style>

@@ -7,11 +7,13 @@
   // 入馆 / 移出 / 删除 / 回收临时缓存都要管理员；浏览与占用所有登录账号可读。
   const isAdmin = getRole() === 'admin';
 
+  // 永久馆藏与临时缓存分属两个入口：馆藏维护只管永久层，
+  // 在线书源下的「临时缓存」复用本组件，只显示 temp。
+  export let initialTier = 'collection';
   const TIERS = [
     { id: 'collection', label: '馆藏' },
     { id: 'temp', label: '临时缓存' },
-    { id: 'all', label: '全部' },
-  ];
+  ].filter((t) => t.id === (initialTier === 'temp' ? 'temp' : 'collection'));
   const SORTS = [
     { id: 'title', label: '书名' },
     { id: 'author', label: '作者' },
@@ -25,7 +27,7 @@
     cancelled: '已取消',
   };
 
-  let tier = 'collection';
+  let tier = initialTier === 'temp' ? 'temp' : 'collection';
   let sort = 'title';
   let q = '';
   let stats = null;
@@ -418,7 +420,11 @@
   <p class="loading">加载中…</p>
 {:else if items.length === 0}
   <div class="empty">
-    {tier === 'collection' ? '馆藏还是空的。去「本地导入」上传 EPUB / CBZ，或把临时缓存转为馆藏。' : '没有符合条件的书。'}
+    {#if tier === 'collection'}
+      馆藏还是空的。去「本地导入」上传 EPUB / CBZ，或在线搜索时直接点「入馆」。
+    {:else}
+      还没有临时缓存。在线阅读或搜索打开一本书后，内容会先缓存在这里；也可以直接点「入馆」转为永久馆藏。
+    {/if}
   </div>
 {:else}
   <div class="lib-list">

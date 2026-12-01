@@ -189,6 +189,10 @@ html[data-vp='lg'] .rd-scroll.mode-paged {
   margin-left: auto;
   margin-right: auto;
 }
+/* 宽屏跨页：两栏各约 780px，桌面最大 1560px；仍居中留白 */
+html[data-vp='lg'] .rd-scroll.mode-paged.spread-mode {
+  max-width: 1560px;
+}
 html[data-vp='lg'] .grid.auto {
   grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
 }

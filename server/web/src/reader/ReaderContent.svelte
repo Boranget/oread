@@ -11,7 +11,10 @@
   export let pageIndex = 0;
   export let pageCount = 1;
   export let contentStyle = '';
-  export let flipDir = 0;
+  export let viewW = 0;
+  export let viewH = 0;
+  export let spread = false;
+  export let turn = null;
   export let displayTitle = '';
   export let displayParas = [];
   export let contentLoading = false;
@@ -72,9 +75,11 @@
   });
 </script>
 
+  <div class="rd-viewport">
   <div
     class="rd-scroll"
     class:mode-paged={isPaged}
+    class:spread-mode={spread && isPaged}
     bind:this={scrollEl}
     on:scroll={onScroll}
     on:click={onReaderClick}
@@ -99,8 +104,7 @@
       <div
         class="rd-content"
         class:paged={isPaged}
-        class:flip-next={flipDir === 1}
-        class:flip-prev={flipDir === -1}
+        class:spread
         style={contentStyle}
       >
         <div class="rd-meta">
@@ -216,6 +220,49 @@
     {/if}
   </div>
 
+  {#if spread && isPaged}
+    <div class="rd-gutter" aria-hidden="true"></div>
+  {/if}
+
+  {#if turn}
+    <div class="rd-turn" aria-hidden="true">
+      {#if turn.staticHtml}
+        <div class="rd-turn-static" style={`left:${turn.staticLeft || 0}px;width:${turn.staticW}px;`}>
+          <div
+            class="rd-turn-inner"
+            style={`width:${viewW}px;height:${viewH}px;transform:translateX(-${turn.staticOffset}px)`}
+          >
+            {@html turn.staticHtml}
+          </div>
+        </div>
+      {/if}
+      <div
+        class="rd-turn-leaf {turn.mode}"
+        style={`left:${turn.leafLeft || 0}px;width:${turn.pageW}px;height:${viewH}px;`}
+      >
+        <div class="rd-turn-face front">
+          <div
+            class="rd-turn-inner"
+            style={`width:${viewW}px;height:${viewH}px;transform:translateX(-${turn.frontOffset}px)`}
+          >
+            {@html turn.html}
+          </div>
+        </div>
+        <div class="rd-turn-face back">
+          {#if turn.backHtml}
+            <div
+              class="rd-turn-inner"
+              style={`width:${viewW}px;height:${viewH}px;transform:translateX(-${turn.backOffset}px)`}
+            >
+              {@html turn.backHtml}
+            </div>
+          {/if}
+        </div>
+      </div>
+    </div>
+  {/if}
+  </div>
+
   <div class="dim-layer" style={`opacity:${dimOpacity}`}></div>
 
   {#if isPaged && controlsVisible}
@@ -249,8 +296,15 @@
   .rd-btn:hover { background: var(--rd-border); }
   .rd-btn.solid { background: var(--rd-accent); color: #fff; border-color: var(--rd-accent); }
   .rd-btn:disabled { opacity: 0.4; }
+  .rd-viewport {
+    flex: 1;
+    min-height: 0;
+    position: relative;
+    display: flex;
+  }
   .rd-scroll {
     flex: 1;
+    min-width: 0;
     overflow-y: auto;
     overflow-x: hidden;
     -webkit-overflow-scrolling: touch;
@@ -286,15 +340,95 @@
   }
   .rd-content.paged .rd-meta { padding-top: 18px; }
   .rd-content.paged .rd-navrow { margin-bottom: 18px; }
-  .flip-next { animation: rdFlipNext 0.32s ease; }
-  .flip-prev { animation: rdFlipPrev 0.32s ease; }
-  @keyframes rdFlipNext {
-    0% { opacity: 0.4; transform: perspective(1100px) rotateY(7deg) translateX(16px); }
-    100% { opacity: 1; transform: none; }
+  /* 跨页中线：只画一条淡线，不改变列宽 */
+  .rd-gutter {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 50%;
+    width: 1px;
+    background: var(--rd-border);
+    opacity: 0.7;
+    pointer-events: none;
+    z-index: 3;
   }
-  @keyframes rdFlipPrev {
-    0% { opacity: 0.4; transform: perspective(1100px) rotateY(-7deg) translateX(-16px); }
-    100% { opacity: 1; transform: none; }
+  /* 仿真翻页层：固定在阅读视口上，内容由旧页 DOM 克隆而来 */
+  .rd-turn {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 6;
+    overflow: hidden;
+    pointer-events: none;
+    perspective: 2400px;
+    perspective-origin: 50% 50%;
+  }
+  .rd-turn-static,
+  .rd-turn-leaf {
+    position: absolute;
+    top: 0;
+    background: var(--rd-bg);
+  }
+  .rd-turn-static { left: 0; overflow: hidden; }
+  .rd-turn-inner {
+    position: absolute;
+    top: 0;
+    left: 0;
+    background: var(--rd-bg);
+  }
+  .rd-turn-leaf {
+    transform-style: preserve-3d;
+    will-change: transform;
+  }
+  .rd-turn-face {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    background: var(--rd-bg);
+    backface-visibility: hidden;
+    -webkit-backface-visibility: hidden;
+  }
+  .rd-turn-face.back { transform: rotateY(180deg); }
+  .rd-turn-face::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(to right, rgba(0, 0, 0, 0.22), rgba(0, 0, 0, 0) 14%, rgba(0, 0, 0, 0) 84%, rgba(0, 0, 0, 0.12));
+    pointer-events: none;
+  }
+  .rd-turn-leaf.out {
+    transform-origin: left center;
+    box-shadow: 6px 0 22px rgba(0, 0, 0, 0.18);
+    animation: rdTurnOut 620ms cubic-bezier(0.25, 0.55, 0.3, 1) forwards;
+  }
+  .rd-turn-leaf.in {
+    transform-origin: right center;
+    box-shadow: -6px 0 22px rgba(0, 0, 0, 0.18);
+    animation: rdTurnIn 620ms cubic-bezier(0.25, 0.55, 0.3, 1) forwards;
+  }
+  .rd-turn-leaf.in-single {
+    transform-origin: left center;
+    box-shadow: 6px 0 22px rgba(0, 0, 0, 0.18);
+    animation: rdTurnInSingle 620ms cubic-bezier(0.25, 0.55, 0.3, 1) forwards;
+  }
+  @keyframes rdTurnOut {
+    0% { transform: rotateY(0deg); }
+    100% { transform: rotateY(-180deg); }
+  }
+  @keyframes rdTurnIn {
+    0% { transform: rotateY(0deg); }
+    100% { transform: rotateY(180deg); }
+  }
+  @keyframes rdTurnInSingle {
+    0% { transform: rotateY(-180deg); }
+    100% { transform: rotateY(0deg); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .rd-turn-leaf.out,
+    .rd-turn-leaf.in,
+    .rd-turn-leaf.in-single { animation-duration: 1ms; }
   }
   .rd-meta {
     font-size: 12px;

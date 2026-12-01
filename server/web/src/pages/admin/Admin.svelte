@@ -80,7 +80,7 @@
   }
 </script>
 
-<PageHead backTo="/library" backLabel="图书馆" title="管理">
+<PageHead title="管理">
   <svelte:fragment slot="actions">
     {#if tab === 'overview'}
       <button class="ghost" on:click={loadOverview} disabled={overviewLoading}>{overviewLoading ? '读取中…' : '刷新'}</button>
@@ -114,7 +114,7 @@
           <span class="stat-num">{stats ? stats.collection.books : '—'} 本</span>
           <span class="stat-note">{stats ? `${stats.collection.chapters} 章 · ${fmtBytes(stats.collection.bytes)}` : ''}</span>
         </a>
-        <a class="card stat-card" href={href('/acquire?tab=collection')}>
+        <a class="card stat-card" href={href('/acquire?tab=online&sub=temp')}>
           <span class="stat-label">临时缓存</span>
           <span class="stat-num">{stats ? stats.temp.books : '—'} 本</span>
           <span class="stat-note">{stats ? `${fmtBytes(stats.temp.bytes)} · ${stats.temp.ttl_days} 天回收` : ''}</span>
@@ -135,9 +135,6 @@
         <div class="card">
           <div class="section-head">
             <h3>我的阅读</h3>
-            <div class="page-actions">
-              <a class="ghost-link" href={href('/library')}>去图书馆</a>
-            </div>
           </div>
           <div class="stat-grid">
             <a class="card stat-card compact flat" href={href('/shelf?status=reading')}><b class="stat-num">{home.stats.reading}</b><span class="stat-label">在读</span></a>

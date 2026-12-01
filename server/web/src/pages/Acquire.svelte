@@ -20,6 +20,7 @@
   const ONLINE_TABS = [
     { id: 'discover', label: '发现搜书' },
     { id: 'sources', label: '书源管理' },
+    { id: 'temp', label: '临时缓存' },
     { id: 'replace', label: '正文替换' },
   ];
 
@@ -27,6 +28,7 @@
     collection: () => import('./admin/CollectionAdmin.svelte'),
     discover: () => import('./Discover.svelte'),
     sources: () => import('./Sources.svelte'),
+    temp: () => import('./admin/TempCache.svelte'),
     replace: () => import('./ReplaceRules.svelte'),
   };
 
@@ -163,20 +165,20 @@
       <button class="card entry-card" on:click={() => navigate(buildPath('/acquire', { tab: 'online' }))}>
         <span class="entry-kicker">在线书源</span>
         <b>发现、搜索与书源规则</b>
-        <span class="muted tiny-note">搜索在线书源、按链接打开，或维护书源与正文替换规则。</span>
+        <span class="muted tiny-note">搜索在线书源、按链接打开、维护书源与正文替换规则；临时缓存与入馆也在这一栏。</span>
         <span class="entry-go">打开在线书源 →</span>
       </button>
       <button class="card entry-card" on:click={() => setTab('collection')}>
         <span class="entry-kicker">馆藏</span>
         <b>维护已入馆的书</b>
-        <span class="muted tiny-note">查看占用与下载进度、编辑元数据、把临时缓存转为永久馆藏。</span>
+        <span class="muted tiny-note">查看永久馆藏的占用与下载进度、编辑元数据；在线阅读产生的临时缓存已移到「在线书源 → 临时缓存」。</span>
         <span class="entry-go">打开馆藏维护 →</span>
       </button>
     </div>
 
     <div class="card acquire-note">
       <b>入馆规则</b>
-      <p class="muted tiny-note">永久入馆只允许管理员操作。在线书源先产生临时缓存，确认内容完整后再转为馆藏；本地 EPUB / CBZ 直接进入永久馆藏。</p>
+      <p class="muted tiny-note">永久入馆只允许管理员操作。在线搜索时可以直接点「入馆」并排队下载整本；此前打开过的书会先落在临时缓存，也可以在「在线书源 → 临时缓存」里补入馆。本地 EPUB / CBZ 直接进入永久馆藏。</p>
     </div>
   {:else if tab === 'local'}
     <LocalImport on:imported={onImported} />

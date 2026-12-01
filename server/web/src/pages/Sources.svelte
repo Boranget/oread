@@ -28,6 +28,35 @@
   let selected = new Set();
   let fileInput = null;
 
+  // 书源 JSON 直链：后端抓取后走与文件导入相同的流水线
+  let sourceUrl = '';
+  let importingUrl = false;
+
+  async function importFromUrl() {
+    const url = sourceUrl.trim();
+    if (!url) return;
+    error = '';
+    notice = '';
+    importingUrl = true;
+    busy = '正在从直链获取书源…';
+    try {
+      const res = await api.importSourcesFromUrl(url);
+      sourceUrl = '';
+      await load();
+      if (res && res.count !== undefined) {
+        notice = `直链导入完成：共 ${res.count} 个，新增 ${res.inserted ?? 0}，更新 ${res.updated ?? 0}` +
+          (res.unchanged ? `，未变化 ${res.unchanged}` : '');
+      } else {
+        notice = '直链导入完成';
+      }
+    } catch (e) {
+      error = '直链导入失败：' + e.message;
+    } finally {
+      importingUrl = false;
+      busy = '';
+    }
+  }
+
   // 详情
   let detailOpen = false;
   let detailLoading = false;
@@ -467,6 +496,18 @@
     <button class="ghost" on:click={openUpdateChecker} disabled={!!busy}>检查更新</button>
     <input class="file-input" type="file" accept=".json,application/json" bind:this={fileInput} on:change={importFromFile} />
   </div>
+  <div class="toolbar">
+    <input
+      class="grow wide"
+      placeholder="粘贴书源 JSON 直链（单条书源或合集）"
+      bind:value={sourceUrl}
+      on:keydown={(e) => e.key === 'Enter' && importFromUrl()}
+      disabled={importingUrl}
+    />
+    <button class="ghost" on:click={importFromUrl} disabled={importingUrl || !sourceUrl.trim()}>
+      {importingUrl ? '获取中…' : '从直链导入'}
+    </button>
+  </div>
 {/if}
 
 <div class="toolbar">
@@ -527,7 +568,7 @@
 {#if loading}
   <p class="loading">加载中…</p>
 {:else if sources.length === 0}
-  <div class="empty">{isAdmin ? '还没有书源，点击「导入 JSON」或「新建」开始。' : '管理员还没有导入书源，导入后这里会显示列表。'}</div>
+  <div class="empty">{isAdmin ? '还没有书源，可以「导入 JSON」、粘贴直链导入，或「新建」。' : '管理员还没有导入书源，导入后这里会显示列表。'}</div>
 {:else if filtered.length === 0}
   <div class="empty">没有符合筛选条件的书源。</div>
 {:else}

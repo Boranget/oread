@@ -582,6 +582,34 @@ async fn cancel_jobs_for_book_tx(
 // 馆藏状态
 // ---------------------------------------------------------------------------
 
+/// 用搜索结果里的书名/作者/简介/封面补齐空字段。只填空，不覆盖已有元数据。
+pub async fn seed_book_meta(
+    pool: &SqlitePool,
+    book_url: &str,
+    name: Option<&str>,
+    author: Option<&str>,
+    cover_url: Option<&str>,
+    intro: Option<&str>,
+) -> anyhow::Result<()> {
+    ensure_book(pool, book_url).await?;
+    sqlx::query(
+        "UPDATE library_books SET \
+           name = COALESCE(NULLIF(TRIM(name), ''), ?2), \
+           author = COALESCE(NULLIF(TRIM(author), ''), ?3), \
+           cover_url = COALESCE(NULLIF(TRIM(cover_url), ''), ?4), \
+           intro = COALESCE(NULLIF(TRIM(intro), ''), ?5) \
+         WHERE book_url = ?1",
+    )
+    .bind(book_url)
+    .bind(name.and_then(non_empty))
+    .bind(author.and_then(non_empty))
+    .bind(cover_url.and_then(non_empty))
+    .bind(intro.and_then(non_empty))
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 /// 入馆：置为 `collection` 并记录入馆时间。返回是否为新入馆（幂等）。
 pub async fn collect(pool: &SqlitePool, book_url: &str) -> anyhow::Result<bool> {
     ensure_book(pool, book_url).await?;

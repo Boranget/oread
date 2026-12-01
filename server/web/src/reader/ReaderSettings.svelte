@@ -5,6 +5,7 @@
 
   export let show = false;
   export let readMode = 'scroll';
+  export let spreadMode = 'auto';
   export let effFont = 18;
   export let effLine = 1.75;
   export let fontFamily = 'serif';
@@ -23,6 +24,7 @@
   const MODES = ['scroll', 'paged', 'fade'];
   const themeName = { light: '浅色', dark: '深色', sepia: '护眼', eink: '墨水屏' };
   const modeName = { scroll: '滚动', paged: '翻页', fade: '仿真' };
+  const spreadName = { auto: '自动', on: '双页', off: '单页' };
 
   function close() {
     show = false;
@@ -45,6 +47,17 @@
           {/each}
         </div>
       </div>
+
+      {#if isPaged}
+        <div class="panel-row">
+          <span>跨页</span>
+          <div class="seg small">
+            {#each ['auto', 'on', 'off'] as m}
+              <button class:on={spreadMode === m} on:click={() => dispatch('spread', m)}>{spreadName[m]}</button>
+            {/each}
+          </div>
+        </div>
+      {/if}
 
       <div class="panel-row">
         <span>字号</span>
@@ -165,7 +178,8 @@
 
       <p class="rd-muted small-note">
         左 1/3 上一页，右 1/3 下一页，中间显隐控制栏；上下滑到边界快速切章；长按正文可选中复制。
-        字号/行距/配色/模式/页宽/字体族保存到账号设置，本机保留一份用于离线兜底；亮度、字形、速度仅存本机。
+        双页在宽屏（≥1080px）自动开启，也可以强制单页/双页；仿真模式会做 3D 翻页动画。
+        字号/行距/配色/模式/页宽/字体族保存到账号设置，本机保留一份用于离线兜底；亮度、字形、速度、跨页仅存本机。
       </p>
       <p class="rd-muted small-note desk-only">
         快捷键 <kbd>←</kbd> <kbd>→</kbd> 翻页，<kbd>↑</kbd> <kbd>↓</kbd> 滚动，<kbd>空格</kbd> 暂停/开始自动滚动，<kbd>Esc</kbd> 收起面板。
