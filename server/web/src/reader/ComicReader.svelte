@@ -31,11 +31,25 @@
   // 阅读模式：单页 / 连续滚动；缩放用 CSS 宽度（不用 transform，兼容老内核）
   let viewMode = 'page';
   let zoom = 1;
+  // 单页看图方式：contain=整图、width=适宽（默认，等同旧行为）、free=手动缩放。
+  let fitMode = 'width';
+  // free 模式的缩放以“原图像素”为 100%，和连续模式按栏宽缩放分开，避免语义混淆。
+  let freeZoom = 1;
+  let freeZoomUserSet = false;
   let stageEl = null;
+  let stageW = 0;
+  let stageH = 0;
+  let loadedNaturalW = 0;
   let scrollRaf = 0;
   // 连续模式的图片状态：src → { status, objectUrl, error }
   let pageState = {};
   const MODE_KEY = 'boran_comic_mode';
+  const FIT_KEY = 'boran_comic_fit';
+  const FIT_OPTIONS = [
+    { id: 'contain', label: '整图', title: '完整显示整张图片，不裁切；小图不放大' },
+    { id: 'width', label: '适宽', title: '按视口宽度铺满，小图会被放大（当前默认，可上下滚动）' },
+    { id: 'free', label: '缩放', title: '手动缩放：100% = 原图像素，可调 5%–800%' },
+  ];
   // 已下载图片的 objectURL 缓存（单页模式最多 6 张，超出按插入顺序回收，控制内存）
   const blobCache = new Map();
 
@@ -51,6 +65,38 @@
   $: pageText = images.length ? `第 ${imgIndex + 1}/${images.length} 张` : '—';
   $: noPrevChapter = currentPos < 0 || nextReadable(currentPos, -1) < 0;
   $: noNextChapter = currentPos < 0 || nextReadable(currentPos, 1) < 0;
+
+  // 单页模式的几何：整图按 stage 可视区（扣掉顶部栏）算，缩放以原图为 100%。
+  $: headerNaturalW = currentImg ? Number(currentImg.width) || 0 : 0;
+  $: imgNaturalW = headerNaturalW || loadedNaturalW;
+  $: containH = stageH > 36 ? stageH - 36 : 0;
+  $: containBoxStyle = containH > 0 ? `height:${containH}px;` : 'height:100%;';
+  $: containStyle =
+    containH > 0
+      ? `max-width:${Math.max(1, stageW)}px;max-height:${containH}px;`
+      : 'max-width:100%;max-height:100%;';
+  $: freeBaseW = imgNaturalW > 0 ? imgNaturalW : stageW;
+  $: pageImgStyle =
+    fitMode === 'free'
+      ? freeBaseW > 0
+        ? `width:${Math.round(freeBaseW * freeZoom)}px;max-width:none;height:auto;`
+        : `width:${Math.round(freeZoom * 100)}%;max-width:none;height:auto;`
+      : '';
+  $: showFit =
+    viewMode === 'page' && images.length > 0 && !tocLoading && !chapterLoading && !chapterError;
+  $: showZoom =
+    images.length > 0 &&
+    !tocLoading &&
+    !chapterLoading &&
+    !chapterError &&
+    (viewMode === 'scroll' || fitMode === 'free');
+  $: zoomLabel =
+    viewMode === 'page' && fitMode === 'free'
+      ? `${Math.round(freeZoom * 100)}%`
+      : `${Math.round(zoom * 100)}%`;
+  $: zoomMinusDisabled =
+    viewMode === 'page' && fitMode === 'free' ? freeZoom <= 0.05 : zoom <= 1;
+  $: zoomPlusDisabled = viewMode === 'page' && fitMode === 'free' ? freeZoom >= 8 : zoom >= 3;
 
   const CODE_MSG = {
     upstream_not_found: '源站 404：这张图不存在或已失效',
@@ -77,6 +123,17 @@
 
   // ---------- 连续滚动 / 缩放 ----------
 
+  function measureStage() {
+    if (!stageEl) return;
+    stageW = stageEl.clientWidth || 0;
+    stageH = stageEl.clientHeight || 0;
+  }
+
+  function onResize() {
+    measureStage();
+    if (viewMode === 'page' && fitMode === 'free' && !freeZoomUserSet) fitFreeToWidth();
+  }
+
   function setViewMode(mode) {
     if (mode === viewMode) return;
     viewMode = mode;
@@ -85,12 +142,21 @@
     } catch {
       /* 隐私模式忽略 */
     }
-    if (mode === 'scroll') {
-      tick().then(() => {
+    if (mode === 'page' && fitMode !== 'free') zoom = 1;
+    tick().then(() => {
+      measureStage();
+      if (mode === 'scroll') {
         ensureWindow(imgIndex);
         scrollToPage(imgIndex);
-      });
-    } else if (images.length) {
+      } else {
+        if (stageEl) {
+          stageEl.scrollTop = 0;
+          stageEl.scrollLeft = 0;
+        }
+        if (fitMode === 'free' && !freeZoomUserSet) fitFreeToWidth();
+      }
+    });
+    if (mode === 'page' && images.length) {
       // 单页模式复用连续模式已下载的当前页，避免重复回源。
       const src = images[imgIndex] && images[imgIndex].url;
       const rec = src && pageState[src];
@@ -105,8 +171,72 @@
     }
   }
 
-  function zoomBy(delta) {
-    zoom = clamp(Math.round((zoom + delta) * 2) / 2, 1, 3);
+  function setFitMode(mode) {
+    if (!FIT_OPTIONS.some((o) => o.id === mode) || mode === fitMode) return;
+    fitMode = mode;
+    try {
+      localStorage.setItem(FIT_KEY, mode);
+    } catch {
+      /* 隐私模式忽略 */
+    }
+    if (mode !== 'free') {
+      zoom = 1;
+    } else {
+      freeZoom = 1;
+      freeZoomUserSet = false;
+    }
+    tick().then(() => {
+      measureStage();
+      if (stageEl) {
+        stageEl.scrollTop = 0;
+        stageEl.scrollLeft = 0;
+      }
+      if (mode === 'free') fitFreeToWidth();
+    });
+  }
+
+  // free 模式进入时先按“适宽”比例显示，但百分比始终相对原图（100% = 原始像素）。
+  // 第一次用未出现滚动条时的宽度算，若图片高于视口会出现纵向滚动条、可用宽度变窄，
+  // 再按窄后的 clientWidth 校正一次，避免差十几像素导致横向滚动。
+  let fitToken = 0;
+  async function fitFreeToWidth(naturalW) {
+    const measured = Number(naturalW) || 0;
+    const base = measured > 0 ? measured : imgNaturalW > 0 ? imgNaturalW : stageW;
+    if (!(base > 0) || !stageEl) return;
+    const token = ++fitToken;
+    const apply = (avail) => {
+      if (!(avail > 0)) return;
+      freeZoom = clamp(Math.floor((avail / base) * 10000) / 10000, 0.05, 8);
+    };
+    apply(stageEl.clientWidth || stageW);
+    await tick();
+    if (token !== fitToken || !stageEl || freeZoomUserSet) return;
+    const img = stageEl.querySelector('.cm-img');
+    if (!img) return;
+    const avail = stageEl.clientWidth;
+    if (img.getBoundingClientRect().width > avail + 1) apply(avail);
+  }
+
+  function zoomBy(dir) {
+    if (viewMode === 'page' && fitMode === 'free') {
+      freeZoom = clamp(Math.round((freeZoom + dir * 0.1) * 100) / 100, 0.05, 8);
+      freeZoomUserSet = true;
+      return;
+    }
+    zoom = clamp(Math.round((zoom + dir * 0.5) * 2) / 2, 1, 3);
+  }
+
+  function zoomOriginal() {
+    freeZoom = 1;
+    freeZoomUserSet = true;
+  }
+
+  function onPageImgLoad(e) {
+    const el = e && e.currentTarget;
+    if (!el) return;
+    const w = Number(el.naturalWidth) || 0;
+    if (w > 0) loadedNaturalW = w;
+    if (fitMode === 'free' && !freeZoomUserSet) fitFreeToWidth(w);
   }
 
   function clearPageState() {
@@ -305,6 +435,9 @@
     currentImg = null;
     clearPageState();
     zoom = 1;
+    freeZoom = 1;
+    freeZoomUserSet = false;
+    loadedNaturalW = 0;
     images = [];
     imgIndex = 0;
     showToc = false;
@@ -353,6 +486,11 @@
     if (i < 0 || i >= images.length) return;
     imgIndex = i;
     imageError = '';
+    loadedNaturalW = 0;
+    if (stageEl && viewMode === 'page') {
+      stageEl.scrollTop = 0;
+      stageEl.scrollLeft = 0;
+    }
     const src = images[i].url;
     const cached = blobCache.get(src);
     if (cached) {
@@ -517,15 +655,20 @@
     try {
       const saved = localStorage.getItem(MODE_KEY);
       if (saved === 'scroll' || saved === 'page') viewMode = saved;
+      const savedFit = localStorage.getItem(FIT_KEY);
+      if (FIT_OPTIONS.some((o) => o.id === savedFit)) fitMode = savedFit;
     } catch {
       /* 隐私模式忽略 */
     }
+    measureStage();
     loadToc();
     window.addEventListener('keydown', onKeydown);
     window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('resize', onResize);
     return () => {
       window.removeEventListener('keydown', onKeydown);
       window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('resize', onResize);
     };
   });
 
@@ -559,6 +702,7 @@
   <div
     class="cm-stage"
     class:scroll-mode={viewMode === 'scroll'}
+    class:fit-contain={viewMode === 'page' && fitMode === 'contain'}
     bind:this={stageEl}
     on:scroll={onStageScroll}
   >
@@ -614,13 +758,28 @@
         <button class="cm-btn" on:click={nextPage}>跳过这张</button>
       </div>
     {:else if currentImg}
-      <img
-        class="cm-img"
-        class:zoomed={zoom > 1}
-        style={`width:${zoom * 100}%;${zoom > 1 ? 'max-width:none;' : ''}`}
-        src={currentImg.objectUrl}
-        alt={chapterTitle || '漫画页'}
-      />
+      {#if fitMode === 'contain'}
+        <div class="cm-fitbox" style={containBoxStyle}>
+          <div class="cm-fitbox-cell">
+            <img
+              class="cm-img cm-img-contain"
+              style={containStyle}
+              src={currentImg.objectUrl}
+              alt={chapterTitle || '漫画页'}
+              on:load={onPageImgLoad}
+            />
+          </div>
+        </div>
+      {:else}
+        <img
+          class="cm-img"
+          class:zoomed={fitMode === 'free' && freeZoom > 1}
+          style={pageImgStyle || null}
+          src={currentImg.objectUrl}
+          alt={chapterTitle || '漫画页'}
+          on:load={onPageImgLoad}
+        />
+      {/if}
     {:else}
       <div class="cm-state">暂无图片</div>
     {/if}
@@ -643,11 +802,35 @@
     {/if}
   </div>
 
-  {#if images.length && !tocLoading && !chapterLoading && !chapterError}
-    <div class="cm-zoom">
-      <button class="cm-zbtn" disabled={zoom <= 1} on:click={() => zoomBy(-0.5)}>−</button>
-      <span class="cm-zval">{Math.round(zoom * 100)}%</span>
-      <button class="cm-zbtn" disabled={zoom >= 3} on:click={() => zoomBy(0.5)}>＋</button>
+  {#if showFit}
+    <div class="cm-fit" role="group" aria-label="看图方式">
+      {#each FIT_OPTIONS as opt}
+        <button
+          class="cm-fitbtn"
+          class:active={fitMode === opt.id}
+          title={opt.title}
+          aria-pressed={fitMode === opt.id}
+          on:click={() => setFitMode(opt.id)}>{opt.label}</button
+        >
+      {/each}
+    </div>
+  {/if}
+
+  {#if showZoom}
+    <div
+      class="cm-zoom"
+      title={viewMode === 'page' && fitMode === 'free'
+        ? '100% = 图片原始像素'
+        : '按屏幕宽度缩放'}
+    >
+      <button class="cm-zbtn" disabled={zoomMinusDisabled} on:click={() => zoomBy(-1)}>−</button>
+      <span class="cm-zval">{zoomLabel}</span>
+      <button class="cm-zbtn" disabled={zoomPlusDisabled} on:click={() => zoomBy(1)}>＋</button>
+      {#if viewMode === 'page' && fitMode === 'free'}
+        <button class="cm-zbtn cm-zbtn-wide" on:click={zoomOriginal} title="按图片原始像素显示">
+          1:1
+        </button>
+      {/if}
     </div>
   {/if}
 
@@ -790,6 +973,26 @@
   .cm-img.zoomed {
     max-width: none;
   }
+  .cm-img-contain {
+    width: auto;
+    height: auto;
+    max-width: 100%;
+    max-height: 100%;
+  }
+  .cm-fitbox {
+    display: table;
+    width: 100%;
+  }
+  .cm-fitbox-cell {
+    display: table-cell;
+    vertical-align: middle;
+    text-align: center;
+  }
+  .cm-stage.fit-contain {
+    padding-top: 36px;
+    box-sizing: border-box;
+    overflow: hidden;
+  }
   .cm-stage.scroll-mode {
     text-align: left;
   }
@@ -837,6 +1040,36 @@
     padding: 16px 0 24px;
     text-align: center;
   }
+  .cm-fit {
+    position: fixed;
+    left: 8px;
+    bottom: 56px;
+    z-index: 3;
+    background: rgba(0, 0, 0, 0.66);
+    border: 1px solid #555;
+    border-radius: 6px;
+    padding: 2px;
+    white-space: nowrap;
+  }
+  .cm-fitbtn {
+    display: inline-block;
+    height: 30px;
+    line-height: 28px;
+    padding: 0 8px;
+    margin: 0 1px;
+    font-size: 12px;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    background: transparent;
+    color: #ddd;
+    cursor: pointer;
+    vertical-align: middle;
+  }
+  .cm-fitbtn.active {
+    background: #eee;
+    color: #111;
+    border-color: #eee;
+  }
   .cm-zoom {
     position: fixed;
     right: 8px;
@@ -865,6 +1098,10 @@
   .cm-zbtn:disabled {
     opacity: 0.45;
     cursor: default;
+  }
+  .cm-zbtn-wide {
+    width: 40px;
+    font-size: 12px;
   }
   .cm-zval {
     display: inline-block;
@@ -1052,6 +1289,18 @@
   }
   :global(html[data-theme='eink']) .cm-zval {
     color: #000;
+  }
+  :global(html[data-theme='eink']) .cm-fit {
+    background: #fff;
+    border-color: #333;
+  }
+  :global(html[data-theme='eink']) .cm-fitbtn {
+    color: #000;
+  }
+  :global(html[data-theme='eink']) .cm-fitbtn.active {
+    background: #000;
+    color: #fff;
+    border-color: #000;
   }
   :global(html[data-theme='eink']) .cm-page-ph,
   :global(html[data-theme='eink']) .cm-page-retry {
