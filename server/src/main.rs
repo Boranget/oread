@@ -263,7 +263,8 @@ async fn run(cfg: Config) -> anyhow::Result<()> {
     let mut app = api
         .fallback_service(ServeDir::new(&cfg.web_dir))
         // 入口门禁：Kindle/Silk UA 访问 `/`（及 SPA 路由入口）303 到 `/k`
-        .layer(axum::middleware::from_fn(routes::kindle::entry_redirect));
+        .layer(axum::middleware::from_fn(routes::kindle::entry_redirect))
+        .layer(axum::middleware::from_fn(static_cache_headers));
     // CORS 默认不添加（同源部署）；只有显式配置 BORANLIB_CORS_ORIGINS 才放行这些精确来源。
     if !cfg.cors_origins.is_empty() {
         let origins = cfg
@@ -284,4 +285,49 @@ async fn run(cfg: Config) -> anyhow::Result<()> {
     let listener = TcpListener::bind(&addr).await?;
     axum::serve(listener, app).await?;
     Ok(())
+}
+
+/// 静态资源缓存策略：入口 HTML 每次回源校验（可走 304），`assets/` 文件名
+/// 带内容哈希，按 immutable 长期缓存。部署后普通刷新即可拿到新 index.html；
+/// 旧标签页里已经失效的 chunk 由前端 `staleAssets.js` 自动整页刷新兜底。
+async fn static_cache_headers(
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let path = req.uri().path().to_owned();
+    let mut res = next.run(req).await;
+    if res.status().is_success() {
+        if let Some(value) = static_cache_control(&path) {
+            res.headers_mut().insert(
+                axum::http::header::CACHE_CONTROL,
+                axum::http::HeaderValue::from_static(value),
+            );
+        }
+    }
+    res
+}
+
+fn static_cache_control(path: &str) -> Option<&'static str> {
+    match path {
+        "/" | "/index.html" => Some("no-cache"),
+        p if p.starts_with("/assets/") => Some("public, max-age=31536000, immutable"),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::static_cache_control;
+
+    #[test]
+    fn static_cache_policy_covers_entry_and_hashed_assets() {
+        assert_eq!(static_cache_control("/"), Some("no-cache"));
+        assert_eq!(static_cache_control("/index.html"), Some("no-cache"));
+        assert_eq!(
+            static_cache_control("/assets/Reader-abc.css"),
+            Some("public, max-age=31536000, immutable")
+        );
+        assert_eq!(static_cache_control("/api/healthz"), None);
+        assert_eq!(static_cache_control("/favicon.ico"), None);
+    }
 }

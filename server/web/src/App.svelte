@@ -7,6 +7,7 @@
   import { api, getToken, getRole, clearToken } from './lib/api.js';
   import { route, startRouter, navigate } from './lib/router.js';
   import { syncTheme, applyTheme } from './lib/theme.js';
+  import { isStaleAssetError, reloadForStaleAssets } from './lib/staleAssets.js';
   import {
     startSearchJobsPolling,
     stopSearchJobsPolling,
@@ -86,6 +87,7 @@
         comps[id] = mod.default;
       })
       .catch((e) => {
+        if (isStaleAssetError(e) && reloadForStaleAssets()) return;
         errs[id] = `页面加载失败：${e && e.message ? e.message : e}`;
       })
       .finally(() => {
@@ -195,6 +197,7 @@
         ComicReader = mod.default;
       })
       .catch((e) => {
+        if (isStaleAssetError(e) && reloadForStaleAssets()) return;
         comicError = `漫画阅读器加载失败：${e && e.message ? e.message : e}`;
       })
       .finally(() => {
@@ -211,6 +214,7 @@
         Reader = mod.default;
       })
       .catch((e) => {
+        if (isStaleAssetError(e) && reloadForStaleAssets()) return;
         readerError = `阅读器加载失败：${e && e.message ? e.message : e}`;
       })
       .finally(() => {

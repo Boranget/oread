@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "test": "node --test src/reader/readerContent.test.js src/reader/readerHtml.test.js src/reader/readerImages.test.js src/reader/readerStats.test.js src/reader/readerAuto.test.js src/reader/readerMath.test.js src/reader/readerProgress.test.js src/reader/readerGestures.test.js src/lib/apiErrors.test.js src/lib/apiUrl.test.js src/lib/searchJobsModel.test.js",
+    "test": "node --test src/reader/readerContent.test.js src/reader/readerHtml.test.js src/reader/readerImages.test.js src/reader/readerStats.test.js src/reader/readerAuto.test.js src/reader/readerMath.test.js src/reader/readerProgress.test.js src/reader/readerGestures.test.js src/lib/apiErrors.test.js src/lib/apiUrl.test.js src/lib/searchJobsModel.test.js src/lib/staleAssets.test.js",
     "check": "svelte-check --tsconfig ./jsconfig.json",
     "check:reader": "node ../../scripts/check-reader-boundary.mjs",
     "preview": "vite preview"

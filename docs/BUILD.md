@@ -406,6 +406,9 @@ npm run build     # 产物：server\web\dist
 后端用 `ServeDir` 托管前端，目录取 `BORANLIB_WEB_DIR`（兼容旧前缀 `LEGADO_WEB_DIR`，默认 `web/dist`）。默认路径是**相对进程工作目录**的，
 所以启动二进制时 cwd 应为 `server`（或把 `web/dist` 放在 cwd 下，或把 `BORANLIB_WEB_DIR` 设为绝对路径）。否则静态页 404，API 不受影响。
 
+部署时直接覆盖 `dist` 即可：入口 `index.html` 以 `no-cache` 返回，`assets/` 下带内容哈希的文件按 `immutable` 长期缓存。
+新版本覆盖后，已经打开的旧标签页若在加载页面/阅读器时发现旧 chunk 已不存在，会自动整页刷新一次（15 秒内只刷一次，避免真缺文件时循环刷新）。
+
 运行时环境变量（见 `server/src/config.rs`）。**前缀为 `BORANLIB_`，同时兼容旧前缀 `LEGADO_`（新前缀缺失或为空才读旧前缀，两套都缺才用默认值）**：
 
 | 变量（新 / 旧） | 默认 |
