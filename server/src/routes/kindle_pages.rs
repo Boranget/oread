@@ -196,7 +196,7 @@ pub(super) fn nav_link(href: &str, label: &str, vp: Vp) -> String {
         "<a href=\"{href}\" style=\"padding-left:{pad}px;font-size:{size}px\">{label}</a>",
         href = href,
         pad = vp.px(32),
-        size = vp.px(20),
+        size = vp.px(24),
         label = esc(label)
     )
 }
@@ -222,7 +222,7 @@ pub(super) fn read_bar(
             href = href,
             ch = ch,
             pad = vp.len(20),
-            fs = vp.px(26),
+            fs = vp.px(30),
             label = esc(label)
         )
     };
@@ -231,7 +231,7 @@ pub(super) fn read_bar(
             "<span style=\"display:inline-block;height:{ch}px;line-height:{ch}px;padding:0 {pad}px;font-size:{fs}px;color:#555\">{label}</span>",
             ch = ch,
             pad = vp.len(20),
-            fs = vp.px(26),
+            fs = vp.px(30),
             label = esc(label)
         )
     };
@@ -283,7 +283,7 @@ pub(super) fn pager_bar(
              <a href=\"{href}\" style=\"display:block;height:{ch}px;line-height:{ch}px;font-size:{fs}px\">{label}</a></td>",
             h = h,
             ch = ch,
-            fs = vp.px(24),
+            fs = vp.px(28),
             href = href,
             label = esc(label)
         ),
@@ -292,7 +292,7 @@ pub(super) fn pager_bar(
              <span style=\"display:block;height:{ch}px;line-height:{ch}px;font-size:{fs}px;color:#555\">{label}</span></td>",
             h = h,
             ch = ch,
-            fs = vp.px(24),
+            fs = vp.px(28),
             label = fallback
         ),
     }
@@ -318,7 +318,7 @@ pub(super) fn shelf_pager(prev: Option<&str>, next: Option<&str>, vp: Vp) -> Str
             href = href,
             ch = ch,
             pad = vp.px(20),
-            fs = vp.px(24),
+            fs = vp.px(28),
             label = esc(label)
         )
     };
@@ -327,7 +327,7 @@ pub(super) fn shelf_pager(prev: Option<&str>, next: Option<&str>, vp: Vp) -> Str
             "<span style=\"display:inline-block;height:{ch}px;line-height:{ch}px;padding:0 {pad}px;font-size:{fs}px;color:#555\">{label}</span>",
             ch = ch,
             pad = vp.px(20),
-            fs = vp.px(24),
+            fs = vp.px(28),
             label = esc(label)
         )
     };
@@ -364,7 +364,7 @@ pub(super) fn shelf_header(username: &str, vp: Vp) -> String {
          <td width=\"{av}\" valign=\"middle\"><div style=\"width:{av}px;height:{av}px;border:1px solid #000;background:#eee;color:#555;font-size:{af}px;line-height:{al}px;text-align:center\">{first}</div></td>\
          <td valign=\"middle\" style=\"padding-left:{gap}px\">\
          <span style=\"font-size:{nf}px;line-height:{nl}px;font-weight:700\">{name}</span>\
-         <span style=\"display:inline-block;margin-left:{gap2}px;padding:0 {bp}px;border:1px solid #000;font-size:{bf}px;line-height:{bl}px;color:#000\">书</span>\
+         <a href=\"/k/logout\" style=\"display:inline-block;margin-left:{gap2}px;padding:0 {bp}px;border:1px solid #000;font-size:{bf}px;line-height:{bl}px;color:#000;text-decoration:none\">退出</a>\
          </td></tr></table></div>",
         hh = hh,
         pad = vp.pad(),
@@ -376,9 +376,9 @@ pub(super) fn shelf_header(username: &str, vp: Vp) -> String {
         gap2 = vp.len(16),
         nf = vp.px(32),
         nl = vp.px(44),
-        bp = vp.px(10),
-        bf = vp.px(20),
-        bl = vp.px(32),
+        bp = vp.px(14),
+        bf = vp.px(24),
+        bl = vp.px(38),
         first = esc(&first.to_string()),
         name = esc(name)
     )
@@ -526,7 +526,7 @@ pub(super) fn toc_pager(prev: Option<&str>, next: Option<&str>, vp: Vp) -> Strin
              <a href=\"{href}\" style=\"display:block;height:{ch}px;line-height:{ch}px;font-size:{fs}px;color:#000\">{label}</a></td>",
             ch = ch,
             href = href,
-            fs = vp.px(26),
+            fs = vp.px(30),
             label = label
         )
     };
@@ -535,7 +535,7 @@ pub(super) fn toc_pager(prev: Option<&str>, next: Option<&str>, vp: Vp) -> Strin
             "<td width=\"50%\" height=\"{ch}\" align=\"center\" valign=\"middle\" style=\"height:{ch}px\">\
              <span style=\"display:block;height:{ch}px;line-height:{ch}px;font-size:{fs}px;color:#555\">{label}</span></td>",
             ch = ch,
-            fs = vp.px(26),
+            fs = vp.px(30),
             label = label
         )
     };
@@ -707,7 +707,7 @@ pub(super) fn outline_button(href: &str, label: &str, vp: Vp) -> String {
         w = vp.len(240),
         h = h,
         lh = h.saturating_sub(2),
-        fs = vp.px(24),
+        fs = vp.px(28),
         label = esc(label)
     )
 }

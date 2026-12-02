@@ -120,6 +120,19 @@ fn cover_url(book_id: &str, href: &str, revision: u64, comic_book: bool) -> Stri
     }
 }
 
+/// 从馆藏索引取本地封面 URL（`oread-img://`）；目录不存在或没有封面时返回 `None`。
+///
+/// 书架/API 用它覆盖 `book_meta.cover_url` 里可能过期的远端地址：只要书目录里
+/// 有封面（EPUB OPF / 漫画 `oread.json`），就优先用本地封面，避免展示会 403 或
+/// 相对路径失效的书源原始地址。
+pub async fn local_cover_url(store: &Store, book_url: &str) -> Option<String> {
+    let index = index::shared(store.root()).await.ok()?;
+    let row = index.get(book_url).await.ok().flatten()?;
+    let href = row.cover_href?;
+    let book_id = Store::book_id(book_url);
+    Some(cover_url(&book_id, &href, row.revision, row.kind == "comic"))
+}
+
 /// 读一本书的元数据：文字书读 OPF，漫画读 `oread.json`。
 ///
 /// 只有空骨架（没有 OPF / 漫画元数据）时返回 `None`。

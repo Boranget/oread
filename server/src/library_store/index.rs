@@ -674,7 +674,8 @@ async fn row_for_dir(store: &Store, tier: Tier, dir: &Path) -> anyhow::Result<Op
             revision: meta.revision,
             chapter_count: meta.chapters.iter().filter(|c| !c.is_volume).count() as i64,
             page_count: meta.chapters.iter().map(|c| c.pages.len() as i64).sum(),
-            cover_href: None,
+            // 漫画封面是 `oread.json` 里的页 href（相对书根），与文字书 OPF 的 href 同义。
+            cover_href: meta.cover,
             updated_at: now_ts(),
         }));
     }
@@ -765,6 +766,7 @@ mod tests {
                 source_url: None,
             });
         }
+        meta.cover = Some("0001-001.jpg".into());
         meta.chapters.push(chapter);
         comic::write_meta(&dir, &meta).await.unwrap();
         comic::write_comic_info(&dir, &meta).await.unwrap();
@@ -808,6 +810,11 @@ mod tests {
         assert_eq!(comic.revision, 3);
         assert_eq!(comic.chapter_count, 1);
         assert_eq!(comic.page_count, 2);
+        assert_eq!(
+            comic.cover_href.as_deref(),
+            Some("0001-001.jpg"),
+            "漫画封面 href 必须进索引，书架/馆藏才能用本地封面"
+        );
     }
 
     #[tokio::test]

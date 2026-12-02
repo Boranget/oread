@@ -84,7 +84,7 @@ pub(super) async fn login_form(
     let cw = vp.content_w();
     let field = format!(
         "font-size:{f24}px;height:{h}px;border:1px solid #000;padding:0 {pad}px;font-family:serif",
-        f24 = vp.px(24),
+        f24 = vp.px(28),
         h = vp.tap(56),
         pad = vp.px(12)
     );
@@ -212,13 +212,22 @@ pub(super) async fn shelf(
 ) -> Response {
     let vp = vp_of(&s, &headers, q.vw, q.vh);
     let (fs, explicit) = resolve_fs(&headers, q.fs);
-    let rows: Vec<BookshelfItem> = match sqlx::query_as::<_, BookshelfItem>(SHELF_LIST_SQL)
+    let mut rows: Vec<BookshelfItem> = match sqlx::query_as::<_, BookshelfItem>(SHELF_LIST_SQL)
         .fetch_all(&db.0)
         .await
     {
         Ok(r) => r,
         Err(e) => return err_to_page(AppError::Sqlx(e), vp),
     };
+    // 同一本书可能从不同书源加入（book_id 不同）：书架只保留一条。
+    dedup_shelf(&mut rows);
+    // 书目录里有封面就优先用本地 `oread-img://`，不依赖 DB 里可能过期的远端地址。
+    let store = s.store();
+    for row in rows.iter_mut() {
+        if let Some(local) = crate::library_store::meta::local_cover_url(&store, &row.book_id).await {
+            row.cover = Some(local);
+        }
+    }
 
     let total_books = rows.len();
     // 封面网格：列数/封面尺寸/行高都由视口宽高实算（1072 宽约 5 列、每页 10–15 本）

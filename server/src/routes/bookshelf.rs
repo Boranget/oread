@@ -68,6 +68,55 @@ pub(crate) const SHELF_LIST_SQL: &str = "SELECT bs.book_id, COALESCE(bm.name, bs
      LEFT JOIN reading_progress rp ON bs.book_id = rp.book_id \
      ORDER BY COALESCE(rp.updated_at, bs.added_at) DESC";
 
+/// 书架去重：同一本书常从多个书源加入，`book_id` 不同但书名/作者相同。
+///
+/// 列表已按最近阅读/加入排序，保留首次出现（最近使用）的一条；后续重复项若带封面
+/// 而保留项没有，则把封面补上。作者归一化会去掉「著 / 作者 / 编著」等后缀，
+/// 避免同一作者因书源写法不同而漏判。
+pub(crate) fn dedup_shelf(rows: &mut Vec<BookshelfItem>) {
+    use std::collections::HashMap;
+    let mut seen: HashMap<(String, String), usize> = HashMap::new();
+    let mut out: Vec<BookshelfItem> = Vec::with_capacity(rows.len());
+    for row in rows.drain(..) {
+        let title = norm_text(row.title.as_deref().unwrap_or(""));
+        if title.is_empty() {
+            out.push(row);
+            continue;
+        }
+        let key = (title, norm_author(row.author.as_deref().unwrap_or("")));
+        if let Some(&idx) = seen.get(&key) {
+            let kept = &mut out[idx];
+            let kept_cover = kept.cover.as_deref().map(str::trim).unwrap_or("");
+            let new_cover = row.cover.as_deref().map(str::trim).unwrap_or("");
+            if kept_cover.is_empty() && !new_cover.is_empty() {
+                kept.cover = row.cover;
+            }
+            continue;
+        }
+        seen.insert(key, out.len());
+        out.push(row);
+    }
+    *rows = out;
+}
+
+fn norm_text(s: &str) -> String {
+    s.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+fn norm_author(s: &str) -> String {
+    let mut a = norm_text(s);
+    for suffix in ["作者", "编著", "主编", "著", "编", "译"] {
+        if let Some(rest) = a.strip_suffix(suffix) {
+            a = rest.trim_end().to_string();
+            break;
+        }
+    }
+    a
+}
+
 #[path = "bookshelf_entries.rs"]
 mod entries;
 pub use entries::*;

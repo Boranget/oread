@@ -965,6 +965,36 @@ async fn collect(
         .map(str::to_string)
         .or_else(|| book.as_ref().and_then(|b| b.origin.clone()))
         .unwrap_or_default();
+    // 入馆即把书源封面下载进书目录（OPF / oread.json），书架随后就能用本地封面。
+    // 后台执行不阻塞入馆；已有封面时 ingest_cover 会跳过，管理员换过的封面不会被覆盖。
+    if let Some(cover) = q.cover_url.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if !source.is_empty() {
+            let store = s.store();
+            let shared = s.shared.clone();
+            let book_url = book_url.clone();
+            let source_url = source.clone();
+            let cover = cover.to_string();
+            tokio::spawn(async move {
+                match crate::routes::sources::load_source(&shared, &source_url).await {
+                    Ok(src) => {
+                        if let Err(e) = crate::library_store::write::ingest_cover(
+                            &store,
+                            &book_url,
+                            Some(&cover),
+                            &src,
+                        )
+                        .await
+                        {
+                            tracing::warn!(book = %book_url, error = %e, "ingest cover on collect failed");
+                        }
+                    }
+                    Err(e) => {
+                        tracing::warn!(source = %source_url, error = %e, "load source for cover failed");
+                    }
+                }
+            });
+        }
+    }
     let job_id = if source.is_empty() {
         None
     } else {

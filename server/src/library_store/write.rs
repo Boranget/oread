@@ -162,10 +162,22 @@ pub async fn ingest_cover(
     cover_url: Option<&str>,
     source: &BookSource,
 ) -> anyhow::Result<bool> {
-    let Some(url) = cover_url.map(str::trim).filter(|s| !s.is_empty()) else {
+    let Some(raw) = cover_url.map(str::trim).filter(|s| !s.is_empty()) else {
         return Ok(false);
     };
-    let parsed = url::Url::parse(url)?;
+    // 书源常给相对路径（`/uploads/x.jpg`、`//cdn/x.jpg`）：以书源地址为基准补齐，
+    // 补不出 http(s) 就跳过，避免把 `/uploads/...` 当成绝对 URL 解析失败。
+    let parsed = match url::Url::parse(raw) {
+        Ok(u) => u,
+        Err(_) => {
+            let base = url::Url::parse(&source.book_source_url)
+                .or_else(|_| url::Url::parse(book_url));
+            match base.and_then(|b| b.join(raw)) {
+                Ok(u) => u,
+                Err(_) => return Ok(false),
+            }
+        }
+    };
     if !matches!(parsed.scheme(), "http" | "https") {
         return Ok(false);
     }
@@ -175,7 +187,7 @@ pub async fn ingest_cover(
     if opened.meta.cover.is_some() {
         return Ok(false);
     }
-    let img = crate::image_fetch::fetch(source, url, Some(book_url), MAX_COVER_BYTES).await?;
+    let img = crate::image_fetch::fetch(source, parsed.as_str(), Some(book_url), MAX_COVER_BYTES).await?;
     let ok = matches!(
         image::guess_format(&img.data),
         Ok(image::ImageFormat::Jpeg) | Ok(image::ImageFormat::WebP)

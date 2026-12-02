@@ -44,7 +44,7 @@ use crate::models::BookshelfItem;
 use crate::routes::books::{
     load_book_meta, load_cached_chapters, save_book_meta, save_chapters, save_text_prefer_dir,
 };
-use crate::routes::bookshelf::{record_progress, SHELF_LIST_SQL};
+use crate::routes::bookshelf::{dedup_shelf, record_progress, SHELF_LIST_SQL};
 use crate::routes::image;
 use crate::routes::sources::load_source;
 use crate::routes::AppState;

@@ -1004,7 +1004,7 @@ fn top_nav_is_single_and_has_no_gray_fill() {
     let nav = top_bar("书架", None, &nav_link("/k/search", "搜索", vp()), vp());
     assert!(nav.contains("height:73px;border-bottom:1px solid #ccc;background:#fff"));
     assert!(nav.contains("font-size:28px;line-height:72px;font-weight:700"));
-    assert!(nav.contains("font-size:20px"), "动作链接 20px");
+    assert!(nav.contains("font-size:24px"), "动作链接 24px");
     assert!(nav.contains("padding-left:32px"), "动作间距 32px");
     assert!(!nav.contains("e6e6e6"), "不得再用灰底");
     assert_eq!(nav.matches("id=\"k-nav\"").count(), 1, "顶栏只能有一条");
@@ -1016,7 +1016,10 @@ fn shelf_page_has_header_grid_and_right_aligned_pager() {
     let v = vp();
     let head = shelf_header("阿读", v);
     assert!(head.contains("id=\"k-shelf-head\""), "{head}");
-    assert!(head.contains("阿读") && head.contains(">书<"), "{head}");
+    assert!(
+        head.contains("阿读") && head.contains(">退出<") && head.contains("/k/logout"),
+        "用户名右侧应是退出按钮：{head}"
+    );
     assert!(
         head.contains("background:#eee") && !head.contains("border-radius"),
         "头像用灰底方形首字，不得圆角：{head}"
@@ -1090,7 +1093,7 @@ fn bottom_bar_has_left_entries_and_right_paging() {
     assert!(bar.contains("width=\"42%\""), "{bar}");
     assert!(bar.contains("width=\"16%\""), "{bar}");
     assert_eq!(bar.matches(&format!("height=\"{ch}\"")).count(), 3, "{bar}");
-    assert!(bar.contains("font-size:26px"), "{bar}");
+    assert!(bar.contains("font-size:30px"), "{bar}");
     assert!(bar.contains("上一页") && bar.contains("下一页"), "{bar}");
     assert!(bar.contains("color:#555"), "禁用态用弱灰 #555：{bar}");
     assert!(!bar.contains("background:#e6e6e6"));
@@ -1254,6 +1257,39 @@ fn pagination_links_carry_viewport_params() {
         "{small}"
     );
     assert!(!small.contains("vw=1072"), "不得残留默认尺寸");
+}
+
+/// 同一本书从不同书源加入时（book_id 不同、书名/作者相同）书架只保留一条，
+/// 并保留最近阅读的那条、补上缺失的封面。
+#[test]
+fn shelf_dedup_collapses_same_title_and_author() {
+    let mk = |id: &str, title: &str, author: &str, cover: Option<&str>| BookshelfItem {
+        book_id: id.into(),
+        title: Some(title.into()),
+        author: Some(author.into()),
+        cover: cover.map(str::to_string),
+        source_id: Some("s".into()),
+        chapter_index: 0,
+        position: 0.0,
+        total_chapter_num: 1,
+        total_chapters: 1,
+        reading_progress: 0.0,
+        added_at: None,
+        last_read_at: None,
+    };
+    let mut rows = vec![
+        mk("a", "十日终焉", "杀虫队队员著", None),
+        mk("b", "十日终焉", "杀虫队队员", Some("http://x/c.jpg")),
+        mk("c", "诡秘之主", "爱潜水的乌贼", None),
+    ];
+    dedup_shelf(&mut rows);
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(rows[0].book_id, "a", "保留最近使用的一条");
+    assert_eq!(
+        rows[0].cover.as_deref(),
+        Some("http://x/c.jpg"),
+        "重复项带封面时补到保留项"
+    );
 }
 
 /// 相对封面地址按书源/书籍 URL 补成绝对地址，避免浏览器按 `/k` 解析成 404。
