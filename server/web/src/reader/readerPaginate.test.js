@@ -183,6 +183,66 @@ test('随机文本块分页不丢字且保持原顺序', () => {
   }
 });
 
+test('原子块整块放得下时保留自身字段（图片/元信息/公式）', () => {
+  const image = {
+    type: 'image',
+    paraIndex: 4,
+    src: 'https://example.com/a.png',
+    alt: '插图',
+    height: 120,
+    marginTop: 0,
+    marginBottom: 10,
+  };
+  const meta = {
+    type: 'meta',
+    paraIndex: -1,
+    author: '作者',
+    origin: '来源',
+    chapter: 2,
+    total: 9,
+    stale: true,
+    height: 20,
+    marginTop: 0,
+    marginBottom: 14,
+  };
+  const math = {
+    type: 'math',
+    paraIndex: 5,
+    mathml: '<math><mi>x</mi></math>',
+    text: 'x',
+    height: 30,
+    marginTop: 0,
+    marginBottom: 10,
+  };
+  const pages = packPages({ pageHeight: 400, metrics: [meta, image, math] });
+  assert.equal(pages.length, 1);
+  const [m, img, formula] = pages[0].fragments;
+  assert.equal(m.author, '作者');
+  assert.equal(m.origin, '来源');
+  assert.equal(m.chapter, 2);
+  assert.equal(m.total, 9);
+  assert.equal(m.stale, true);
+  assert.equal(img.src, 'https://example.com/a.png');
+  assert.equal(img.alt, '插图');
+  assert.equal(formula.mathml, '<math><mi>x</mi></math>');
+});
+
+test('超高原子块独占一页且保留字段', () => {
+  const image = {
+    type: 'image',
+    paraIndex: 1,
+    src: 'https://example.com/tall.png',
+    alt: '高图',
+    height: 900,
+    marginTop: 0,
+    marginBottom: 10,
+  };
+  const pages = packPages({ pageHeight: 200, metrics: [image] });
+  assert.equal(pages.length, 1);
+  assert.equal(pages[0].fragments[0].src, 'https://example.com/tall.png');
+  assert.equal(pages[0].fragments[0].alt, '高图');
+});
+
 test('pageForPara 找到包含指定段落的分页', () => {
   const pages = [
     { fragments: [{ paraIndex: 0 }, { paraIndex: 1 }] },

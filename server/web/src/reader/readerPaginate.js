@@ -148,9 +148,11 @@ export function packPages({ metrics = [], pageHeight = 0 } = {}) {
         }
       }
       add(
-        hasRows
-          ? fragmentForTable(m, 0, m.bodyRows.length, m.first !== false)
-          : fragmentForLines(m, 0, (m.lines || []).length),
+        !splittable
+          ? fragmentForWhole(m)
+          : hasRows
+            ? fragmentForTable(m, 0, m.bodyRows.length, m.first !== false)
+            : fragmentForLines(m, 0, (m.lines || []).length),
         m.height,
         m.marginBottom,
         m.marginTop
@@ -167,9 +169,11 @@ export function packPages({ metrics = [], pageHeight = 0 } = {}) {
       // 页首块的 margin 本身就超过整页（极小视口/异常样式）：强制放下，
       // 否则 pushPage 对空页无效，会在这里死循环。
       add(
-        hasRows
-          ? fragmentForTable(m, 0, m.bodyRows.length, m.first !== false)
-          : fragmentForLines(m, 0, (m.lines || []).length),
+        !splittable
+          ? fragmentForWhole(m)
+          : hasRows
+            ? fragmentForTable(m, 0, m.bodyRows.length, m.first !== false)
+            : fragmentForLines(m, 0, (m.lines || []).length),
         m.height,
         m.marginBottom,
         0
