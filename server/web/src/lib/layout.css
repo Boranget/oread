@@ -203,9 +203,11 @@ html[data-vp='lg'] .grid.auto {
 /* 桌面设置页两栏，避免 560px 单列在大屏左侧留下大片空白 */
 html[data-vp='lg'] .settings-wrap {
   max-width: 960px;
-  grid-template-columns: 1fr 1fr;
   align-items: start;
   margin: 0 auto;
+}
+html[data-vp='lg'] .settings-cols {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 }
 html[data-vp='lg'] .settings-wrap .sticky-actions {
   grid-column: 1 / -1;

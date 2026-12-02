@@ -229,6 +229,7 @@
       {/if}
       <div
         class="rd-turn-leaf {turn.mode}"
+        class:run={turn.run}
         style={`left:${turn.leafLeft || 0}px;width:${turn.pageW}px;height:${viewH}px;`}
       >
         <div class="rd-turn-face front">
@@ -388,19 +389,25 @@
     background: linear-gradient(to right, rgba(0, 0, 0, 0.22), rgba(0, 0, 0, 0) 14%, rgba(0, 0, 0, 0) 84%, rgba(0, 0, 0, 0.12));
     pointer-events: none;
   }
+  /* 未启动动画时停在起始角度：out/in 正好盖住旧页，in-single 停在屏幕外由垫层盖住。 */
   .rd-turn-leaf.out {
     transform-origin: left center;
     box-shadow: 6px 0 22px rgba(0, 0, 0, 0.18);
-    animation: rdTurnOut 620ms cubic-bezier(0.25, 0.55, 0.3, 1) forwards;
+    transform: rotateY(0deg);
   }
+  .rd-turn-leaf.out.run { animation: rdTurnOut 620ms cubic-bezier(0.25, 0.55, 0.3, 1) forwards; }
   .rd-turn-leaf.in {
     transform-origin: right center;
     box-shadow: -6px 0 22px rgba(0, 0, 0, 0.18);
-    animation: rdTurnIn 620ms cubic-bezier(0.25, 0.55, 0.3, 1) forwards;
+    transform: rotateY(0deg);
   }
+  .rd-turn-leaf.in.run { animation: rdTurnIn 620ms cubic-bezier(0.25, 0.55, 0.3, 1) forwards; }
   .rd-turn-leaf.in-single {
     transform-origin: left center;
     box-shadow: 6px 0 22px rgba(0, 0, 0, 0.18);
+    transform: rotateY(-180deg);
+  }
+  .rd-turn-leaf.in-single.run {
     animation: rdTurnInSingle 620ms cubic-bezier(0.25, 0.55, 0.3, 1) forwards;
   }
   @keyframes rdTurnOut {
@@ -416,9 +423,9 @@
     100% { transform: rotateY(0deg); }
   }
   @media (prefers-reduced-motion: reduce) {
-    .rd-turn-leaf.out,
-    .rd-turn-leaf.in,
-    .rd-turn-leaf.in-single { animation-duration: 1ms; }
+    .rd-turn-leaf.out.run,
+    .rd-turn-leaf.in.run,
+    .rd-turn-leaf.in-single.run { animation-duration: 1ms; }
   }
   .rd-meta {
     font-size: 12px;

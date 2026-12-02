@@ -114,6 +114,8 @@
   // 每次翻页递增，让 ReaderContent 用 key 重建翻页层：
   // 连续快翻时复用同一个 DOM 不会重新触发 CSS animation，动画会被跳过。
   let turnSeq = 0;
+  // 跨章翻页要等新正文加载完，期间禁止再次触发。
+  let chapterTurning = false;
 
   let scrollEl = null;
 
@@ -754,12 +756,49 @@
     return el ? el.outerHTML : '';
   }
 
-  function startTurn(dir, oldLeft, newLeft) {
-    if (!isFade || !scrollEl || !viewW) return;
-    const html = contentHtml();
-    if (!html) return;
+  // 等两帧：第一帧让暂停态的翻页层真正画到屏幕上，第二帧让底层新页也画完。
+  // 只有在这之后才启动动画，才能保证不会先露出下一页再补动画。
+  function nextPaint() {
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        resolve();
+      };
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => requestAnimationFrame(finish));
+      }
+      // 后台标签页或极慢设备上 rAF 可能长时间不触发，兜底放行，避免翻页卡死。
+      setTimeout(finish, 80);
+    });
+  }
+
+  function beginTurn(fields) {
     clearTurn();
-    const turnId = ++turnSeq;
+    const id = ++turnSeq;
+    turn = { id, run: false, ...fields };
+    return id;
+  }
+
+  // 动画只由 runTurn 启动；未启动时叶子停在 0°/180°，刚好盖住旧页。
+  async function runTurn(id) {
+    if (!id) return;
+    await tick();
+    await nextPaint();
+    if (!turn || turn.id !== id) return;
+    turn = { ...turn, run: true };
+    await tick();
+    clearTimeout(turnTimer);
+    turnTimer = setTimeout(() => {
+      if (turn && turn.id === id) clearTurn();
+    }, 680);
+  }
+
+  function startTurn(dir, oldLeft, newLeft) {
+    if (!isFade || !scrollEl || !viewW) return 0;
+    const html = contentHtml();
+    if (!html) return 0;
     const spread = effSpread;
     const pageW = spread ? pagedColW : viewW;
     // 桌面单页栏宽 780px 时会居中，翻页层必须跟着正文栏的左偏移，否则会横移。
@@ -771,8 +810,7 @@
     // 单页：前进让旧页翻出，后退让新页翻入并先垫旧页。
     if (spread) {
       if (dir > 0) {
-        turn = {
-          id: turnId,
+        return beginTurn({
           mode: 'out',
           spread: true,
           pageW,
@@ -786,28 +824,26 @@
           staticOffset: oldLeft,
           staticLeft: baseLeft,
           staticW: pageW,
-        };
-      } else {
-        turn = {
-          id: turnId,
-          mode: 'in',
-          spread: true,
-          pageW,
-          baseLeft,
-          leafLeft: baseLeft,
-          html,
-          frontOffset: oldLeft,
-          backHtml: html,
-          backOffset: newLeft + pageW,
-          staticHtml: html,
-          staticOffset: oldLeft + pageW,
-          staticLeft: baseLeft + pageW,
-          staticW: pageW,
-        };
+        });
       }
-    } else if (dir > 0) {
-      turn = {
-        id: turnId,
+      return beginTurn({
+        mode: 'in',
+        spread: true,
+        pageW,
+        baseLeft,
+        leafLeft: baseLeft,
+        html,
+        frontOffset: oldLeft,
+        backHtml: html,
+        backOffset: newLeft + pageW,
+        staticHtml: html,
+        staticOffset: oldLeft + pageW,
+        staticLeft: baseLeft + pageW,
+        staticW: pageW,
+      });
+    }
+    if (dir > 0) {
+      return beginTurn({
         mode: 'out',
         spread: false,
         pageW,
@@ -815,69 +851,241 @@
         leafLeft: baseLeft,
         html,
         frontOffset: oldLeft,
-        // 单页前进：纸张背面放“下一页”，转过 90° 后接住底下已滚到的新页，
-        // 避免中途出现整片空白再把新页闪出来。
+        // 单页前进：转过 90° 后露出底下已滚到的新页。
         backHtml: html,
         backOffset: newLeft,
         staticHtml: '',
         staticOffset: 0,
         staticLeft: baseLeft,
         staticW: viewW,
-      };
-    } else {
-      turn = {
-        id: turnId,
-        mode: 'in-single',
-        spread: false,
-        pageW,
-        baseLeft,
-        leafLeft: baseLeft,
-        html,
-        frontOffset: newLeft,
-        backHtml: '',
-        backOffset: 0,
-        staticHtml: html,
-        staticOffset: oldLeft,
-        staticLeft: baseLeft,
-        staticW: viewW,
-      };
+      });
     }
-    turnTimer = setTimeout(() => {
-      turn = null;
-      turnTimer = null;
-    }, 700);
+    return beginTurn({
+      mode: 'in-single',
+      spread: false,
+      pageW,
+      baseLeft,
+      leafLeft: baseLeft,
+      html: html,
+      frontOffset: newLeft,
+      backHtml: '',
+      backOffset: 0,
+      staticHtml: html,
+      staticOffset: oldLeft,
+      staticLeft: baseLeft,
+      staticW: viewW,
+    });
+  }
+
+  // 跨章翻页：先拿旧页盖住视口，再请求新章；新正文排好后把新页填到纸背，
+  // 最后才启动动画。这样章节切换也走同一套 3D 翻页，而不是直接跳过去。
+  async function crossChapter(pos, dir) {
+    const ratio = dir > 0 ? 0 : 1;
+    if (!isFade || !isPaged || !scrollEl || !viewW || chapterTurning) {
+      if (chapterTurning) return;
+      return openChapter(pos, { ratio });
+    }
+    const oldHtml = contentHtml();
+    if (!oldHtml) return openChapter(pos, { ratio });
+
+    chapterTurning = true;
+    const oldLeft = scrollEl.scrollLeft;
+    const oldSpread = effSpread;
+    const oldPageW = oldSpread ? pagedColW : viewW;
+    const oldBase = scrollEl.offsetLeft || 0;
+    // 先把旧页的翻页层挂成暂停态，再动底层。
+    const id = oldSpread
+      ? dir > 0
+        ? beginTurn({
+            mode: 'out',
+            spread: true,
+            pageW: oldPageW,
+            baseLeft: oldBase,
+            leafLeft: oldBase + oldPageW,
+            html: oldHtml,
+            frontOffset: oldLeft + oldPageW,
+            backHtml: '',
+            backOffset: 0,
+            staticHtml: oldHtml,
+            staticOffset: oldLeft,
+            staticLeft: oldBase,
+            staticW: oldPageW,
+          })
+        : beginTurn({
+            mode: 'in',
+            spread: true,
+            pageW: oldPageW,
+            baseLeft: oldBase,
+            leafLeft: oldBase,
+            html: oldHtml,
+            frontOffset: oldLeft,
+            backHtml: '',
+            backOffset: 0,
+            staticHtml: oldHtml,
+            staticOffset: oldLeft + oldPageW,
+            staticLeft: oldBase + oldPageW,
+            staticW: oldPageW,
+          })
+      : dir > 0
+        ? beginTurn({
+            mode: 'out',
+            spread: false,
+            pageW: oldPageW,
+            baseLeft: oldBase,
+            leafLeft: oldBase,
+            html: oldHtml,
+            frontOffset: oldLeft,
+            backHtml: '',
+            backOffset: 0,
+            staticHtml: '',
+            staticOffset: 0,
+            staticLeft: oldBase,
+            staticW: viewW,
+          })
+        : beginTurn({
+            mode: 'in-single',
+            spread: false,
+            pageW: oldPageW,
+            baseLeft: oldBase,
+            leafLeft: oldBase,
+            html: oldHtml,
+            frontOffset: oldLeft,
+            backHtml: '',
+            backOffset: 0,
+            staticHtml: oldHtml,
+            staticOffset: oldLeft,
+            staticLeft: oldBase,
+            staticW: viewW,
+          });
+    await tick();
+    await nextPaint();
+    if (!turn || turn.id !== id) {
+      chapterTurning = false;
+      return;
+    }
+
+    stats.flush();
+    const myReq = ++reqId;
+    showToc = false;
+    contentError = '';
+    contentLoading = true;
+    suppressScroll = true;
+    restored = false;
+    const contentBookUrl = book.bookUrl || (info && info.book_url) || '';
+    try {
+      const data = await fetchContent(
+        chapters[pos].url,
+        contentBookUrl,
+        (info && info.name) || book.name || chapters[pos].title || ''
+      );
+      if (myReq !== reqId) {
+        chapterTurning = false;
+        return;
+      }
+      currentPos = pos;
+      current = data;
+      contentLoading = false;
+      stats.addChapter(pos, plainChars(data && data.content));
+      await tick();
+      await measurePages();
+      const maxLeft = Math.max(0, scrollEl.scrollWidth - scrollEl.clientWidth);
+      const targetPage = dir > 0 ? 0 : Math.max(0, pageCount - 1);
+      const targetLeft = Math.min(targetPage * viewW, maxLeft);
+      scrollEl.scrollLeft = targetLeft;
+      pageIndex = targetPage;
+      await tick();
+      // 新正文已经排好：前进把新左页贴到纸背，后退把新右页贴到纸背；
+      // 单页后退则让新页从左侧翻入。旧页在动画期间始终盖住底层。
+      const newHtml = contentHtml();
+      if (newHtml && turn && turn.id === id) {
+        if (dir > 0) {
+          turn = { ...turn, backHtml: newHtml, backOffset: targetLeft };
+        } else if (oldSpread) {
+          turn = { ...turn, backHtml: newHtml, backOffset: targetLeft + oldPageW };
+        } else {
+          turn = { ...turn, html: newHtml, frontOffset: targetLeft };
+        }
+        await tick();
+      }
+      const keepRatio = maxLeft > 0 ? targetLeft / maxLeft : 0;
+      progress.recordRatio(keepRatio);
+      restored = true;
+      progress.saveNow(keepRatio);
+      setTimeout(() => {
+        suppressScroll = false;
+        if (scrollEl) {
+          pageIndex = clamp(
+            Math.round(scrollEl.scrollLeft / Math.max(1, viewW)),
+            0,
+            pageCount - 1
+          );
+        }
+      }, 320);
+      void runTurn(id);
+    } catch (e) {
+      if (myReq !== reqId) {
+        chapterTurning = false;
+        return;
+      }
+      clearTurn();
+      currentPos = pos;
+      current = {
+        title: chapters[pos].title,
+        url: chapters[pos].url,
+        content: '',
+        content_type: 'text',
+        images: [],
+      };
+      contentError = describeFailure(e, '加载正文');
+      contentLoading = false;
+      suppressScroll = false;
+    } finally {
+      chapterTurning = false;
+    }
   }
 
   // ---- 翻页 ----
   async function setPage(idx, smooth = true) {
     if (!isPaged || !scrollEl || contentLoading) return;
     const target = clamp(idx, 0, pageCount - 1);
-    if (target === pageIndex && Math.abs(scrollEl.scrollLeft - target * viewW) < 2) return;
+    const maxLeft = Math.max(0, scrollEl.scrollWidth - scrollEl.clientWidth);
+    const targetLeft = Math.min(target * viewW, maxLeft);
+    if (target === pageIndex && Math.abs(scrollEl.scrollLeft - targetLeft) < 2) return;
+    const prevIndex = pageIndex;
     const dir = target > pageIndex ? 1 : -1;
     const ratio = pageCount > 1 ? target / (pageCount - 1) : 0;
     pageIndex = target;
     suppressScroll = true;
 
-    const oldLeft = scrollEl.scrollLeft;
-    const newLeft = target * viewW;
+    // 快速连翻时底层滚动还没完成，用上一页的逻辑位置而不是 scrollLeft 取旧页。
+    const oldLeft = isFade ? Math.min(prevIndex * viewW, maxLeft) : scrollEl.scrollLeft;
     // 先抓旧 DOM 再做滚动：仿真层需要旧页内容，滚过去之后就拿不到了。
+    let turnId = 0;
+    let scrolled = false;
     if (isFade) {
-      startTurn(dir, oldLeft, newLeft);
-      // 等翻页层挂载后再移动底层。否则快速连翻时新页可能先被画出来，
-      // 下一帧才开始动画，看起来像“先跳到新页再补一段动画”。
-      await tick();
-      if (!scrollEl) return;
+      turnId = startTurn(dir, oldLeft, targetLeft);
+      if (turnId) {
+        // 暂停态翻页层先画一帧，确保旧页盖住视口后才滚动。
+        await tick();
+        await nextPaint();
+        if (!turn || turn.id !== turnId || !scrollEl) return;
+        scrollEl.scrollTo({ left: targetLeft, behavior: 'auto' });
+        scrolled = true;
+      }
     }
-    scrollEl.scrollTo({
-      left: newLeft,
-      behavior: isFade ? 'auto' : smooth ? 'smooth' : 'auto',
-    });
+    if (!scrolled && scrollEl) {
+      scrollEl.scrollTo({
+        left: targetLeft,
+        behavior: isFade || !smooth ? 'auto' : 'smooth',
+      });
+    }
     progress.recordRatio(ratio);
     progress.cancelSnap();
     setTimeout(() => {
       suppressScroll = false;
       if (scrollEl) pageIndex = clamp(Math.round(scrollEl.scrollLeft / Math.max(1, viewW)), 0, pageCount - 1);
     }, 300);
+    if (turnId) void runTurn(turnId);
   }
 
   function prevPage() {
@@ -885,12 +1093,12 @@
     if (!scrollEl || contentLoading) return;
     if (isPaged) {
       if (pageIndex > 0) setPage(pageIndex - 1);
-      else if (prevPos >= 0) openChapter(prevPos, { ratio: 0.999 });
+      else if (prevPos >= 0) crossChapter(prevPos, -1);
       else showToast('已经是第一页');
       return;
     }
     if (scrollEl.scrollTop <= 2) {
-      if (prevPos >= 0) openChapter(prevPos, { ratio: 0.999 });
+      if (prevPos >= 0) crossChapter(prevPos, -1);
       else showToast('已经是第一页');
       return;
     }
@@ -902,13 +1110,13 @@
     if (!scrollEl || contentLoading) return;
     if (isPaged) {
       if (pageIndex < pageCount - 1) setPage(pageIndex + 1);
-      else if (nextPos >= 0) openChapter(nextPos, { ratio: 0 });
+      else if (nextPos >= 0) crossChapter(nextPos, 1);
       else showToast('已经是最后一页');
       return;
     }
     const max = scrollEl.scrollHeight - scrollEl.clientHeight;
     if (scrollEl.scrollTop >= max - 2) {
-      if (nextPos >= 0) openChapter(nextPos, { ratio: 0 });
+      if (nextPos >= 0) crossChapter(nextPos, 1);
       else showToast('已经是最后一页');
       return;
     }

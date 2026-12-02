@@ -285,126 +285,132 @@
     {/if}
   </div>
 
-  <div class="card">
-    <div class="section-head">
-      <h3>书架状态</h3>
-      <span class="page-count">个人阅读进度</span>
-    </div>
-    {#if shelfStatsErr}
-      <p class="stats-note err-text">
-        {shelfStatsErr}
-        <button class="ghost mini" on:click={loadShelfStats}>重试</button>
-      </p>
-    {:else if !shelfStats}
-      <p class="stats-note muted">读取中…</p>
-    {:else}
-      <div class="stat-grid">
-        <a class="card stat-card compact flat" href={href('/shelf?status=reading')}>
-          <b class="stat-num">{shelfStats.reading || 0}</b><span class="stat-label">在读</span>
-        </a>
-        <a class="card stat-card compact flat" href={href('/shelf?status=none')}>
-          <b class="stat-num">{shelfStats.unread || 0}</b><span class="stat-label">未读</span>
-        </a>
-        <a class="card stat-card compact flat" href={href('/shelf?status=finished')}>
-          <b class="stat-num">{shelfStats.finished || 0}</b><span class="stat-label">已读</span>
-        </a>
-        <a class="card stat-card compact flat" href={href('/shelf')}>
-          <b class="stat-num">{shelfStats.shelf || 0}</b><span class="stat-label">在书架</span>
-        </a>
-      </div>
-    {/if}
-  </div>
+  <div class="settings-cols">
+    <div class="settings-col">
+      <div class="card">
+        <h3>阅读排版</h3>
+        <ReadingLayout
+          font={settings.font_size}
+          line={settings.line_height}
+          width={widthId}
+          fontFamily={fontId}
+          theme={settings.theme}
+          busyField={layoutBusy}
+          showHints
+          on:font={(e) => (settings = { ...settings, font_size: e.detail })}
+          on:line={(e) => (settings = { ...settings, line_height: e.detail })}
+          on:width={(e) => pickWidth(e.detail)}
+          on:font-family={(e) => pickFont(e.detail)}
+          on:theme={(e) => pickTheme(e.detail)}
+        />
 
-  <div class="card">
-    <h3>账户</h3>
-    <div class="account-head">
-      <span class="muted">当前账号</span>
-      <b>{accountName || '未记录'}</b>
-      <span class="badge">{roleText(accountRole)}</span>
-    </div>
-
-    {#if isRealAdmin}
-      <div class="view-row">
-        <div>
-          <b>管理视图</b>
-          <div class="muted small">关闭后界面与普通读者一致，仅保留此开关；服务端权限不变。</div>
+        <div class="field">
+          <div class="field-label">阅读模式</div>
+          <select bind:value={settings.read_mode}>
+            {#each READ_MODES as m}
+              <option value={m.id}>{m.label}</option>
+            {/each}
+          </select>
+          <div class="muted field-hint">阅读器内切换模式也会同步保存到这里；翻页模式按屏幕高度分页并保留阅读位置。</div>
         </div>
-        <label class="view-switch">
-          <input
-            type="checkbox"
-            checked={adminView}
-            on:change={(e) => dispatch('adminview', e.currentTarget.checked)}
-          />
-          <span>{adminView ? '已开启' : '已关闭'}</span>
-        </label>
-      </div>
-    {/if}
-
-    {#if accountRole === 'admin'}
-      <div class="warn-box">
-        <div class="warn-title">默认密码请立即修改</div>
-        <div class="warn-item">首次部署的 admin 账号可能仍在使用部署默认密码。修改成功后旧密码立即失效，所有已登录设备都需要用新密码重新登录。</div>
-      </div>
-    {/if}
-
-    <div class="field">
-      <div class="field-label">修改密码</div>
-      <input
-        type="password"
-        placeholder="当前密码"
-        autocomplete="current-password"
-        bind:value={pwOld}
-      />
-      <div style="height:8px"></div>
-      <input
-        type="password"
-        placeholder="新密码（6–128 个字符）"
-        autocomplete="new-password"
-        bind:value={pwNew}
-      />
-      <div style="height:8px"></div>
-      <input
-        type="password"
-        placeholder="再次输入新密码"
-        autocomplete="new-password"
-        bind:value={pwConfirm}
-      />
-      <div class="muted field-hint">密码按字符数校验 6–128；提交前会本地检查长度与两次输入是否一致。</div>
-      {#if pwErr}<p class="err">{pwErr}</p>{/if}
-      {#if pwNotice}<p class="ok-line">{pwNotice}</p>{/if}
-      <div class="form-actions">
-        <button class="primary" on:click={changePassword} disabled={pwBusy}>
-          {pwBusy ? '提交中…' : '修改密码'}
-        </button>
       </div>
     </div>
-  </div>
 
-  <div class="card">
-    <h3>阅读排版</h3>
-    <ReadingLayout
-      font={settings.font_size}
-      line={settings.line_height}
-      width={widthId}
-      fontFamily={fontId}
-      theme={settings.theme}
-      busyField={layoutBusy}
-      showHints
-      on:font={(e) => (settings = { ...settings, font_size: e.detail })}
-      on:line={(e) => (settings = { ...settings, line_height: e.detail })}
-      on:width={(e) => pickWidth(e.detail)}
-      on:font-family={(e) => pickFont(e.detail)}
-      on:theme={(e) => pickTheme(e.detail)}
-    />
+    <div class="settings-col">
+      <div class="card">
+        <div class="section-head">
+          <h3>书架状态</h3>
+          <span class="page-count">个人阅读进度</span>
+        </div>
+        {#if shelfStatsErr}
+          <p class="stats-note err-text">
+            {shelfStatsErr}
+            <button class="ghost mini" on:click={loadShelfStats}>重试</button>
+          </p>
+        {:else if !shelfStats}
+          <p class="stats-note muted">读取中…</p>
+        {:else}
+          <div class="stat-grid">
+            <a class="card stat-card compact flat" href={href('/shelf?status=reading')}>
+              <b class="stat-num">{shelfStats.reading || 0}</b><span class="stat-label">在读</span>
+            </a>
+            <a class="card stat-card compact flat" href={href('/shelf?status=none')}>
+              <b class="stat-num">{shelfStats.unread || 0}</b><span class="stat-label">未读</span>
+            </a>
+            <a class="card stat-card compact flat" href={href('/shelf?status=finished')}>
+              <b class="stat-num">{shelfStats.finished || 0}</b><span class="stat-label">已读</span>
+            </a>
+            <a class="card stat-card compact flat" href={href('/shelf')}>
+              <b class="stat-num">{shelfStats.shelf || 0}</b><span class="stat-label">在书架</span>
+            </a>
+          </div>
+        {/if}
+      </div>
 
-    <div class="field">
-      <div class="field-label">阅读模式</div>
-      <select bind:value={settings.read_mode}>
-        {#each READ_MODES as m}
-          <option value={m.id}>{m.label}</option>
-        {/each}
-      </select>
-      <div class="muted field-hint">阅读器内切换模式也会同步保存到这里；翻页模式按屏幕高度分页并保留阅读位置。</div>
+      <div class="card">
+        <h3>账户</h3>
+        <div class="account-head">
+          <span class="muted">当前账号</span>
+          <b>{accountName || '未记录'}</b>
+          <span class="badge">{roleText(accountRole)}</span>
+        </div>
+
+        {#if isRealAdmin}
+          <div class="view-row">
+            <div>
+              <b>管理视图</b>
+              <div class="muted small">关闭后界面与普通读者一致，仅保留此开关；服务端权限不变。</div>
+            </div>
+            <label class="view-switch">
+              <input
+                type="checkbox"
+                checked={adminView}
+                on:change={(e) => dispatch('adminview', e.currentTarget.checked)}
+              />
+              <span>{adminView ? '已开启' : '已关闭'}</span>
+            </label>
+          </div>
+        {/if}
+
+        {#if accountRole === 'admin'}
+          <div class="warn-box">
+            <div class="warn-title">默认密码请立即修改</div>
+            <div class="warn-item">首次部署的 admin 账号可能仍在使用部署默认密码。修改成功后旧密码立即失效，所有已登录设备都需要用新密码重新登录。</div>
+          </div>
+        {/if}
+
+        <div class="field">
+          <div class="field-label">修改密码</div>
+          <input
+            type="password"
+            placeholder="当前密码"
+            autocomplete="current-password"
+            bind:value={pwOld}
+          />
+          <div style="height:8px"></div>
+          <input
+            type="password"
+            placeholder="新密码（6–128 个字符）"
+            autocomplete="new-password"
+            bind:value={pwNew}
+          />
+          <div style="height:8px"></div>
+          <input
+            type="password"
+            placeholder="再次输入新密码"
+            autocomplete="new-password"
+            bind:value={pwConfirm}
+          />
+          <div class="muted field-hint">密码按字符数校验 6–128；提交前会本地检查长度与两次输入是否一致。</div>
+          {#if pwErr}<p class="err">{pwErr}</p>{/if}
+          {#if pwNotice}<p class="ok-line">{pwNotice}</p>{/if}
+          <div class="form-actions">
+            <button class="primary" on:click={changePassword} disabled={pwBusy}>
+              {pwBusy ? '提交中…' : '修改密码'}
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -419,6 +425,9 @@
 <style>
   .me-page { max-width: 960px; margin: 0 auto; }
   .settings-wrap { display: grid; gap: 12px; }
+  /* 显式分栏：左右各自连续堆叠，避免自动排布被高卡片撑出大段空白 */
+  .settings-cols { display: grid; gap: 12px; align-items: start; }
+  .settings-col { display: grid; gap: 12px; align-content: start; }
   .stats-card { grid-column: 1 / -1; }
   .stats-note { margin: 10px 0 0; font-size: 13px; line-height: 1.5; }
   .err-text { color: var(--err); }
