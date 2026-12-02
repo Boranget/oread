@@ -1,5 +1,5 @@
 <script>
-  import { createEventDispatcher, onMount } from 'svelte';
+  import { createEventDispatcher, onDestroy, onMount } from 'svelte';
   import { api, describeFailure } from './api.js';
   import { confirmDialog } from './dialog.js';
   import BookFileEditor from './BookFileEditor.svelte';
@@ -52,6 +52,11 @@
   $: selectedChapter = chapters.find((c) => refOf(c) === chapterRef) || null;
   $: if (selectedChapter) loadThumbs();
 
+  // 正文图片预览缓存：key 是「章节 href + 相对 src」，值是 object URL 的 Promise。
+  // 模型里始终保存相对地址，这里只负责让管理端能看到图。
+  const imagePreviewCache = new Map();
+  const ABSOLUTE_IMAGE = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i;
+
   onMount(() => {
     load();
     window.addEventListener('keydown', onKey);
@@ -59,6 +64,15 @@
       window.removeEventListener('keydown', onKey);
       clearThumbs();
     };
+  });
+
+  onDestroy(() => {
+    for (const p of imagePreviewCache.values()) {
+      p.then((url) => {
+        if (url) URL.revokeObjectURL(url);
+      }).catch(() => {});
+    }
+    imagePreviewCache.clear();
   });
 
   function onKey(e) {
@@ -257,6 +271,46 @@
   function paragraphsToHtml(paragraphs) {
     const list = (paragraphs || []).map((p) => String(p || '').trim()).filter(Boolean);
     return list.length ? list.map((p) => `<p>${escapeHtml(p)}</p>`).join('') : '<p></p>';
+  }
+
+  // 章节内相对图片 → oread-img:// 本地代理。解析失败返回空串，编辑器显示占位。
+  function resolveEditorImage(src) {
+    const raw = String(src || '').trim();
+    if (!raw || ABSOLUTE_IMAGE.test(raw)) return Promise.resolve(raw);
+    const chapter = chapters.find((c) => refOf(c) === chapterRef);
+    if (!chapter || !chapter.href || !data || !data.book_id) return Promise.resolve('');
+    const key = `${chapter.href}\u0000${raw}`;
+    const cached = imagePreviewCache.get(key);
+    if (cached) return cached;
+    const pending = (async () => {
+      const dir = String(chapter.href).split('/').slice(0, -1);
+      const out = dir.slice();
+      for (const part of raw.replace(/^\.\//, '').split('/')) {
+        if (!part || part === '.') continue;
+        if (part === '..') out.pop();
+        else out.push(part);
+      }
+      if (!out.length) return '';
+      const href = `OEBPS/${out.join('/')}`;
+      const res = await api.comicImage('', `oread-img://${data.book_id}/${href}`);
+      return res.objectUrl || '';
+    })().catch(() => '');
+    imagePreviewCache.set(key, pending);
+    return pending;
+  }
+
+  // 插图上传：先落盘并登记 OPF，再把返回的相对 src 插进当前章节。
+  async function uploadChapterImage({ dataUrl }) {
+    const res = await api.addBookChapterImage({
+      book_url: bookUrl,
+      chapter_url: chapterRef,
+      revision: chapterRevision,
+      data: dataUrl,
+    });
+    revision = Number(res.revision) || revision;
+    chapterRevision = Math.max(chapterRevision, revision);
+    notice = '图片已写入书目录，保存本章后生效';
+    return { src: res.src, alt: '' };
   }
 
   async function selectChapter() {
@@ -780,6 +834,8 @@
                       this={RichEditor}
                       html={chapterHtml}
                       disabled={!chapterEditable}
+                      resolveImage={resolveEditorImage}
+                      uploadImage={uploadChapterImage}
                       on:change={onChapterChange}
                     />
                   {/key}
@@ -787,7 +843,7 @@
                   <p class="muted tiny-note">编辑器加载中…</p>
                 {/if}
                 <p class="muted tiny-note">
-                  支持段落、标题、列表、代码块与分隔线；内联加粗/斜体会在保存时拍平为纯文本。
+                  支持段落、标题、列表、代码块、分隔线与插图（JPEG / WebP）；内联加粗/斜体会在保存时拍平为纯文本。
                 </p>
               {/if}
             </section>

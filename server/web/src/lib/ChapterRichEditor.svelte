@@ -8,13 +8,68 @@
   /** 初始 HTML 片段。切换章节时由父组件用 keyed block 重建。 */
   export let html = '';
   export let disabled = false;
+  /** 把章节内相对图片地址解析成可预览的 blob URL；失败返回空串。 */
+  export let resolveImage = null;
+  /** 上传图片：接收 base64 data URL，返回 `{ src }`（相对章节的地址）。 */
+  export let uploadImage = null;
 
   const dispatch = createEventDispatcher();
 
   let host = null;
+  let fileInput = null;
   let editor = null;
   let ready = false;
   let active = {};
+  let uploading = false;
+  let imageErr = '';
+
+  // 自定义图片节点视图：模型里保存相对 src，DOM 只用解析后的 blob URL 预览。
+  // 这样既不会把 oread-img:// / blob: 写进 XHTML，也不会因 ProseMirror 的
+  // DOM 同步把浏览器地址误当成正文数据。
+  const LocalImage = Image.extend({
+    addNodeView() {
+      return ({ node }) => {
+        const dom = document.createElement('div');
+        dom.className = 'be-img';
+        const img = document.createElement('img');
+        img.draggable = false;
+        dom.appendChild(img);
+        let current = '';
+        let destroyed = false;
+
+        const paint = (n) => {
+          const src = String(n.attrs.src || '');
+          img.alt = String(n.attrs.alt || '');
+          if (src === current) return;
+          current = src;
+          img.classList.add('be-img-pending');
+          Promise.resolve(resolveImage ? resolveImage(src) : src)
+            .then((url) => {
+              if (destroyed || current !== src) return;
+              img.classList.remove('be-img-pending');
+              if (url) img.src = url;
+              else img.removeAttribute('src');
+            })
+            .catch(() => {
+              if (!destroyed && current === src) img.classList.remove('be-img-pending');
+            });
+        };
+
+        paint(node);
+        return {
+          dom,
+          update(updated) {
+            if (updated.type.name !== 'image') return false;
+            paint(updated);
+            return true;
+          },
+          destroy() {
+            destroyed = true;
+          },
+        };
+      };
+    },
+  }).configure({ inline: false, allowBase64: false });
 
   onMount(() => {
     if (!host) return;
@@ -38,7 +93,7 @@
           // 归一化模型没有“段内换行”：<br> 会被服务端折叠成空格，直接关掉避免误导。
           hardBreak: false,
         }),
-        Image.configure({ inline: false, allowBase64: false }),
+        LocalImage,
         Placeholder.configure({ placeholder: '开始写作，或从左侧选择章节…' }),
       ],
       editorProps: {
@@ -106,6 +161,36 @@
   function redo() {
     run((c) => c.redo());
   }
+
+  function readAsDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(reader.error || new Error('读取图片失败'));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function onImageFile(e) {
+    const file = e.currentTarget.files && e.currentTarget.files[0];
+    e.currentTarget.value = '';
+    if (!file || !uploadImage) return;
+    imageErr = '';
+    uploading = true;
+    try {
+      const dataUrl = await readAsDataUrl(file);
+      const res = await uploadImage({ dataUrl, name: file.name, mime: file.type });
+      if (res && res.src) {
+        const alt = String(file.name || '').replace(/\.[^.]+$/, '');
+        editor.chain().focus().setImage({ src: res.src, alt: res.alt || alt }).run();
+      }
+    } catch (err) {
+      imageErr =
+        (err && (err.message || err.error || err.code)) || '图片上传失败，请确认是 JPEG / WebP';
+    } finally {
+      uploading = false;
+    }
+  }
 </script>
 
 <div class="rt">
@@ -130,10 +215,26 @@
       代码块
     </button>
     <button type="button" on:click={insertRule} disabled={disabled}>分隔线</button>
+    <span class="rt-sep"></span>
+    <button
+      type="button"
+      on:click={() => fileInput && fileInput.click()}
+      disabled={disabled || uploading || !uploadImage}
+    >
+      {uploading ? '上传中…' : '插入图片'}
+    </button>
+    <input
+      class="rt-file"
+      type="file"
+      accept="image/jpeg,image/webp"
+      bind:this={fileInput}
+      on:change={onImageFile}
+    />
     <div class="spacer"></div>
     <button type="button" class="ghost" on:click={undo} disabled={disabled}>撤销</button>
     <button type="button" class="ghost" on:click={redo} disabled={disabled}>重做</button>
   </div>
+  {#if imageErr}<p class="rt-err">{imageErr}</p>{/if}
   <div class="rt-host" bind:this={host} class:rt-disabled={disabled}></div>
   {#if !ready}<p class="muted tiny-note">编辑器加载中…</p>{/if}
 </div>
@@ -167,6 +268,14 @@
     height: 18px;
     margin: 0 4px;
     background: var(--border);
+  }
+  .rt-file {
+    display: none;
+  }
+  .rt-err {
+    margin: 0;
+    color: var(--danger, #b91c1c);
+    font-size: 12px;
   }
   .rt-host {
     min-height: 360px;
@@ -214,10 +323,22 @@
     border-top: 1px solid var(--border);
     margin: 1em 0;
   }
-  .rt-host :global(.ProseMirror img) {
+  .rt-host :global(.ProseMirror .be-img) {
+    margin: 0.6em 0;
+    text-align: center;
+  }
+  .rt-host :global(.ProseMirror .be-img img) {
     max-width: 100%;
     display: block;
-    margin: 0.6em auto;
+    margin: 0 auto;
+  }
+  .rt-host :global(.ProseMirror .be-img-pending) {
+    min-width: 120px;
+    min-height: 80px;
+    background: var(--panel-2, rgba(127, 127, 127, 0.08));
+  }
+  .rt-host :global(.ProseMirror .be-img.ProseMirror-selectednode) {
+    outline: 2px solid var(--accent, #3b82f6);
   }
   .rt-host :global(.ProseMirror p.is-editor-empty:first-child::before) {
     content: attr(data-placeholder);

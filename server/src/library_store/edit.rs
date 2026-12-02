@@ -9,10 +9,14 @@ use std::fmt;
 use std::io;
 use std::path::Path;
 
+use sha2::{Digest, Sha256};
+
 use super::comic::{self, ComicMeta, ComicPage};
 use super::read::{blocks_to_html, body_blocks};
-use super::{atomic_write, lock_book, safe_join, ChapterItem, CoverItem, OpfMeta, Store};
-use boranlib_ebook::html::Block;
+use super::{
+    atomic_write, lock_book, safe_join, ChapterItem, CoverItem, ImageItem, OpfMeta, Store,
+};
+use boranlib_ebook::html::{lossy_features, Block};
 
 #[derive(Debug)]
 pub enum EditError {
@@ -225,11 +229,14 @@ pub async fn save_comic_meta(
 }
 
 /// 读一章的结构化正文。占位章/卷标题返回 `None`。
+///
+/// 同时带回原始 XHTML：`unsupported` 判定要看原始标签（ruby/SVG/表格等），
+/// 只看归一化后的块会漏掉已被拍平的结构。
 async fn chapter_blocks(
     store: &Store,
     book_url: &str,
     chapter_ref: &str,
-) -> Result<Option<(OpfMeta, ChapterItem, Vec<Block>)>, EditError> {
+) -> Result<Option<(OpfMeta, ChapterItem, String, Vec<Block>)>, EditError> {
     let opened = store
         .open_book(book_url)
         .await?
@@ -248,11 +255,8 @@ async fn chapter_blocks(
     if super::is_pending_html(&xhtml) {
         return Ok(None);
     }
-    Ok(Some((
-        opened.meta,
-        item.clone(),
-        body_blocks(&xhtml, &item.title),
-    )))
+    let blocks = body_blocks(&xhtml, &item.title);
+    Ok(Some((opened.meta, item.clone(), xhtml, blocks)))
 }
 
 fn paragraphs_of(blocks: Vec<Block>) -> Vec<String> {
@@ -276,7 +280,8 @@ pub async fn chapter_paragraphs(
     book_url: &str,
     chapter_ref: &str,
 ) -> Result<Option<(OpfMeta, ChapterItem, Vec<String>)>, EditError> {
-    let Some((meta, item, blocks)) = chapter_blocks(store, book_url, chapter_ref).await? else {
+    let Some((meta, item, _xhtml, blocks)) = chapter_blocks(store, book_url, chapter_ref).await?
+    else {
         return Ok(None);
     };
     Ok(Some((meta, item, paragraphs_of(blocks))))
@@ -291,10 +296,16 @@ pub async fn chapter_document(
     book_url: &str,
     chapter_ref: &str,
 ) -> Result<Option<(OpfMeta, ChapterItem, String, Vec<String>, Vec<String>)>, EditError> {
-    let Some((meta, item, blocks)) = chapter_blocks(store, book_url, chapter_ref).await? else {
+    let Some((meta, item, xhtml, blocks)) = chapter_blocks(store, book_url, chapter_ref).await?
+    else {
         return Ok(None);
     };
-    let mut unsupported = Vec::new();
+    // 原始标签优先：ruby / SVG / 行内公式会被 to_blocks 拍平，归一化后的块里
+    // 已经看不出它们。再补一遍块级兜底，防止解析器新增结构时漏报。
+    let mut unsupported: Vec<String> = lossy_features(&xhtml)
+        .into_iter()
+        .map(str::to_string)
+        .collect();
     for b in &blocks {
         let name = match b {
             Block::Table(_) => "表格",
@@ -411,14 +422,19 @@ fn chapter_ref_of(book_url: &str, item: &ChapterItem) -> String {
         .unwrap_or_else(|| format!("local:{book_url}#{}", item.id))
 }
 
+/// 章节结构变化后的旧索引映射：下标是旧章号，`None` 表示该章已被删除。
+pub type ChapterIndexMap = Vec<Option<usize>>;
+
 /// 新建一章。`after` 为空时追加到末尾；文件序号只增不减。
+///
+/// 返回旧章号 → 新章号的映射，供调用方同步用户库里的阅读进度/书签。
 pub async fn create_chapter(
     store: &Store,
     book_url: &str,
     revision: u64,
     title: &str,
     after: Option<&str>,
-) -> Result<(OpfMeta, ChapterItem), EditError> {
+) -> Result<(OpfMeta, ChapterItem, ChapterIndexMap), EditError> {
     let title = title.trim();
     let title = if title.is_empty() { "新章节" } else { title };
     let _guard = lock_book(book_url).await;
@@ -428,6 +444,7 @@ pub async fn create_chapter(
         .ok_or_else(|| EditError::NotFound("书目录尚未建立".into()))?;
     require_revision(opened.meta.revision, revision)?;
     let mut meta = opened.meta;
+    let old_len = meta.chapters.len();
     let pos = match after.map(str::trim).filter(|s| !s.is_empty()) {
         Some(r) => meta
             .chapter_index_by_ref(book_url, r)
@@ -458,7 +475,10 @@ pub async fn create_chapter(
     store.write_nav(&opened.dir, &meta).await?;
     store.write_opf(&opened.dir, &meta).await?;
     super::index::sync_book(store, book_url).await;
-    Ok((meta, item))
+    let map = (0..old_len)
+        .map(|i| Some(if i < pos { i } else { i + 1 }))
+        .collect();
+    Ok((meta, item, map))
 }
 
 /// 删除一章并移除它的正文文件。至少保留一章，避免生成空 spine。
@@ -467,7 +487,7 @@ pub async fn delete_chapter(
     book_url: &str,
     revision: u64,
     chapter_ref: &str,
-) -> Result<(OpfMeta, ChapterItem), EditError> {
+) -> Result<(OpfMeta, ChapterItem, ChapterIndexMap), EditError> {
     let _guard = lock_book(book_url).await;
     let opened = store
         .open_book(book_url)
@@ -475,6 +495,7 @@ pub async fn delete_chapter(
         .ok_or_else(|| EditError::NotFound("书目录尚未建立".into()))?;
     require_revision(opened.meta.revision, revision)?;
     let mut meta = opened.meta;
+    let old_len = meta.chapters.len();
     let idx = meta
         .chapter_index_by_ref(book_url, chapter_ref)
         .ok_or_else(|| EditError::NotFound("目录里没有这一章".into()))?;
@@ -489,7 +510,18 @@ pub async fn delete_chapter(
     store.write_nav(&opened.dir, &meta).await?;
     store.write_opf(&opened.dir, &meta).await?;
     super::index::sync_book(store, book_url).await;
-    Ok((meta, item))
+    let map = (0..old_len)
+        .map(|i| {
+            if i == idx {
+                None
+            } else if i < idx {
+                Some(i)
+            } else {
+                Some(i - 1)
+            }
+        })
+        .collect();
+    Ok((meta, item, map))
 }
 
 /// 按前端给出的完整顺序重排 spine。只改 OPF/nav，不重命名任何章节文件。
@@ -498,7 +530,7 @@ pub async fn reorder_chapters(
     book_url: &str,
     revision: u64,
     chapter_refs: &[String],
-) -> Result<OpfMeta, EditError> {
+) -> Result<(OpfMeta, ChapterIndexMap), EditError> {
     let _guard = lock_book(book_url).await;
     let opened = store
         .open_book(book_url)
@@ -529,14 +561,121 @@ pub async fn reorder_chapters(
         return Err(EditError::BadRequest("章节顺序缺少条目".into()));
     }
     if ordered == meta.chapters {
-        return Ok(meta);
+        let map = (0..meta.chapters.len()).map(Some).collect();
+        return Ok((meta, map));
     }
+    // 用 id 建新顺序索引，再反查每个旧章号的新位置。
+    let new_index: HashMap<&str, usize> = ordered
+        .iter()
+        .enumerate()
+        .map(|(i, c)| (c.id.as_str(), i))
+        .collect();
+    let map: ChapterIndexMap = meta
+        .chapters
+        .iter()
+        .map(|c| new_index.get(c.id.as_str()).copied())
+        .collect();
     meta.chapters = ordered;
     meta.bump();
     store.write_nav(&opened.dir, &meta).await?;
     store.write_opf(&opened.dir, &meta).await?;
     super::index::sync_book(store, book_url).await;
-    Ok(meta)
+    Ok((meta, map))
+}
+
+/// 计算 `from_file` 所在目录到 `target`（均相对 `OEBPS/`）的相对地址。
+fn relative_href(from_file: &str, target: &str) -> String {
+    let mut from: Vec<&str> = from_file.split('/').collect();
+    from.pop();
+    let to: Vec<&str> = target.split('/').collect();
+    let mut common = 0;
+    while common < from.len() && common < to.len() && from[common] == to[common] {
+        common += 1;
+    }
+    let mut out = String::new();
+    for _ in common..from.len() {
+        out.push_str("../");
+    }
+    out.push_str(&to[common..].join("/"));
+    out
+}
+
+/// 把一张新插图写进 `OEBPS/images/` 并登记 OPF manifest。
+///
+/// 返回 `(meta, item, src)`；`src` 是相对**当前章节文件**的地址，可直接写进
+/// XHTML / TipTap。相同内容的图片按 sha256 去重，重复上传不会推进修订号。
+pub async fn add_chapter_image(
+    store: &Store,
+    book_url: &str,
+    chapter_ref: &str,
+    revision: u64,
+    data: &[u8],
+) -> Result<(OpfMeta, ImageItem, String), EditError> {
+    let (mime, ext) = detect_image(data)?;
+    let _guard = lock_book(book_url).await;
+    let opened = store
+        .open_book(book_url)
+        .await?
+        .ok_or_else(|| EditError::NotFound("书目录尚未建立".into()))?;
+    require_revision(opened.meta.revision, revision)?;
+    let idx = opened
+        .meta
+        .chapter_index_by_ref(book_url, chapter_ref)
+        .ok_or_else(|| EditError::NotFound("目录里没有这一章".into()))?;
+    let chapter = opened.meta.chapters[idx].clone();
+    if chapter.is_volume {
+        return Err(EditError::BadRequest("卷标题不能插入图片".into()));
+    }
+
+    let mut hasher = Sha256::new();
+    hasher.update(data);
+    let hash = format!("{:x}", hasher.finalize());
+    let href = format!("images/{hash}.{ext}");
+    let src = relative_href(&chapter.href, &href);
+
+    let mut meta = opened.meta;
+    if let Some(existing) = meta.images.iter().find(|i| i.href == href).cloned() {
+        ensure_image_file(&opened.dir, &href, data).await?;
+        return Ok((meta, existing, src));
+    }
+
+    let path = safe_join(&opened.dir.join("OEBPS"), &href)?;
+    let exists = tokio::fs::metadata(&path)
+        .await
+        .map(|m| m.is_file())
+        .unwrap_or(false);
+    if !exists {
+        atomic_write(&path, data).await?;
+    }
+
+    // manifest id 用完整 sha256，避免只取前缀时和旧插图撞 id。
+    let mut id = format!("img-{hash}");
+    if meta.images.iter().any(|i| i.id == id && i.href != href) {
+        id = format!("img-{hash}-{}", meta.images.len() + 1);
+    }
+    let item = ImageItem {
+        id,
+        href: href.clone(),
+        media_type: mime.to_string(),
+    };
+    meta.images.push(item.clone());
+    meta.bump();
+    store.write_opf(&opened.dir, &meta).await?;
+    super::index::sync_book(store, book_url).await;
+    Ok((meta, item, src))
+}
+
+/// 图片已登记在 manifest 但文件被手工删掉时补写，避免留下坏引用。
+async fn ensure_image_file(dir: &Path, href: &str, data: &[u8]) -> Result<(), EditError> {
+    let path = safe_join(&dir.join("OEBPS"), href)?;
+    let exists = tokio::fs::metadata(&path)
+        .await
+        .map(|m| m.is_file())
+        .unwrap_or(false);
+    if !exists {
+        atomic_write(&path, data).await?;
+    }
+    Ok(())
 }
 
 /// 以文件内容判定图片格式，不信任客户端声明的 MIME：避免把 PNG 存成 .jpg、
@@ -800,12 +939,14 @@ mod tests {
         let (store, book_url, dir) = text_book(&root).await;
         let meta = store.open_book(&book_url).await.unwrap().unwrap().meta;
 
-        let (meta, item) = create_chapter(&store, &book_url, meta.revision, "新章", None)
-            .await
-            .unwrap();
+        let (meta, item, created_map) =
+            create_chapter(&store, &book_url, meta.revision, "新章", None)
+                .await
+                .unwrap();
         assert_eq!(item.id, "ch-0002");
         assert_eq!(meta.chapters.len(), 2);
         assert_eq!(meta.chapters[1].id, "ch-0002");
+        assert_eq!(created_map, vec![Some(0)]);
         assert!(dir.join("OEBPS").join(&item.href).is_file());
 
         // 富文本保存：标题与列表必须经过服务端重新解析后落盘。
@@ -826,7 +967,7 @@ mod tests {
         // 重排：只改 spine，不改任何文件名。
         let old = meta.chapters[0].clone();
         let old_ref = chapter_ref_of(&book_url, &old);
-        let meta = reorder_chapters(
+        let (meta, order_map) = reorder_chapters(
             &store,
             &book_url,
             meta.revision,
@@ -836,13 +977,15 @@ mod tests {
         .unwrap();
         assert_eq!(meta.chapters[0].id, "ch-0002");
         assert_eq!(meta.chapters[1].id, old.id);
+        assert_eq!(order_map, vec![Some(1), Some(0)]);
         assert!(dir.join("OEBPS").join(&old.href).is_file());
 
         // 删除原章节：OPF 条目与正文文件一起移除。
-        let (meta, _) = delete_chapter(&store, &book_url, meta.revision, &old_ref)
+        let (meta, _, delete_map) = delete_chapter(&store, &book_url, meta.revision, &old_ref)
             .await
             .unwrap();
         assert_eq!(meta.chapters.len(), 1);
+        assert_eq!(delete_map, vec![Some(0), None]);
         assert!(!dir.join("OEBPS").join(&old.href).exists());
 
         std::fs::remove_dir_all(root).ok();
@@ -870,6 +1013,68 @@ mod tests {
         assert_eq!(unsupported, vec!["表格"]);
         assert!(loaded.contains("<table"), "html={loaded}");
         assert_eq!(meta.chapters.len(), 1);
+
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[tokio::test]
+    async fn ruby_and_svg_chapters_are_read_only() {
+        let root = temp_root("chapter-lossy");
+        let (store, book_url, dir) = text_book(&root).await;
+        let meta = store.open_book(&book_url).await.unwrap().unwrap().meta;
+        let chapter = meta.chapters[0].clone();
+        let chapter_ref = chapter_ref_of(&book_url, &chapter);
+        tokio::fs::write(
+            dir.join("OEBPS").join(&chapter.href),
+            "<html><body><p>漢<ruby>字<rt>じ</rt></ruby></p><svg><text>图</text></svg></body></html>",
+        )
+        .await
+        .unwrap();
+
+        let (_, _, _, _, unsupported) = chapter_document(&store, &book_url, &chapter_ref)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(unsupported, vec!["注音", "SVG"]);
+
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[tokio::test]
+    async fn chapter_image_is_written_registered_and_deduped() {
+        let root = temp_root("chapter-image");
+        let (store, book_url, dir) = text_book(&root).await;
+        let meta = store.open_book(&book_url).await.unwrap().unwrap().meta;
+        let chapter_ref = chapter_ref_of(&book_url, &meta.chapters[0]);
+        let jpeg = jpeg_1x1();
+
+        let (after, item, src) =
+            add_chapter_image(&store, &book_url, &chapter_ref, meta.revision, &jpeg)
+                .await
+                .unwrap();
+        assert_eq!(item.media_type, "image/jpeg");
+        assert!(item.href.starts_with("images/"));
+        assert!(item.href.ends_with(".jpg"));
+        assert_eq!(src, format!("../{}", item.href));
+        assert!(after.revision > meta.revision);
+        assert!(dir.join("OEBPS").join(&item.href).is_file());
+        let manifest = store
+            .read_opf(&dir)
+            .await
+            .unwrap()
+            .images
+            .iter()
+            .any(|i| i.href == item.href && i.id == item.id);
+        assert!(manifest, "新插图必须登记进 OPF manifest");
+
+        // 同一内容重复上传：复用条目，不再推进修订号。
+        let (again, same, same_src) =
+            add_chapter_image(&store, &book_url, &chapter_ref, after.revision, &jpeg)
+                .await
+                .unwrap();
+        assert_eq!(again.revision, after.revision);
+        assert_eq!(same.href, item.href);
+        assert_eq!(same_src, src);
 
         std::fs::remove_dir_all(root).ok();
     }
