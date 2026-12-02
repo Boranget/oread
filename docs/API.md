@@ -2610,15 +2610,18 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
 
 ### 6.12.12 管理员编辑书目录（`/api/library/book/edit*`）
 
-> 现状：v1 端点保持可用；calibre 式的文件树/源码编辑见 6.12.13。v1 只改段落，
-> 含图片的章节仍需用 6.12.13 直接改源码。
+> 现状：正文编辑器由 TipTap 驱动，提交 HTML，服务端重新解析成语义块后落盘；旧的
+> `paragraphs[]` 契约仍保持兼容。章节可新建、删除、重排（仅文字书）。calibre 式的文件树 /
+> 源码编辑见 6.12.13，保留给需要直接改 XHTML/CSS/OPF 的高级场景。
 
 - 鉴权：全部 **admin**。
 - 对象：入馆/同步目录时已归一化的书目录，管理员不接触原始网页 CSS/JS。元数据编辑复用 6.12.3
-  （同时写目录）；本节只放正文、封面与漫画单页。
-- 乐观锁：`GET /api/library/book/edit` 返回 `revision`；正文/封面/漫画页保存必须带同一修订号，
-  不匹配返回 `409`（`conflict`），调用方应刷新后重试。
+  （同时写目录）；本节只放正文、章节结构、封面与漫画单页。
+- 乐观锁：`GET /api/library/book/edit` 返回 `revision`；正文、章节结构、封面、漫画页保存必须带同一
+  修订号，不匹配返回 `409`（`conflict`），调用方应刷新后重试。
 - 未缓存章节：`GET /api/library/book/edit/chapter` 对未下载章节返回 `404`，提示先打开一次或等整本下载完成。
+- 章节结构：新建/重排只改 `content.opf` spine 与 `nav.xhtml`，**不重命名任何旧章节文件**；删除会
+  同时移除正文文件。新建章 ID 只增不减（`ch-0002`…），文件为 `OEBPS/chapters/<id>.xhtml`。
 - 图片请求体：JSON + base64（可带 `data:image/...;base64,` 前缀）。单请求上限 16 MB、图片本体
   上限 10 MB；服务端按文件内容识别格式，**只接受 JPEG / WebP**（本服务只编译这两种解码器，
   墨水屏灰度与长条切片也依赖它们），不信任客户端声明的 MIME。
@@ -2626,8 +2629,11 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
 | 端点 | 说明 |
 |---|---|
 | `GET /api/library/book/edit?book_url=` | 编辑视图：`{ok, kind:"text"\|"comic", book_url, book_id, tier, revision, meta, cover, chapters}` |
-| `GET /api/library/book/edit/chapter?book_url=&chapter_url=` | `{ok, revision, title, paragraphs[]}`；卷标题/占位章返回 `400`/`404` |
-| `POST /api/library/book/edit/chapter` | body `{book_url, chapter_url, revision, paragraphs[]}` → `{ok, revision}` |
+| `GET /api/library/book/edit/chapter?book_url=&chapter_url=` | `{ok, revision, title, html, paragraphs[], editable, unsupported[]}`；卷标题/占位章返回 `400`/`404` |
+| `POST /api/library/book/edit/chapter` | body `{book_url, chapter_url, revision, html}`（新）或 `{..., paragraphs[]}`（兼容）→ `{ok, revision}` |
+| `POST /api/library/book/edit/chapter/create` | body `{book_url, revision, title, after?}` → `{ok, revision, chapters[], chapter, ref}`；`after` 为空追加到末尾 |
+| `POST /api/library/book/edit/chapter/delete` | body `{book_url, chapter_url, revision}` → `{ok, revision, chapters[], deleted}`；至少保留一章 |
+| `POST /api/library/book/edit/chapter/order` | body `{book_url, revision, chapter_refs[]}` → `{ok, revision, chapters[]}`；必须是完整章节列表 |
 | `POST /api/library/book/edit/cover` | body `{book_url, revision, mime, data}` 或 `{book_url, revision, url}` → `{ok, revision, cover:{href, media_type, url}}` |
 | `POST /api/library/book/edit/page` | body `{book_url, chapter_url, href, revision, mime, data}` → `{ok, revision, page:{href, mime, width, height, bytes}}` |
 
@@ -2635,6 +2641,12 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
   - `meta`：与 `content.opf` / `oread.json` 一致（`title/author/language/publisher/pubdate/description/subjects/series/series_index/isbn`）。
   - `cover`：文字书为 `{href, media_type, data_url}`（≤4 MB 才带 `data_url`），无封面为 `null`；漫画恒为 `null`。
   - `chapters[]`：文字书 `{id, title, url, is_volume, cached}`；漫画 `{id, title, url, is_volume, pages, cached}`。
+- 正文提交：
+  - `html` 会先经 `boranlib_ebook::html::to_blocks` 解析成标题/段落/列表/代码/图片/表格/公式等语义块，
+    再由服务端重新序列化为 XHTML；客户端 HTML 不会原样落盘，脚本与未知标签被丢弃。
+  - 纯文本段落接口仍可用：含插图/列表/代码块的章节会拒绝纯文本保存，避免结构被抹掉。
+  - `editable=false` 表示本章含 TipTap 没有的节点（表格/公式），前端应只读展示并引导到文件编辑器；
+    `unsupported[]` 给出块名，便于提示具体原因。
 - 正文限制：最多 5000 段、单段 20000 字、总计 200 万字；空正文返回 `400`。
 - 换封面：接受 base64（`mime` + `data`）或图片网络地址（`url`）。网络地址由服务端经 `image_fetch` 下载（SSRF / MIME 校验，上限 10 MB），再写 `OEBPS/images/cover.<ext>` 并更新 OPF；旧扩展名不同会删除旧文件，同时把
   OPF 的 `cover-image` 指向 `OEBPS/images/cover.<ext>`，列表通过 `oread-img://<book_id>/OEBPS/images/cover.<ext>?v=<revision>` 读取。
@@ -2642,7 +2654,7 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
   旧扩展名文件删除。
 - 落盘顺序：正文/图片 → `nav.xhtml` → `content.opf`；漫画为图片 → `oread.json` → `ComicInfo.xml`。
   每一步都是同目录临时文件 + fsync + rename。
-- 范围（v1）：不增删/拆分/合并章节，不改漫画页数量。
+- 范围：文字书支持章节增删/排序；漫画页数量仍不可增删，只替换单页。
 
 ### 6.12.13 calibre 式文件编辑（`/api/library/book/edit/file*`）
 

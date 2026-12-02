@@ -24,10 +24,22 @@
 
   let chapterRef = '';
   let chapterTitle = '';
-  let paragraphsText = '';
+  let chapterHtml = '';
+  let loadedChapterHtml = '';
   let chapterRevision = 0;
   let chapterLoading = false;
+  let chapterLoadSeq = 0;
   let chapterErr = '';
+  let chapterDirty = false;
+  let chapterEditable = true;
+  let chapterUnsupported = [];
+  let chapterKey = 0;
+  let newChapterTitle = '';
+  let structureBusy = '';
+
+  // TipTap 只在打开正文页时按需加载，避免 ~150KB 编辑器进入首屏主包。
+  let RichEditor = null;
+  let richLoading = false;
 
   let coverPreview = '';
   let coverHref = '';
@@ -65,10 +77,22 @@
     ) {
       return;
     }
+    if (
+      tab === 'content' &&
+      chapterDirty &&
+      !(await confirmDialog({
+        message: '当前章节有未保存修改，关闭会丢弃。继续？',
+        confirmText: '关闭',
+        danger: true,
+      }))
+    ) {
+      return;
+    }
     dispatch('close');
   }
 
   async function switchTab(next) {
+    if (tab === next) return;
     if (tab === 'files' && next !== 'files' && fileDirty) {
       if (
         !(await confirmDialog({
@@ -81,7 +105,38 @@
       }
       fileDirty = false;
     }
+    if (tab === 'content' && next !== 'content' && chapterDirty) {
+      if (
+        !(await confirmDialog({
+          message: '当前章节有未保存修改，切换会丢弃。继续？',
+          confirmText: '切换',
+          danger: true,
+        }))
+      ) {
+        return;
+      }
+      // 丢弃改动：恢复成服务端最后一次返回的内容，避免切回来看到“假的已保存”。
+      chapterHtml = loadedChapterHtml;
+      chapterDirty = false;
+      chapterKey += 1;
+    }
     tab = next;
+    if (next === 'content') {
+      ensureRichEditor();
+      // 从「高级文件」切回来时重读当前章：源码保存可能改了正文或修订号。
+      if (chapterRef) await selectChapter();
+    }
+  }
+
+  async function ensureRichEditor() {
+    if (RichEditor || richLoading) return RichEditor;
+    richLoading = true;
+    try {
+      RichEditor = (await import('./ChapterRichEditor.svelte')).default;
+    } finally {
+      richLoading = false;
+    }
+    return RichEditor;
   }
 
   function emptyForm() {
@@ -144,10 +199,13 @@
       coverMime = res.cover && res.cover.media_type ? res.cover.media_type : '';
       // 重新载入后保留仍在目录里的当前章节。
       if (!chapters.some((c) => refOf(c) === chapterRef)) chapterRef = '';
+      // 元数据保存会推进修订号；未改动的正文可直接跟随新修订，避免下一次保存 409。
+      if (chapterRef && !chapterDirty) chapterRevision = revision;
       // 首次载入时应用入口参数：从阅读器打开时直接定位到当前章节。
       if (!initialApplied) {
         initialApplied = true;
         if (initialTab === 'content' || initialTab === 'cover' || initialTab === 'files') tab = initialTab;
+        if (tab === 'content') ensureRichEditor();
         if (initialChapter && chapters.some((c) => refOf(c) === initialChapter)) {
           chapterRef = initialChapter;
           await selectChapter();
@@ -188,24 +246,200 @@
     }
   }
 
+  function escapeHtml(text) {
+    return String(text || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function paragraphsToHtml(paragraphs) {
+    const list = (paragraphs || []).map((p) => String(p || '').trim()).filter(Boolean);
+    return list.length ? list.map((p) => `<p>${escapeHtml(p)}</p>`).join('') : '<p></p>';
+  }
+
   async function selectChapter() {
+    const seq = ++chapterLoadSeq;
+    chapterLoading = false;
     chapterErr = '';
-    paragraphsText = '';
+    chapterHtml = '';
+    loadedChapterHtml = '';
     chapterTitle = '';
+    chapterDirty = false;
+    chapterEditable = true;
+    chapterUnsupported = [];
     const c = chapters.find((x) => refOf(x) === chapterRef);
     if (!c) return;
     chapterTitle = c.title || '';
     if (kind === 'comic') return;
+    if (c.is_volume) {
+      chapterErr = '卷标题没有正文';
+      return;
+    }
     chapterLoading = true;
     try {
       const res = await api.bookEditChapter(bookUrl, chapterRef);
-      chapterRevision = Number(res.revision) || 0;
+      // 快速连点章节时只认最后一次请求，避免旧响应覆盖新选择。
+      if (seq !== chapterLoadSeq) return;
+      chapterRevision = Math.max(chapterRevision, Number(res.revision) || 0);
       chapterTitle = res.title || chapterTitle;
-      paragraphsText = (res.paragraphs || []).join('\n');
+      chapterHtml = res.html || paragraphsToHtml(res.paragraphs);
+      loadedChapterHtml = chapterHtml;
+      chapterEditable = res.editable !== false;
+      chapterUnsupported = res.unsupported || [];
+      chapterKey += 1;
+      ensureRichEditor();
     } catch (e) {
-      chapterErr = describeFailure(e, '读取本章');
+      if (seq === chapterLoadSeq) chapterErr = describeFailure(e, '读取本章');
     } finally {
-      chapterLoading = false;
+      if (seq === chapterLoadSeq) chapterLoading = false;
+    }
+  }
+
+  async function pickChapter(ref) {
+    if (ref === chapterRef) return;
+    if (
+      chapterDirty &&
+      !(await confirmDialog({
+        message: '当前章节有未保存修改，切换会丢弃。继续？',
+        confirmText: '切换',
+        danger: true,
+      }))
+    ) {
+      return;
+    }
+    chapterRef = ref;
+    await selectChapter();
+  }
+
+  function onChapterChange(e) {
+    chapterHtml = e.detail;
+    chapterDirty = chapterHtml !== loadedChapterHtml;
+  }
+
+  function applyChapterStructure(res) {
+    revision = Number(res.revision) || revision;
+    chapterRevision = revision;
+    chapters = res.chapters || chapters;
+    if (!chapters.some((c) => refOf(c) === chapterRef)) {
+      chapterRef = '';
+      chapterHtml = '';
+      loadedChapterHtml = '';
+      chapterDirty = false;
+    }
+  }
+
+  async function addChapter() {
+    chapterErr = '';
+    notice = '';
+    if (kind !== 'text') return;
+    if (
+      chapterDirty &&
+      !(await confirmDialog({
+        message: '当前章节有未保存修改，新增章节会丢弃。继续？',
+        confirmText: '新增',
+        danger: true,
+      }))
+    ) {
+      return;
+    }
+    structureBusy = 'create';
+    try {
+      const res = await api.createBookChapter({
+        book_url: bookUrl,
+        revision,
+        title: newChapterTitle.trim() || '新章节',
+        after: chapterRef || undefined,
+      });
+      applyChapterStructure(res);
+      chapterRef = res.ref || '';
+      newChapterTitle = '';
+      await selectChapter();
+      notice = '已新增章节';
+      dispatch('saved');
+    } catch (e) {
+      chapterErr = describeFailure(e, '新增章节');
+    } finally {
+      structureBusy = '';
+    }
+  }
+
+  async function deleteChapter(ref) {
+    const target = chapters.find((c) => refOf(c) === ref);
+    if (!target) return;
+    if (
+      !(await confirmDialog({
+        message: `删除《${target.title}》？正文文件会一并删除，不能撤销。`,
+        confirmText: '删除',
+        danger: true,
+      }))
+    ) {
+      return;
+    }
+    if (
+      target.is_volume === false &&
+      ref === chapterRef &&
+      chapterDirty &&
+      !(await confirmDialog({
+        message: '当前章节有未保存修改，删除会丢弃。继续？',
+        confirmText: '删除',
+        danger: true,
+      }))
+    ) {
+      return;
+    }
+    chapterErr = '';
+    notice = '';
+    structureBusy = 'delete';
+    try {
+      const res = await api.deleteBookChapter({
+        book_url: bookUrl,
+        chapter_url: ref,
+        revision,
+      });
+      applyChapterStructure(res);
+      if (ref === chapterRef) {
+        chapterRef = '';
+        chapterHtml = '';
+        loadedChapterHtml = '';
+        chapterTitle = '';
+      }
+      notice = '章节已删除';
+      dispatch('saved');
+    } catch (e) {
+      chapterErr = describeFailure(e, '删除章节');
+    } finally {
+      structureBusy = '';
+    }
+  }
+
+  async function moveChapter(index, delta) {
+    const to = index + delta;
+    if (to < 0 || to >= chapters.length) return;
+    if (chapterDirty) {
+      chapterErr = '请先保存当前章节，再调整章节顺序';
+      return;
+    }
+    const ordered = chapters.slice();
+    const [item] = ordered.splice(index, 1);
+    ordered.splice(to, 0, item);
+    chapterErr = '';
+    notice = '';
+    structureBusy = 'order';
+    try {
+      const res = await api.orderBookChapters({
+        book_url: bookUrl,
+        revision,
+        chapter_refs: ordered.map(refOf),
+      });
+      applyChapterStructure(res);
+      notice = '章节顺序已保存';
+      dispatch('saved');
+    } catch (e) {
+      chapterErr = describeFailure(e, '调整章节顺序');
+    } finally {
+      structureBusy = '';
     }
   }
 
@@ -248,30 +482,30 @@
   async function saveChapter() {
     chapterErr = '';
     notice = '';
-    const paragraphs = String(paragraphsText || '')
-      .split('\n')
-      .map((s) => s.trim())
-      .filter(Boolean);
-    if (!paragraphs.length) {
-      chapterErr = '正文不能为空';
-      return;
-    }
     busy = 'chapter';
+    const ref = chapterRef;
+    const html = chapterHtml;
     try {
       const res = await api.saveBookChapter({
         book_url: bookUrl,
-        chapter_url: chapterRef,
+        chapter_url: ref,
         revision: chapterRevision,
-        paragraphs,
+        html,
       });
       revision = Number(res.revision) || revision;
-      chapterRevision = revision;
+      // 保存期间若已切到别的章节，不要把旧章节的“已保存”状态套到新章节上；
+      // 但修订号是全书单调递增的，可以安全跟进，避免下一次保存误报冲突。
+      chapterRevision = Math.max(chapterRevision, revision);
+      if (chapterRef === ref) {
+        loadedChapterHtml = html;
+        chapterDirty = false;
+      }
       notice = '本章正文已保存';
       dispatch('saved');
     } catch (e) {
       chapterErr = describeFailure(e, '保存正文');
       // 修订冲突：重新读一次，避免用户继续在旧内容上编辑。
-      if (e && e.status === 409) await selectChapter();
+      if (e && e.status === 409 && chapterRef === ref) await selectChapter();
     } finally {
       busy = '';
     }
@@ -399,7 +633,7 @@
         </button>
         {#if kind === 'text'}
           <button class:on={tab === 'cover'} on:click={() => switchTab('cover')}>封面</button>
-          <button class:on={tab === 'files'} on:click={() => switchTab('files')}>文件</button>
+          <button class:on={tab === 'files'} on:click={() => switchTab('files')}>高级文件</button>
         {/if}
       </div>
 
@@ -455,59 +689,150 @@
           </button>
         </div>
       {:else if tab === 'content'}
-        <div class="be-row">
-          <select bind:value={chapterRef} on:change={selectChapter}>
-            <option value="">选择章节…</option>
-            {#each chapters.filter((c) => !c.is_volume) as c}
-              <option value={refOf(c)}>{c.title}{c.cached ? '' : '（未缓存）'}</option>
-            {/each}
-          </select>
-          <button class="ghost" on:click={selectChapter} disabled={!chapterRef || chapterLoading}>
-            {chapterLoading ? '读取中…' : '读取'}
-          </button>
-        </div>
-
         {#if chapterErr}<p class="err">{chapterErr}</p>{/if}
 
         {#if kind === 'text'}
-          {#if chapterRef && !chapterLoading}
-            <p class="muted tiny-note">{chapterTitle} · 每行一段，空行会被忽略 · 修订 {chapterRevision}</p>
-            <textarea class="be-body" rows="18" spellcheck="false" bind:value={paragraphsText}></textarea>
-            <div class="be-actions">
-              <button on:click={saveChapter} disabled={busy === 'chapter'}>
-                {busy === 'chapter' ? '保存中…' : '保存本章'}
-              </button>
-            </div>
-          {:else if !chapterRef}
-            <p class="muted tiny-note">先选择一章。未缓存的章节需要先打开一次或等整本下载完成。</p>
-          {/if}
-        {:else if selectedChapter}
-          <p class="muted tiny-note">{selectedChapter.title} · {selectedChapter.pages.length} 页 · 只接受 JPEG / WebP</p>
-          <div class="be-pages">
-            {#each selectedChapter.pages as page, i}
-              <div class="be-page" class:be-page-current={initialPage && page.href === initialPage}>
-                {#if thumbUrls[page.href]}
-                  <img src={thumbUrls[page.href]} alt={`第 ${i + 1} 页`} />
-                {:else}
-                  <div class="be-page-ph">第 {i + 1} 页</div>
-                {/if}
-                <div class="muted tiny-note">
-                  {page.width && page.height ? `${page.width}×${page.height} · ` : ''}{fmtBytes(page.bytes)}
-                </div>
-                <label class="be-file">
-                  {pageBusy === page.href ? '替换中…' : '替换'}
-                  <input
-                    type="file"
-                    accept="image/jpeg,image/webp"
-                    disabled={pageBusy === page.href}
-                    on:change={(e) => onPageFile(e, page)}
-                  />
-                </label>
+          <div class="be-chapters">
+            <aside class="be-chapter-side">
+              <div class="be-chapter-add">
+                <input
+                  placeholder="新章节标题"
+                  bind:value={newChapterTitle}
+                  on:keydown={(e) => {
+                    if (e.key === 'Enter') addChapter();
+                  }}
+                  disabled={!!structureBusy}
+                />
+                <button on:click={addChapter} disabled={!!structureBusy}>
+                  {structureBusy === 'create' ? '新增中…' : '新增'}
+                </button>
               </div>
-            {/each}
+              <ul class="be-chapter-list">
+                {#each chapters as c, i}
+                  <li class:on={refOf(c) === chapterRef} class:be-volume={c.is_volume}>
+                    <button class="be-chapter-pick" on:click={() => pickChapter(refOf(c))}>
+                      <span class="be-chapter-no">{i + 1}</span>
+                      <span class="be-chapter-name">{c.title}</span>
+                      {#if c.is_volume}<span class="badge">卷</span>{/if}
+                      {#if !c.cached && !c.is_volume}<span class="muted tiny-note">未缓存</span>{/if}
+                    </button>
+                    <span class="be-chapter-tools">
+                      <button
+                        class="ghost"
+                        title="上移"
+                        aria-label="上移"
+                        on:click={() => moveChapter(i, -1)}
+                        disabled={i === 0 || !!structureBusy}
+                      >↑</button>
+                      <button
+                        class="ghost"
+                        title="下移"
+                        aria-label="下移"
+                        on:click={() => moveChapter(i, 1)}
+                        disabled={i === chapters.length - 1 || !!structureBusy}
+                      >↓</button>
+                      <button
+                        class="ghost"
+                        title="删除"
+                        aria-label="删除"
+                        on:click={() => deleteChapter(refOf(c))}
+                        disabled={!!structureBusy || chapters.length <= 1}
+                      >×</button>
+                    </span>
+                  </li>
+                {/each}
+              </ul>
+              <p class="muted tiny-note">↑↓ 调整顺序；顺序保存到 OPF spine，不改文件名。</p>
+            </aside>
+
+            <section class="be-chapter-main">
+              {#if !chapterRef}
+                <p class="muted tiny-note">
+                  从左侧选择一章，或输入标题新增。未缓存的章节需要先打开一次或等整本下载完成。
+                </p>
+              {:else if chapterLoading}
+                <p class="muted tiny-note">读取中…</p>
+              {:else if selectedChapter && selectedChapter.is_volume}
+                <p class="muted tiny-note">{chapterTitle} 是卷标题，没有正文；可在左侧调整顺序或删除。</p>
+              {:else}
+                <div class="be-chapter-head">
+                  <b class="be-chapter-title">{chapterTitle}</b>
+                  <span class="muted tiny-note">修订 {chapterRevision}</span>
+                  <div class="spacer"></div>
+                  <button
+                    on:click={saveChapter}
+                    disabled={busy === 'chapter' || !chapterDirty || !chapterEditable}
+                  >
+                    {busy === 'chapter' ? '保存中…' : chapterDirty ? '保存本章' : '已保存'}
+                  </button>
+                </div>
+                {#if !chapterEditable}
+                  <p class="be-warn">
+                    本章含 {chapterUnsupported.join('、')}，TipTap 编辑器没有对应节点；已切换为只读，
+                    请用「高级文件」修改源码，避免保存时结构被拍平。
+                  </p>
+                {/if}
+                {#if !chapterEditable}
+                  <div class="be-readonly">{@html chapterHtml}</div>
+                {:else if RichEditor}
+                  {#key `${chapterRef}:${chapterKey}`}
+                    <svelte:component
+                      this={RichEditor}
+                      html={chapterHtml}
+                      disabled={!chapterEditable}
+                      on:change={onChapterChange}
+                    />
+                  {/key}
+                {:else}
+                  <p class="muted tiny-note">编辑器加载中…</p>
+                {/if}
+                <p class="muted tiny-note">
+                  支持段落、标题、列表、代码块与分隔线；内联加粗/斜体会在保存时拍平为纯文本。
+                </p>
+              {/if}
+            </section>
           </div>
         {:else}
-          <p class="muted tiny-note">先选择一话，再逐页替换。</p>
+          <div class="be-row">
+            <select bind:value={chapterRef} on:change={selectChapter}>
+              <option value="">选择章节…</option>
+              {#each chapters.filter((c) => !c.is_volume) as c}
+                <option value={refOf(c)}>{c.title}{c.cached ? '' : '（未缓存）'}</option>
+              {/each}
+            </select>
+            <button class="ghost" on:click={selectChapter} disabled={!chapterRef || chapterLoading}>
+              {chapterLoading ? '读取中…' : '读取'}
+            </button>
+          </div>
+
+          {#if selectedChapter}
+            <p class="muted tiny-note">{selectedChapter.title} · {selectedChapter.pages.length} 页 · 只接受 JPEG / WebP</p>
+            <div class="be-pages">
+              {#each selectedChapter.pages as page, i}
+                <div class="be-page" class:be-page-current={initialPage && page.href === initialPage}>
+                  {#if thumbUrls[page.href]}
+                    <img src={thumbUrls[page.href]} alt={`第 ${i + 1} 页`} />
+                  {:else}
+                    <div class="be-page-ph">第 {i + 1} 页</div>
+                  {/if}
+                  <div class="muted tiny-note">
+                    {page.width && page.height ? `${page.width}×${page.height} · ` : ''}{fmtBytes(page.bytes)}
+                  </div>
+                  <label class="be-file">
+                    {pageBusy === page.href ? '替换中…' : '替换'}
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/webp"
+                      disabled={pageBusy === page.href}
+                      on:change={(e) => onPageFile(e, page)}
+                    />
+                  </label>
+                </div>
+              {/each}
+            </div>
+          {:else}
+            <p class="muted tiny-note">先选择一话，再逐页替换。</p>
+          {/if}
         {/if}
       {:else if tab === 'cover'}
         {#if coverPreview}
@@ -542,6 +867,9 @@
           只接受 JPEG / WebP；也可以填图片直链，由服务端下载后写入书目录的 content.opf，馆藏列表会立即使用新封面。
         </p>
       {:else if tab === 'files'}
+        <p class="muted tiny-note">
+          源码 / 文件编辑只保留给高级场景：改 CSS、修 OPF、跨文件替换与 Check book。日常改正文请用「正文」。
+        </p>
         <BookFileEditor
           bookUrl={bookUrl}
           {revision}
@@ -570,7 +898,7 @@
     background: rgba(0, 0, 0, 0.45);
   }
   .be-panel {
-    width: min(980px, 100%);
+    width: min(1180px, 100%);
     padding: 14px 16px 18px;
     border: 1px solid var(--border);
     border-radius: 8px;
@@ -606,20 +934,159 @@
     color: var(--muted);
   }
   .be-field input,
-  .be-field textarea,
-  .be-body {
+  .be-field textarea {
     width: 100%;
     box-sizing: border-box;
   }
   .be-wide {
     grid-column: 1 / -1;
   }
-  .be-body {
-    min-height: 260px;
-    margin-top: 8px;
-    font-family: inherit;
+  .be-chapters {
+    display: grid;
+    grid-template-columns: minmax(230px, 300px) minmax(0, 1fr);
+    gap: 12px;
+    align-items: start;
+    margin-top: 4px;
+  }
+  .be-chapter-side {
+    min-width: 0;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 8px;
+  }
+  .be-chapter-add {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 8px;
+  }
+  .be-chapter-add input {
+    flex: 1;
+    min-width: 0;
+  }
+  .be-chapter-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 2px;
+    max-height: 480px;
+    overflow: auto;
+  }
+  .be-chapter-list li {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    border-radius: 4px;
+    min-width: 0;
+  }
+  .be-chapter-list li.on {
+    background: rgba(59, 130, 246, 0.14);
+  }
+  .be-chapter-pick {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: 1;
+    min-width: 0;
+    padding: 4px 6px;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+    font-size: 13px;
+  }
+  .be-chapter-no {
+    flex: none;
+    width: 2em;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+  }
+  .be-chapter-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .be-volume .be-chapter-name {
+    font-weight: 600;
+  }
+  .be-chapter-tools {
+    display: inline-flex;
+    flex: none;
+    gap: 0;
+  }
+  .be-chapter-tools button {
+    padding: 1px 5px;
+    font-size: 12px;
+    line-height: 1.4;
+  }
+  .be-chapter-main {
+    min-width: 0;
+  }
+  .be-chapter-head {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 6px;
+  }
+  .be-chapter-title {
+    overflow-wrap: anywhere;
+  }
+  .be-warn {
+    margin: 0 0 8px;
+    padding: 8px 10px;
+    border: 1px solid rgba(217, 119, 6, 0.4);
+    border-radius: 6px;
+    background: rgba(217, 119, 6, 0.1);
+    font-size: 12px;
     line-height: 1.6;
-    resize: vertical;
+  }
+  .be-readonly {
+    min-height: 360px;
+    max-height: 62vh;
+    overflow: auto;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 12px 14px;
+    line-height: 1.75;
+    font-size: 15px;
+    background: var(--card, #fff);
+    opacity: 0.9;
+  }
+  .be-readonly :global(p) {
+    margin: 0.5em 0;
+  }
+  .be-readonly :global(h2) {
+    font-size: 1.35em;
+    margin: 0.9em 0 0.4em;
+  }
+  .be-readonly :global(h3) {
+    font-size: 1.15em;
+    margin: 0.8em 0 0.35em;
+  }
+  .be-readonly :global(img) {
+    max-width: 100%;
+    display: block;
+    margin: 0.6em auto;
+  }
+  .be-readonly :global(table) {
+    border-collapse: collapse;
+    margin: 0.6em 0;
+  }
+  .be-readonly :global(td),
+  .be-readonly :global(th) {
+    border: 1px solid var(--border);
+    padding: 3px 6px;
+  }
+  @media (max-width: 860px) {
+    .be-chapters {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .be-chapter-list {
+      max-height: 220px;
+    }
   }
   .be-row {
     display: flex;

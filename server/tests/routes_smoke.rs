@@ -2231,7 +2231,135 @@ async fn admin_book_file_editor_routes() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// EPUB 导出：info 报正文章节，epub 返回 ZIP；漫画书用 409 明确拒绝。
+/// 正文编辑路由：TipTap HTML 保存、章节新建/排序/删除，修订号跟随结构变更。
+#[tokio::test]
+async fn admin_book_chapter_editor_routes() {
+    use boranlib::library_store::{ChapterItem, OpfMeta, Store, Tier};
+
+    let dir = temp_dir("book-chapters");
+    let cfg = test_config(&dir);
+    let shared = db::init_shared(&cfg).await.expect("初始化共享库");
+    let library = db::init_library(&cfg).await.expect("初始化馆藏库");
+    let app = routes::build_router(shared.clone(), library.clone(), cfg);
+    let admin = register_admin(&app, &shared, "chapteradmin").await;
+
+    let book_url = "https://local.test/chapters";
+    let encoded = "https%3A%2F%2Flocal.test%2Fchapters";
+    let store = Store::new(&dir);
+    store.create_layout().unwrap();
+    let mut meta = OpfMeta::new(book_url, "章节编辑书");
+    let first = ChapterItem {
+        id: "ch-0001".into(),
+        href: "chapters/ch-0001-a.xhtml".into(),
+        title: "第一章".into(),
+        url: Some("https://local.test/chapters/1".into()),
+        is_volume: false,
+    };
+    meta.chapters.push(first.clone());
+    let book_dir = store.ensure_skeleton(Tier::Temp, &meta).await.unwrap();
+    store
+        .write_chapter(
+            &book_dir,
+            "zh",
+            &first,
+            &text_blocks(&["原始正文段落".into()]),
+        )
+        .await
+        .unwrap();
+
+    let resp = app
+        .clone()
+        .oneshot(authed_get(
+            &format!("/api/library/book/edit?book_url={encoded}"),
+            &admin,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let view = body_json(resp).await;
+    let mut revision = view["revision"].as_u64().expect("revision");
+    assert_eq!(view["chapters"].as_array().unwrap().len(), 1);
+
+    let resp = app
+        .clone()
+        .oneshot(authed_post(
+            "/api/library/book/edit/chapter/create",
+            &serde_json::json!({
+                "book_url": book_url,
+                "revision": revision,
+                "title": "新增章",
+            })
+            .to_string(),
+            &admin,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let created = body_json(resp).await;
+    revision = created["revision"].as_u64().expect("revision");
+    assert_eq!(created["chapters"].as_array().unwrap().len(), 2);
+    assert_eq!(created["chapter"]["id"], "ch-0002");
+    let new_ref = created["ref"].as_str().expect("ref").to_string();
+
+    let resp = app
+        .clone()
+        .oneshot(authed_post(
+            "/api/library/book/edit/chapter",
+            &serde_json::json!({
+                "book_url": book_url,
+                "chapter_url": new_ref,
+                "revision": revision,
+                "html": "<h3>小标题</h3><p>新正文</p>",
+            })
+            .to_string(),
+            &admin,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let saved = body_json(resp).await;
+    revision = saved["revision"].as_u64().expect("revision");
+
+    let resp = app
+        .clone()
+        .oneshot(authed_post(
+            "/api/library/book/edit/chapter/order",
+            &serde_json::json!({
+                "book_url": book_url,
+                "revision": revision,
+                "chapter_refs": [new_ref, first.url.clone().unwrap()],
+            })
+            .to_string(),
+            &admin,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let reordered = body_json(resp).await;
+    revision = reordered["revision"].as_u64().expect("revision");
+    assert_eq!(reordered["chapters"][0]["id"], "ch-0002");
+
+    let resp = app
+        .clone()
+        .oneshot(authed_post(
+            "/api/library/book/edit/chapter/delete",
+            &serde_json::json!({
+                "book_url": book_url,
+                "chapter_url": first.url.clone().unwrap(),
+                "revision": revision,
+            })
+            .to_string(),
+            &admin,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let deleted = body_json(resp).await;
+    assert_eq!(deleted["chapters"].as_array().unwrap().len(), 1);
+    assert!(!book_dir.join("OEBPS").join(&first.href).is_file());
+
+    let _ = std::fs::remove_dir_all(dir);
+}
 #[tokio::test]
 async fn epub_export_info_and_download() {
     let dir = temp_dir("export-epub");

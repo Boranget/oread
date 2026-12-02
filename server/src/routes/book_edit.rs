@@ -37,6 +37,15 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/api/library/book/edit/cover", post(save_cover))
         .route("/api/library/book/edit/page", post(save_page))
+        .route(
+            "/api/library/book/edit/chapter/create",
+            post(create_chapter),
+        )
+        .route(
+            "/api/library/book/edit/chapter/delete",
+            post(delete_chapter),
+        )
+        .route("/api/library/book/edit/chapter/order", post(order_chapters))
         .layer(DefaultBodyLimit::max(MAX_BODY))
 }
 
@@ -118,6 +127,24 @@ async fn chapter_cached(dir: &Path, href: &str) -> bool {
         .unwrap_or(false)
 }
 
+async fn chapter_view(dir: &Path, c: &crate::library_store::ChapterItem) -> Value {
+    json!({
+        "id": c.id,
+        "title": c.title,
+        "url": c.url,
+        "is_volume": c.is_volume,
+        "cached": chapter_cached(dir, &c.href).await,
+    })
+}
+
+async fn text_chapters_view(dir: &Path, meta: &crate::library_store::OpfMeta) -> Vec<Value> {
+    let mut chapters = Vec::with_capacity(meta.chapters.len());
+    for c in &meta.chapters {
+        chapters.push(chapter_view(dir, c).await);
+    }
+    chapters
+}
+
 /// 编辑视图：目录里的权威元数据 + 章节目录（含漫画页数）。
 async fn edit_view(
     State(s): State<AppState>,
@@ -131,16 +158,7 @@ async fn edit_view(
     }
     let store = s.store();
     if let Some(opened) = store.open_book(book_url).await? {
-        let mut chapters = Vec::with_capacity(opened.meta.chapters.len());
-        for c in &opened.meta.chapters {
-            chapters.push(json!({
-                "id": c.id,
-                "title": c.title,
-                "url": c.url,
-                "is_volume": c.is_volume,
-                "cached": chapter_cached(&opened.dir, &c.href).await,
-            }));
-        }
+        let chapters = text_chapters_view(&opened.dir, &opened.meta).await;
         return Ok(Json(json!({
             "ok": true,
             "kind": "text",
@@ -207,8 +225,8 @@ async fn load_chapter(
             "book_url 与 chapter_url 不能为空".into(),
         ));
     }
-    let Some((meta, item, paragraphs)) =
-        edit::chapter_paragraphs(&s.store(), book_url, chapter_url)
+    let Some((meta, item, html, paragraphs, unsupported)) =
+        edit::chapter_document(&s.store(), book_url, chapter_url)
             .await
             .map_err(edit_error)?
     else {
@@ -220,7 +238,10 @@ async fn load_chapter(
         "ok": true,
         "revision": meta.revision,
         "title": item.title,
+        "html": html,
         "paragraphs": paragraphs,
+        "editable": unsupported.is_empty(),
+        "unsupported": unsupported,
     })))
 }
 
@@ -230,7 +251,12 @@ struct ChapterBody {
     book_url: String,
     chapter_url: String,
     revision: u64,
+    /// 旧版纯文本段落；`html` 为空时使用。
+    #[serde(default)]
     paragraphs: Vec<String>,
+    /// TipTap 输出的正文 HTML。服务端重新解析成语义块后落盘，不直接写客户端 HTML。
+    #[serde(default)]
+    html: Option<String>,
 }
 
 fn check_paragraphs(paragraphs: &[String]) -> AppResult<()> {
@@ -255,6 +281,53 @@ fn check_paragraphs(paragraphs: &[String]) -> AppResult<()> {
     Ok(())
 }
 
+fn check_blocks(blocks: &[boranlib_ebook::html::Block]) -> AppResult<()> {
+    use boranlib_ebook::html::Block;
+
+    if blocks.len() > MAX_PARAGRAPHS {
+        return Err(AppError::BadRequest(format!(
+            "段落过多（最多 {MAX_PARAGRAPHS} 段）"
+        )));
+    }
+    let mut total = 0usize;
+    let mut add = |text: &str| -> AppResult<()> {
+        let chars = text.chars().count();
+        if chars > MAX_PARAGRAPH_CHARS {
+            return Err(AppError::BadRequest(format!(
+                "单段过长（最多 {MAX_PARAGRAPH_CHARS} 字）"
+            )));
+        }
+        total = total.saturating_add(chars);
+        Ok(())
+    };
+    for b in blocks {
+        match b {
+            Block::Heading(_, t) | Block::Paragraph(t) | Block::Code(t) => add(t)?,
+            Block::Math { text, .. } => add(text)?,
+            Block::List(items) => {
+                for item in items {
+                    add(&item.text)?;
+                }
+            }
+            Block::Table(table) => {
+                if let Some(caption) = table.caption.as_deref() {
+                    add(caption)?;
+                }
+                for row in &table.rows {
+                    for cell in &row.cells {
+                        add(&cell.text)?;
+                    }
+                }
+            }
+            Block::Divider | Block::Image { .. } => {}
+        }
+    }
+    if total > MAX_TOTAL_CHARS {
+        return Err(AppError::BadRequest("本章正文过长".into()));
+    }
+    Ok(())
+}
+
 /// 保存一章正文。`revision` 不匹配返回 409。
 async fn save_chapter(
     State(s): State<AppState>,
@@ -269,12 +342,145 @@ async fn save_chapter(
             "book_url 与 chapter_url 不能为空".into(),
         ));
     }
-    check_paragraphs(&q.paragraphs)?;
-    let meta = edit::save_chapter(&s.store(), book_url, chapter_url, q.revision, &q.paragraphs)
-        .await
-        .map_err(edit_error)?;
+    let meta = if let Some(html) = q.html.as_deref() {
+        if html.chars().count() > MAX_TOTAL_CHARS * 2 {
+            return Err(AppError::BadRequest("本章正文过长".into()));
+        }
+        let blocks = boranlib_ebook::html::to_blocks(html);
+        check_blocks(&blocks)?;
+        edit::save_chapter_blocks(&s.store(), book_url, chapter_url, q.revision, &blocks)
+            .await
+            .map_err(edit_error)?
+    } else {
+        check_paragraphs(&q.paragraphs)?;
+        edit::save_chapter(&s.store(), book_url, chapter_url, q.revision, &q.paragraphs)
+            .await
+            .map_err(edit_error)?
+    };
     refresh_usage(&s, book_url).await;
     Ok(Json(json!({ "ok": true, "revision": meta.revision })))
+}
+
+#[derive(Deserialize)]
+struct CreateChapterBody {
+    #[serde(alias = "book_id")]
+    book_url: String,
+    revision: u64,
+    title: String,
+    /// 插入到这一章之后；空表示追加到末尾。
+    #[serde(default)]
+    after: Option<String>,
+}
+
+/// 新建章节：追加或插到指定章节之后。
+async fn create_chapter(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Json(q): Json<CreateChapterBody>,
+) -> AppResult<Json<Value>> {
+    ensure_admin(&u)?;
+    let book_url = q.book_url.trim();
+    if book_url.is_empty() {
+        return Err(AppError::BadRequest("book_url 不能为空".into()));
+    }
+    let (meta, item) = edit::create_chapter(
+        &s.store(),
+        book_url,
+        q.revision,
+        &q.title,
+        q.after.as_deref(),
+    )
+    .await
+    .map_err(edit_error)?;
+    let opened = s
+        .store()
+        .open_book(book_url)
+        .await?
+        .ok_or_else(|| AppError::NotFound("书目录尚未建立".into()))?;
+    let chapters = text_chapters_view(&opened.dir, &meta).await;
+    refresh_usage(&s, book_url).await;
+    Ok(Json(json!({
+        "ok": true,
+        "revision": meta.revision,
+        "chapters": chapters,
+        "chapter": chapter_view(&opened.dir, &item).await,
+        "ref": item.url.clone().unwrap_or_else(|| format!("local:{book_url}#{}", item.id)),
+    })))
+}
+
+#[derive(Deserialize)]
+struct DeleteChapterBody {
+    #[serde(alias = "book_id")]
+    book_url: String,
+    chapter_url: String,
+    revision: u64,
+}
+
+/// 删除章节：移除 OPF/nav 条目和正文文件。
+async fn delete_chapter(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Json(q): Json<DeleteChapterBody>,
+) -> AppResult<Json<Value>> {
+    ensure_admin(&u)?;
+    let book_url = q.book_url.trim();
+    let chapter_url = q.chapter_url.trim();
+    if book_url.is_empty() || chapter_url.is_empty() {
+        return Err(AppError::BadRequest(
+            "book_url 与 chapter_url 不能为空".into(),
+        ));
+    }
+    let (meta, item) = edit::delete_chapter(&s.store(), book_url, q.revision, chapter_url)
+        .await
+        .map_err(edit_error)?;
+    let opened = s
+        .store()
+        .open_book(book_url)
+        .await?
+        .ok_or_else(|| AppError::NotFound("书目录尚未建立".into()))?;
+    let chapters = text_chapters_view(&opened.dir, &meta).await;
+    refresh_usage(&s, book_url).await;
+    Ok(Json(json!({
+        "ok": true,
+        "revision": meta.revision,
+        "chapters": chapters,
+        "deleted": item.id,
+    })))
+}
+
+#[derive(Deserialize)]
+struct OrderChaptersBody {
+    #[serde(alias = "book_id")]
+    book_url: String,
+    revision: u64,
+    chapter_refs: Vec<String>,
+}
+
+/// 重排章节：入参必须是完整的章节引用列表。
+async fn order_chapters(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Json(q): Json<OrderChaptersBody>,
+) -> AppResult<Json<Value>> {
+    ensure_admin(&u)?;
+    let book_url = q.book_url.trim();
+    if book_url.is_empty() {
+        return Err(AppError::BadRequest("book_url 不能为空".into()));
+    }
+    let meta = edit::reorder_chapters(&s.store(), book_url, q.revision, &q.chapter_refs)
+        .await
+        .map_err(edit_error)?;
+    let opened = s
+        .store()
+        .open_book(book_url)
+        .await?
+        .ok_or_else(|| AppError::NotFound("书目录尚未建立".into()))?;
+    let chapters = text_chapters_view(&opened.dir, &meta).await;
+    Ok(Json(json!({
+        "ok": true,
+        "revision": meta.revision,
+        "chapters": chapters,
+    })))
 }
 
 /// 编辑改了章节/图片后，用目录重算馆藏列表的冗余统计（失败只记日志）。

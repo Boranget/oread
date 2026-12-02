@@ -693,9 +693,13 @@ export const api = {
     ),
   // 元数据写库 + 写 content.opf / oread.json（与 /library/book/meta 同一契约）
   saveLibraryBookMeta: (body) => request('POST', '/library/book/meta', body),
-  // 正文段落保存：带 revision，冲突时 409
+  // 正文保存：带 revision，冲突时 409；body.html（TipTap）或 paragraphs（旧版）
   saveBookChapter: (body) =>
     request('POST', '/library/book/edit/chapter', body, { timeout: 60000 }),
+  // 章节结构：新建 / 删除 / 重排（仅文字书）
+  createBookChapter: (body) => request('POST', '/library/book/edit/chapter/create', body),
+  deleteBookChapter: (body) => request('POST', '/library/book/edit/chapter/delete', body),
+  orderBookChapters: (body) => request('POST', '/library/book/edit/chapter/order', body),
   // 换封面 / 换漫画单页：data 为 base64（可带 data URL 前缀）
   saveBookCover: (body) =>
     request('POST', '/library/book/edit/cover', body, { timeout: 60000 }),

@@ -1,15 +1,16 @@
 //! 管理员编辑：直接改书目录里的权威文件。
 //!
-//! v1 只做四件事：改元数据、改正文段落、换封面、换漫画单页。章节增删/拆分/合并
-//! 不在本期范围。所有写入都走 [`lock_book`]，并按「正文/图片 → nav → OPF」
+//! 负责元数据、正文段落/结构化块、封面、漫画单页，以及文字书的章节新建/删除/排序；
+//! 不负责拆分/合并已有章节。所有写入都走 [`lock_book`]，并按「正文/图片 → nav → OPF」
 //! 的顺序落盘；修订号不匹配时返回冲突，避免两个编辑者互相覆盖。
 
+use std::collections::HashMap;
 use std::fmt;
 use std::io;
 use std::path::Path;
 
 use super::comic::{self, ComicMeta, ComicPage};
-use super::read::body_blocks;
+use super::read::{blocks_to_html, body_blocks};
 use super::{atomic_write, lock_book, safe_join, ChapterItem, CoverItem, OpfMeta, Store};
 use boranlib_ebook::html::Block;
 
@@ -223,12 +224,12 @@ pub async fn save_comic_meta(
     Ok(meta)
 }
 
-/// 读一章的段落，供编辑器回显。占位章/卷标题返回 `None`。
-pub async fn chapter_paragraphs(
+/// 读一章的结构化正文。占位章/卷标题返回 `None`。
+async fn chapter_blocks(
     store: &Store,
     book_url: &str,
     chapter_ref: &str,
-) -> Result<Option<(OpfMeta, ChapterItem, Vec<String>)>, EditError> {
+) -> Result<Option<(OpfMeta, ChapterItem, Vec<Block>)>, EditError> {
     let opened = store
         .open_book(book_url)
         .await?
@@ -247,7 +248,15 @@ pub async fn chapter_paragraphs(
     if super::is_pending_html(&xhtml) {
         return Ok(None);
     }
-    let paragraphs = body_blocks(&xhtml, &item.title)
+    Ok(Some((
+        opened.meta,
+        item.clone(),
+        body_blocks(&xhtml, &item.title),
+    )))
+}
+
+fn paragraphs_of(blocks: Vec<Block>) -> Vec<String> {
+    blocks
         .into_iter()
         .flat_map(|b| match b {
             Block::Heading(_, text) | Block::Paragraph(text) | Block::Code(text) => vec![text],
@@ -258,19 +267,64 @@ pub async fn chapter_paragraphs(
             Block::Image { .. } => Vec::new(),
         })
         .filter(|text| !text.trim().is_empty())
-        .collect();
-    Ok(Some((opened.meta, item, paragraphs)))
+        .collect()
 }
 
-/// 保存一章正文。`revision` 是编辑开始时读到的修订号，用于乐观锁。
-pub async fn save_chapter(
+/// 读一章的段落，供旧版纯文本编辑器回显。占位章/卷标题返回 `None`。
+pub async fn chapter_paragraphs(
+    store: &Store,
+    book_url: &str,
+    chapter_ref: &str,
+) -> Result<Option<(OpfMeta, ChapterItem, Vec<String>)>, EditError> {
+    let Some((meta, item, blocks)) = chapter_blocks(store, book_url, chapter_ref).await? else {
+        return Ok(None);
+    };
+    Ok(Some((meta, item, paragraphs_of(blocks))))
+}
+
+/// 读一章正文并转成编辑器可用的 HTML 片段。保留标题/列表/图片等结构。
+///
+/// 返回 `unsupported`：TipTap 编辑器没有对应节点（表格/公式）的块名。调用方应把这些
+/// 章节切到只读，避免一次打开再保存把结构拍平成段落。
+pub async fn chapter_document(
+    store: &Store,
+    book_url: &str,
+    chapter_ref: &str,
+) -> Result<Option<(OpfMeta, ChapterItem, String, Vec<String>, Vec<String>)>, EditError> {
+    let Some((meta, item, blocks)) = chapter_blocks(store, book_url, chapter_ref).await? else {
+        return Ok(None);
+    };
+    let mut unsupported = Vec::new();
+    for b in &blocks {
+        let name = match b {
+            Block::Table(_) => "表格",
+            Block::Math { .. } => "公式",
+            _ => continue,
+        };
+        if !unsupported.iter().any(|n| n == name) {
+            unsupported.push(name.to_string());
+        }
+    }
+    let paragraphs = paragraphs_of(blocks.clone());
+    Ok(Some((
+        meta,
+        item,
+        blocks_to_html(&blocks),
+        paragraphs,
+        unsupported,
+    )))
+}
+
+/// 保存一章结构化正文。`revision` 是编辑开始时读到的修订号，用于乐观锁。
+pub async fn save_chapter_blocks(
     store: &Store,
     book_url: &str,
     chapter_ref: &str,
     revision: u64,
-    paragraphs: &[String],
+    blocks: &[Block],
 ) -> Result<OpfMeta, EditError> {
-    if paragraphs.is_empty() {
+    let clean: Vec<Block> = blocks.iter().filter(|b| b.has_content()).cloned().collect();
+    if clean.is_empty() {
         return Err(EditError::BadRequest("正文不能为空".into()));
     }
     let _guard = lock_book(book_url).await;
@@ -287,15 +341,47 @@ pub async fn save_chapter(
     if item.is_volume {
         return Err(EditError::BadRequest("卷标题没有正文".into()));
     }
-    // v1 的编辑接口只提交纯文本段落，整章保存会丢图片 / 列表 / 代码块：含这些块的章节先只读。
-    if let Some(xhtml) = store.read_chapter(&opened.dir, &item.href).await? {
-        let structured = body_blocks(&xhtml, &item.title)
-            .iter()
-            .any(|b| !matches!(b, Block::Heading(..) | Block::Paragraph(..)));
-        if structured {
-            return Err(EditError::BadRequest(
-                "本章含插图、列表或代码块，v1 暂不支持整章编辑；请用文件编辑器".into(),
-            ));
+    store
+        .write_chapter(&opened.dir, &opened.meta.language, &item, &clean)
+        .await?;
+    let mut meta = opened.meta;
+    meta.bump();
+    store.write_nav(&opened.dir, &meta).await?;
+    store.write_opf(&opened.dir, &meta).await?;
+    super::index::sync_book(store, book_url).await;
+    Ok(meta)
+}
+
+/// 保存纯文本段落（旧接口）。含插图/列表/代码块的章节仍走文件编辑器，
+/// 避免一次纯文本保存把结构化内容抹掉。
+pub async fn save_chapter(
+    store: &Store,
+    book_url: &str,
+    chapter_ref: &str,
+    revision: u64,
+    paragraphs: &[String],
+) -> Result<OpfMeta, EditError> {
+    if paragraphs.is_empty() {
+        return Err(EditError::BadRequest("正文不能为空".into()));
+    }
+    let opened = store
+        .open_book(book_url)
+        .await?
+        .ok_or_else(|| EditError::NotFound("书目录尚未建立".into()))?;
+    if let Some(idx) = opened.meta.chapter_index_by_ref(book_url, chapter_ref) {
+        let item = &opened.meta.chapters[idx];
+        if !item.is_volume {
+            if let Some(xhtml) = store.read_chapter(&opened.dir, &item.href).await? {
+                let structured = body_blocks(&xhtml, &item.title)
+                    .iter()
+                    .any(|b| !matches!(b, Block::Heading(..) | Block::Paragraph(..)));
+                if structured {
+                    return Err(EditError::BadRequest(
+                        "本章含插图、列表或代码块，纯文本保存会丢内容；请用正文编辑器或文件编辑器"
+                            .into(),
+                    ));
+                }
+            }
         }
     }
     let clean: Vec<String> = paragraphs
@@ -306,15 +392,146 @@ pub async fn save_chapter(
     if clean.is_empty() {
         return Err(EditError::BadRequest("正文不能为空".into()));
     }
-    store
-        .write_chapter(
-            &opened.dir,
-            &opened.meta.language,
-            &item,
-            &super::text_blocks(&clean),
-        )
-        .await?;
+    save_chapter_blocks(
+        store,
+        book_url,
+        chapter_ref,
+        revision,
+        &super::text_blocks(&clean),
+    )
+    .await
+}
+
+fn chapter_ref_of(book_url: &str, item: &ChapterItem) -> String {
+    item.url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("local:{book_url}#{}", item.id))
+}
+
+/// 新建一章。`after` 为空时追加到末尾；文件序号只增不减。
+pub async fn create_chapter(
+    store: &Store,
+    book_url: &str,
+    revision: u64,
+    title: &str,
+    after: Option<&str>,
+) -> Result<(OpfMeta, ChapterItem), EditError> {
+    let title = title.trim();
+    let title = if title.is_empty() { "新章节" } else { title };
+    let _guard = lock_book(book_url).await;
+    let opened = store
+        .open_book(book_url)
+        .await?
+        .ok_or_else(|| EditError::NotFound("书目录尚未建立".into()))?;
+    require_revision(opened.meta.revision, revision)?;
     let mut meta = opened.meta;
+    let pos = match after.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(r) => meta
+            .chapter_index_by_ref(book_url, r)
+            .map(|i| i + 1)
+            .ok_or_else(|| EditError::NotFound("目录里没有用于定位的章节".into()))?,
+        None => meta.chapters.len(),
+    };
+    let mut seq = super::next_chapter_number(&meta.chapters);
+    let item = loop {
+        let id = format!("ch-{seq:04}");
+        let href = format!("chapters/{id}.xhtml");
+        if !opened.dir.join("OEBPS").join(&href).exists() {
+            break ChapterItem {
+                id,
+                href,
+                title: title.to_string(),
+                url: None,
+                is_volume: false,
+            };
+        }
+        seq += 1;
+    };
+    store
+        .write_chapter(&opened.dir, &meta.language, &item, &[])
+        .await?;
+    meta.chapters.insert(pos, item.clone());
+    meta.bump();
+    store.write_nav(&opened.dir, &meta).await?;
+    store.write_opf(&opened.dir, &meta).await?;
+    super::index::sync_book(store, book_url).await;
+    Ok((meta, item))
+}
+
+/// 删除一章并移除它的正文文件。至少保留一章，避免生成空 spine。
+pub async fn delete_chapter(
+    store: &Store,
+    book_url: &str,
+    revision: u64,
+    chapter_ref: &str,
+) -> Result<(OpfMeta, ChapterItem), EditError> {
+    let _guard = lock_book(book_url).await;
+    let opened = store
+        .open_book(book_url)
+        .await?
+        .ok_or_else(|| EditError::NotFound("书目录尚未建立".into()))?;
+    require_revision(opened.meta.revision, revision)?;
+    let mut meta = opened.meta;
+    let idx = meta
+        .chapter_index_by_ref(book_url, chapter_ref)
+        .ok_or_else(|| EditError::NotFound("目录里没有这一章".into()))?;
+    if meta.chapters.len() <= 1 {
+        return Err(EditError::BadRequest(
+            "至少保留一章；要清空请使用文件编辑器".into(),
+        ));
+    }
+    let item = meta.chapters.remove(idx);
+    store.remove_file(&opened.dir, &item.href).await?;
+    meta.bump();
+    store.write_nav(&opened.dir, &meta).await?;
+    store.write_opf(&opened.dir, &meta).await?;
+    super::index::sync_book(store, book_url).await;
+    Ok((meta, item))
+}
+
+/// 按前端给出的完整顺序重排 spine。只改 OPF/nav，不重命名任何章节文件。
+pub async fn reorder_chapters(
+    store: &Store,
+    book_url: &str,
+    revision: u64,
+    chapter_refs: &[String],
+) -> Result<OpfMeta, EditError> {
+    let _guard = lock_book(book_url).await;
+    let opened = store
+        .open_book(book_url)
+        .await?
+        .ok_or_else(|| EditError::NotFound("书目录尚未建立".into()))?;
+    require_revision(opened.meta.revision, revision)?;
+    let mut meta = opened.meta;
+    if chapter_refs.len() != meta.chapters.len() {
+        return Err(EditError::BadRequest(format!(
+            "章节数量不一致（收到 {}，目录 {}）",
+            chapter_refs.len(),
+            meta.chapters.len()
+        )));
+    }
+    let mut pool: HashMap<String, ChapterItem> = HashMap::with_capacity(meta.chapters.len());
+    for item in &meta.chapters {
+        pool.insert(chapter_ref_of(book_url, item), item.clone());
+    }
+    let mut ordered = Vec::with_capacity(meta.chapters.len());
+    for r in chapter_refs {
+        let r = r.trim();
+        let item = pool
+            .remove(r)
+            .ok_or_else(|| EditError::BadRequest(format!("未知章节：{r}")))?;
+        ordered.push(item);
+    }
+    if !pool.is_empty() {
+        return Err(EditError::BadRequest("章节顺序缺少条目".into()));
+    }
+    if ordered == meta.chapters {
+        return Ok(meta);
+    }
+    meta.chapters = ordered;
     meta.bump();
     store.write_nav(&opened.dir, &meta).await?;
     store.write_opf(&opened.dir, &meta).await?;
@@ -573,6 +790,86 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(paragraphs, vec!["新第一段", "新第二段"]);
+
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[tokio::test]
+    async fn chapter_create_edit_reorder_and_delete() {
+        let root = temp_root("chapter-crud");
+        let (store, book_url, dir) = text_book(&root).await;
+        let meta = store.open_book(&book_url).await.unwrap().unwrap().meta;
+
+        let (meta, item) = create_chapter(&store, &book_url, meta.revision, "新章", None)
+            .await
+            .unwrap();
+        assert_eq!(item.id, "ch-0002");
+        assert_eq!(meta.chapters.len(), 2);
+        assert_eq!(meta.chapters[1].id, "ch-0002");
+        assert!(dir.join("OEBPS").join(&item.href).is_file());
+
+        // 富文本保存：标题与列表必须经过服务端重新解析后落盘。
+        let new_ref = chapter_ref_of(&book_url, &item);
+        let html = "<h3>小标题</h3><ul><li>甲</li><li>乙</li></ul>";
+        let blocks = boranlib_ebook::html::to_blocks(html);
+        let meta = save_chapter_blocks(&store, &book_url, &new_ref, meta.revision, &blocks)
+            .await
+            .unwrap();
+        let (_, _, loaded, paragraphs, unsupported) = chapter_document(&store, &book_url, &new_ref)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(loaded.contains("<h3>小标题</h3>"), "html={loaded}");
+        assert_eq!(paragraphs, vec!["小标题", "甲", "乙"]);
+        assert!(unsupported.is_empty(), "unsupported={unsupported:?}");
+
+        // 重排：只改 spine，不改任何文件名。
+        let old = meta.chapters[0].clone();
+        let old_ref = chapter_ref_of(&book_url, &old);
+        let meta = reorder_chapters(
+            &store,
+            &book_url,
+            meta.revision,
+            &[new_ref.clone(), old_ref.clone()],
+        )
+        .await
+        .unwrap();
+        assert_eq!(meta.chapters[0].id, "ch-0002");
+        assert_eq!(meta.chapters[1].id, old.id);
+        assert!(dir.join("OEBPS").join(&old.href).is_file());
+
+        // 删除原章节：OPF 条目与正文文件一起移除。
+        let (meta, _) = delete_chapter(&store, &book_url, meta.revision, &old_ref)
+            .await
+            .unwrap();
+        assert_eq!(meta.chapters.len(), 1);
+        assert!(!dir.join("OEBPS").join(&old.href).exists());
+
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[tokio::test]
+    async fn table_chapter_is_read_only() {
+        let root = temp_root("chapter-table");
+        let (store, book_url, _dir) = text_book(&root).await;
+        let meta = store.open_book(&book_url).await.unwrap().unwrap().meta;
+        let chapter_ref = chapter_ref_of(&book_url, &meta.chapters[0]);
+
+        let blocks = boranlib_ebook::html::to_blocks(
+            "<table><tr><th>列</th><th>值</th></tr><tr><td>甲</td><td>乙</td></tr></table>",
+        );
+        assert!(matches!(blocks.as_slice(), [Block::Table(_)]), "{blocks:?}");
+        let meta = save_chapter_blocks(&store, &book_url, &chapter_ref, meta.revision, &blocks)
+            .await
+            .unwrap();
+
+        let (_, _, loaded, _, unsupported) = chapter_document(&store, &book_url, &chapter_ref)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(unsupported, vec!["表格"]);
+        assert!(loaded.contains("<table"), "html={loaded}");
+        assert_eq!(meta.chapters.len(), 1);
 
         std::fs::remove_dir_all(root).ok();
     }
