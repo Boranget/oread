@@ -32,26 +32,45 @@ export function createImageLoader({ load, maxCache = 40 } = {}) {
     }
   }
 
-  async function loadOne(src, force = false) {
+  async function loadOne(src, force = false, chapterUrl = '') {
     if (!src) return;
     const prev = cache.get(src);
     if (!force && prev && prev.status !== 'error') return;
     revoke(prev);
     set(src, { status: 'loading' });
     try {
-      const rec = await load(src);
-      set(src, { status: 'ok', objectUrl: rec.objectUrl, bytes: rec.bytes });
+      const rec = await load(src, chapterUrl);
+      // 宽高用于分页：imgSig 变化会触发重新排版；缺省时等 <img> load 后再补。
+      set(src, {
+        status: 'ok',
+        objectUrl: rec.objectUrl,
+        bytes: rec.bytes,
+        width: Math.round(Number(rec.width) || 0),
+        height: Math.round(Number(rec.height) || 0),
+      });
       dropOld();
     } catch (e) {
       set(src, { status: 'error', error: (e && e.message) || '图片加载失败，请重试' });
     }
   }
 
-  // 触发本章图片加载：已在缓存（含加载中/成功）的跳过，失败的等用户点“重试”
-  function queue(segs) {
+  // 图片解码完成后补全自然宽高。代理响应可能没有带 x-image-width/height，
+  // 此时用 <img> 的 naturalWidth/Height 兜底；尺寸没变就 no-op，避免循环重排。
+  function noteSize(src, width, height) {
+    const prev = cache.get(src);
+    if (!prev || prev.status !== 'ok') return;
+    const w = Math.round(Number(width) || 0);
+    const h = Math.round(Number(height) || 0);
+    if (!w || !h || (prev.width === w && prev.height === h)) return;
+    set(src, { ...prev, width: w, height: h });
+  }
+
+  // 触发本章图片加载：已在缓存（含加载中/成功）的跳过，失败的等用户点“重试”。
+  // chapterUrl 用于图片代理的 Referer：跨章预排版时不能拿当前章地址冒充目标章。
+  function queue(segs, chapterUrl = '') {
     for (const p of segs || []) {
       if (!p || p.type !== 'image') continue;
-      if (!cache.get(p.src)) loadOne(p.src);
+      if (!cache.get(p.src)) loadOne(p.src, false, chapterUrl);
     }
   }
 
@@ -65,6 +84,7 @@ export function createImageLoader({ load, maxCache = 40 } = {}) {
   return {
     state,
     queue,
+    noteSize,
     retry: (src) => loadOne(src, true),
     markError: (src) => set(src, { status: 'error', error: '图片解码失败，请重试' }),
     dispose,

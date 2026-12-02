@@ -35,15 +35,19 @@ export function createProgressTracker({
     }
   }
 
-  // 把 0..1 的阅读比例还原到当前模式（滚动用 scrollTop，分页用 scrollLeft）
+  // 把 0..1 的阅读比例还原到当前模式（滚动用 scrollTop，分页用页码）
   function applyRatio(r) {
     const el = getScrollEl();
     if (!el) return;
     const ratio = clamp01(r);
     setSuppress(true);
     if (isPaged()) {
-      const max = Math.max(0, el.scrollWidth - el.clientWidth);
-      el.scrollLeft = ratio * max;
+      // 分页模式的权威位置是 pageIndex，不再从 scrollLeft 反推，
+      // 这样仿真翻页动画期间底层滚动位置不会污染阅读进度。
+      const count = Math.max(1, getPageCount());
+      const idx = clamp(Math.round(ratio * (count - 1)), 0, count - 1);
+      setPageIndex(idx);
+      el.scrollLeft = idx * Math.max(1, getViewW());
     } else {
       const max = Math.max(0, el.scrollHeight - el.clientHeight);
       el.scrollTop = ratio * max;
@@ -53,11 +57,8 @@ export function createProgressTracker({
       const later = getScrollEl();
       if (!later) return;
       if (isPaged()) {
-        const w = Math.max(1, getViewW());
-        // 跨页最后一屏可能只剩一栏；ceil 保留部分页，减 1px 吸收取整误差。
-        setPageCount(Math.max(1, Math.ceil((later.scrollWidth - 1) / w)));
-        const idx = clamp(Math.round(later.scrollLeft / w), 0, getPageCount() - 1);
-        later.scrollLeft = idx * w;
+        const idx = clamp(getPageIndex(), 0, Math.max(0, getPageCount() - 1));
+        later.scrollLeft = idx * Math.max(1, getViewW());
         setPageIndex(idx);
       } else {
         const max = Math.max(0, later.scrollHeight - later.clientHeight);
@@ -71,8 +72,8 @@ export function createProgressTracker({
     const el = getScrollEl();
     if (!el) return 0;
     if (isPaged()) {
-      const max = el.scrollWidth - el.clientWidth;
-      return max > 0 ? clamp01(el.scrollLeft / max) : 0;
+      const count = Math.max(1, getPageCount());
+      return count > 1 ? clamp01(getPageIndex() / (count - 1)) : 0;
     }
     const max = el.scrollHeight - el.clientHeight;
     return max > 0 ? clamp01(el.scrollTop / max) : 0;
@@ -110,11 +111,13 @@ export function createProgressTracker({
 
   function onScroll() {
     if (getPos() < 0) return;
+    // 程序化定位（还原进度、提交翻页）期间页码由调用方直接维护，
+    // 不能再用 scrollLeft 反推，否则页带尚未渲染时会被重置回第一页。
+    if (getSuppress()) return;
     const el = getScrollEl();
     if (isPaged() && getViewW() > 0) {
       setPageIndex(clamp(Math.round(el.scrollLeft / getViewW()), 0, getPageCount() - 1));
     }
-    if (getSuppress()) return;
     recordRatio(currentRatio());
     if (isPaged()) {
       clearTimeout(snapTimer);

@@ -1,5 +1,9 @@
 <script>
-  import { onDestroy } from 'svelte';
+  import { createEventDispatcher, onDestroy } from 'svelte';
+  import ReaderPage from './ReaderPage.svelte';
+  import ReaderTurnView from './ReaderTurnView.svelte';
+
+  const dispatch = createEventDispatcher();
 
   export let tocLoading = true;
   export let tocError = '';
@@ -8,15 +12,19 @@
   export let chapters = [];
   export let info = null;
   export let isPaged = false;
+  export let isFade = false;
+  export let pages = [];
   export let pageIndex = 0;
   export let pageCount = 1;
-  export let contentStyle = '';
   export let viewW = 0;
   export let viewH = 0;
+  export let pageW = 0;
+  export let pagesPerView = 1;
   export let spread = false;
+  export let fontSize = 18;
+  export let lineHeight = 1.75;
+  export let fontStack = 'serif';
   export let turn = null;
-  export let displayTitle = '';
-  export let displayParas = [];
   export let contentLoading = false;
   export let contentError = '';
   export let chapterEmpty = false;
@@ -30,9 +38,6 @@
   export let autoSpeed = 3;
   export let toast = '';
 
-  // 滚动容器通过 Svelte 原生双向绑定交给父组件（bind:scrollEl）。
-  // 不要改回函数 prop：函数 prop 在 Svelte 里每次 $set 都被判定为“已变化”，
-  // 子组件在响应式语句里调用它就会和父组件形成更新回环。
   export let scrollEl = null;
   export let onScroll = () => {};
   export let onReaderClick = () => {};
@@ -51,8 +56,7 @@
   export let prevPage = () => {};
   export let nextPage = () => {};
 
-  // 慢链路提示：加载超过 8s 仍未完成时明确告诉用户“还在等”，
-  // 避免把域名/Funnel 抖动误认为阅读器卡死。计时器只用于文案，不参与请求控制。
+  // 慢链路提示：加载超过 8s 仍未完成时明确告诉用户“还在等”。
   let slow = false;
   let slowTimer = null;
   $: loading = tocLoading || contentLoading;
@@ -72,13 +76,17 @@
   onDestroy(() => {
     if (slowTimer) clearTimeout(slowTimer);
   });
+
+  $: viewSlots = Array.from({ length: Math.max(1, pageCount) }, (_, i) => i);
+  $: hasPages = Array.isArray(pages) && pages.length > 0;
+  $: showInitialLoading = (tocLoading || (contentLoading && !hasPages)) && !tocError;
+  $: showError = !!contentError && !hasPages;
 </script>
 
-  <div class="rd-viewport">
+<div class="rd-viewport">
   <div
     class="rd-scroll"
     class:mode-paged={isPaged}
-    class:spread-mode={spread && isPaged}
     bind:this={scrollEl}
     on:scroll={onScroll}
     on:click={onReaderClick}
@@ -99,113 +107,83 @@
         <p class="rd-error">{tocError}</p>
         <button class="rd-btn solid" on:click={loadAll}>重试</button>
       </div>
-    {:else}
-      <div
-        class="rd-content"
-        class:paged={isPaged}
-        class:spread
-        style={contentStyle}
-      >
-        <div class="rd-meta">
-          {#if info?.author}<span>{info.author}</span>{/if}
-          {#if info?.origin_name}<span class="dot">·</span><span>{info.origin_name}</span>{/if}
-          <span class="dot">·</span><span>第 {currentPos + 1} / {chapters.length} 章</span>
-          {#if isPaged}<span class="dot">·</span><span>{pageIndex + 1} / {pageCount} 页</span>{/if}
+    {:else if showInitialLoading}
+      <div class="rd-state">
+        <div class="spinner"></div>
+        <p>{current ? '正在排版正文…' : '加载正文…'}</p>
+        {#if slow}<p class="rd-muted">网络较慢，仍在等待书源响应…</p>{/if}
+      </div>
+    {:else if showError}
+      <div class="rd-state">
+        <p class="rd-error">{contentError}</p>
+        <div class="err-actions">
+          <button class="rd-btn solid" on:click={() => openChapter(currentPos, { ratio: currentRatio() })}>重试本章</button>
         </div>
-
-        {#if current && current.stale}
-          <div class="stale-hint" role="note">书源暂不可用，显示已缓存内容</div>
-        {/if}
-
-        {#if contentLoading && !current}
-          <div class="rd-state slim"><div class="spinner"></div><p>加载正文…</p></div>
-        {:else if contentError}
-          <div class="rd-state">
-            <p class="rd-error">{contentError}</p>
-            <div class="err-actions">
-              <button class="rd-btn solid" on:click={() => openChapter(currentPos, { ratio: currentRatio() })}>重试本章</button>
-            </div>
-          </div>
-        {:else if current}
-          <h1 class="rd-chapter-title">{displayTitle}</h1>
-          {#if contentLoading}
-            <div class="rd-state">
-              加载正文…
-              {#if slow}<p class="rd-muted">网络较慢，仍在等待书源响应…</p>{/if}
-            </div>
-          {:else if chapterEmpty}
-            <div class="rd-state rd-empty" role="status">
-              <p class="rd-empty-title">{emptyTitle}</p>
-              <p class="rd-muted">{emptyHint}</p>
-              <div class="err-actions">
-                <button class="rd-btn solid" on:click={retryChapter}>重试本章</button>
-                {#if nextPos >= 0}
-                  <button class="rd-btn" on:click={() => openChapter(nextPos, { ratio: 0 })}>下一章</button>
-                {/if}
-                <button class="rd-btn" on:click={toggleToc}>目录</button>
-              </div>
-            </div>
-          {:else}
-            {#each displayParas as p, i}
-              {#if p.type === 'image'}
-                <div class="rd-img" data-para={i}>
-                  {#if imgState[p.src]?.status === 'ok'}
-                    <img
-                      src={imgState[p.src].objectUrl}
-                      alt={p.alt || '插图'}
-                      on:error={() => onImgError(p.src)}
-                    />
-                  {:else if imgState[p.src]?.status === 'error'}
-                    <div class="rd-img-ph">
-                      <div>插图加载失败</div>
-                      <div class="rd-img-err">{imgState[p.src].error}</div>
-                      <button class="rd-btn" on:click={() => retryImage(p.src)}>重试</button>
-                    </div>
-                  {:else}
-                    <div class="rd-img-ph">插图加载中…</div>
-                  {/if}
-                </div>
-              {:else if p.type === 'heading'}
-                <p class="rd-p rd-h" data-para={i}>{p.text}</p>
-              {:else if p.type === 'li'}
-                <p
-                  class="rd-p rd-li"
-                  style={`margin-left:${(p.level || 0) * 1.4}em`}
-                  data-para={i}
-                ><span class="rd-li-mark">{p.marker}</span>{p.text}</p>
-              {:else if p.type === 'code'}
-                <pre class="rd-code" data-para={i}>{p.text}</pre>
-              {:else if p.type === 'divider'}
-                <hr class="rd-divider" data-para={i}>
-              {:else if p.type === 'table'}
-                <div class="rd-table-wrap" data-para={i}>
-                  <table class="rd-table">
-                    {#if p.caption}<caption>{p.caption}</caption>{/if}
-                    <tbody>
-                      {#each p.rows as row}
-                        <tr class:rd-thead={row.header}>
-                          {#each row.cells as cell}
-                            {#if cell.header || row.header}
-                              <th colspan={cell.colspan} rowspan={cell.rowspan}>{cell.text}</th>
-                            {:else}
-                              <td colspan={cell.colspan} rowspan={cell.rowspan}>{cell.text}</td>
-                            {/if}
-                          {/each}
-                        </tr>
-                      {/each}
-                    </tbody>
-                  </table>
-                </div>
-              {:else if p.type === 'math'}
-                <div class="rd-math" data-para={i}>
-                  {#if p.mathml}{@html p.mathml}{:else}{p.text}{/if}
-                </div>
-              {:else}
-                <p class="rd-p" data-para={i}>{p.text}</p>
-              {/if}
-            {/each}
+      </div>
+    {:else if !current}
+      <div class="rd-state">
+        <p>还没有可阅读的正文。</p>
+        <button class="rd-btn" on:click={toggleToc}>打开目录</button>
+      </div>
+    {:else if chapterEmpty}
+      <div class="rd-state rd-empty" role="status">
+        <p class="rd-empty-title">{emptyTitle}</p>
+        <p class="rd-muted">{emptyHint}</p>
+        <div class="err-actions">
+          <button class="rd-btn solid" on:click={retryChapter}>重试本章</button>
+          {#if nextPos >= 0}
+            <button class="rd-btn" on:click={() => openChapter(nextPos, { ratio: 0 })}>下一章</button>
           {/if}
-        {/if}
+          <button class="rd-btn" on:click={toggleToc}>目录</button>
+        </div>
+      </div>
+    {:else if isPaged}
+      <div class="rd-strip" style={`width:${Math.max(1, pageCount) * viewW}px;`}>
+        {#each viewSlots as vi}
+          <div class="rd-view" style={`width:${viewW}px;height:${viewH}px;`}>
+            <ReaderPage
+              page={pages[vi * pagesPerView]}
+              pageW={pageW}
+              pageH={viewH}
+              fixed
+              {fontSize}
+              {lineHeight}
+              {fontStack}
+              {imgState}
+              {onImgError}
+              {retryImage}
+            />
+            {#if pagesPerView === 2}
+              <ReaderPage
+                page={pages[vi * pagesPerView + 1]}
+                pageW={pageW}
+                pageH={viewH}
+                fixed
+                {fontSize}
+                {lineHeight}
+                {fontStack}
+                {imgState}
+                {onImgError}
+                {retryImage}
+              />
+            {/if}
+          </div>
+        {/each}
+      </div>
+    {:else}
+      <div class="rd-flow">
+        <ReaderPage
+          page={pages[0]}
+          pageW={pageW}
+          pageH={0}
+          fixed={false}
+          {fontSize}
+          {lineHeight}
+          {fontStack}
+          {imgState}
+          {onImgError}
+          {retryImage}
+        />
       </div>
     {/if}
   </div>
@@ -214,67 +192,40 @@
     <div class="rd-gutter" aria-hidden="true"></div>
   {/if}
 
-  {#if turn}
-    {#key turn.id}
-    <div class="rd-turn" aria-hidden="true">
-      {#if turn.staticHtml}
-        <div class="rd-turn-static" style={`left:${turn.staticLeft || 0}px;width:${turn.staticW}px;`}>
-          <div
-            class="rd-turn-inner"
-            style={`width:${viewW}px;height:${viewH}px;transform:translateX(-${turn.staticOffset}px)`}
-          >
-            {@html turn.staticHtml}
-          </div>
-        </div>
-      {/if}
-      <div
-        class="rd-turn-leaf {turn.mode}"
-        class:run={turn.run}
-        style={`left:${turn.leafLeft || 0}px;width:${turn.pageW}px;height:${viewH}px;`}
-      >
-        <div class="rd-turn-face front">
-          <div
-            class="rd-turn-inner"
-            style={`width:${viewW}px;height:${viewH}px;transform:translateX(-${turn.frontOffset}px)`}
-          >
-            {@html turn.html}
-          </div>
-        </div>
-        <div class="rd-turn-face back">
-          {#if turn.backHtml}
-            <div
-              class="rd-turn-inner"
-              style={`width:${viewW}px;height:${viewH}px;transform:translateX(-${turn.backOffset}px)`}
-            >
-              {@html turn.backHtml}
-            </div>
-          {/if}
-        </div>
-      </div>
-    </div>
-    {/key}
+  {#if isFade && turn}
+    <ReaderTurnView
+      {turn}
+      {viewW}
+      {viewH}
+      {pageW}
+      {fontSize}
+      {lineHeight}
+      {fontStack}
+      {imgState}
+      {onImgError}
+      {retryImage}
+      on:done={(e) => dispatch('turnend', e.detail)}
+    />
   {/if}
+</div>
+
+<div class="dim-layer" style={`opacity:${dimOpacity}`}></div>
+
+{#if isPaged && hasPages && !contentLoading && !chapterEmpty}
+  <div class="rd-pager" class:hidden={!controlsVisible}>
+    <button class="rd-btn" on:click={prevPage}>‹ 上一页</button>
+    <span class="pager-num">{pageIndex + 1} / {pageCount}</span>
+    <button class="rd-btn" on:click={nextPage}>下一页 ›</button>
   </div>
+{/if}
 
-  <div class="dim-layer" style={`opacity:${dimOpacity}`}></div>
+{#if autoOn}
+  <button class="auto-pill" on:click={() => stopAuto()} aria-label="暂停自动滚动">
+    自动滚动 {autoSpeed} 档 · 暂停
+  </button>
+{/if}
 
-  {#if isPaged}
-    <!-- 分页底栏同样是覆盖层：显隐不改变正文视口高度。 -->
-    <div class="rd-pager" class:hidden={!controlsVisible}>
-      <button class="rd-btn" on:click={prevPage}>‹ 上一页</button>
-      <span class="pager-num">{pageIndex + 1} / {pageCount}</span>
-      <button class="rd-btn" on:click={nextPage}>下一页 ›</button>
-    </div>
-  {/if}
-
-  {#if autoOn}
-    <button class="auto-pill" on:click={() => stopAuto()} aria-label="暂停自动滚动">
-      自动滚动 {autoSpeed} 档 · 暂停
-    </button>
-  {/if}
-
-  {#if toast}<div class="rd-toast">{toast}</div>{/if}
-
+{#if toast}<div class="rd-toast">{toast}</div>{/if}
 
 <style>
   .rd-btn {
@@ -314,24 +265,21 @@
     scrollbar-width: none;
   }
   .rd-scroll.mode-paged::-webkit-scrollbar { display: none; }
-  .rd-content {
-    margin: 0 auto;
-    padding: 18px 18px calc(24px + env(safe-area-inset-bottom));
-    user-select: text;
-    -webkit-user-select: text;
+  /* 横向页带：每一屏是一个 view，跨页时 view 内并排两页。 */
+  .rd-strip {
+    display: flex;
+    height: 100%;
   }
-  .rd-content.paged {
-    will-change: transform, opacity;
-    backface-visibility: hidden;
+  .rd-view {
+    flex: 0 0 auto;
+    display: flex;
+    overflow: hidden;
   }
-  .rd-content.paged .rd-meta,
-  .rd-content.paged .rd-chapter-title,
-  .rd-content.paged .rd-p,
-  .rd-content.paged .rd-code {
-    padding-left: 18px;
-    padding-right: 18px;
+  .rd-flow {
+    display: flex;
+    justify-content: center;
+    min-height: 100%;
   }
-  /* 跨页中线：只画一条淡线，不改变列宽 */
   .rd-gutter {
     position: absolute;
     top: 0;
@@ -342,230 +290,6 @@
     opacity: 0.7;
     pointer-events: none;
     z-index: 3;
-  }
-  /* 仿真翻页层：固定在阅读视口上，内容由旧页 DOM 克隆而来 */
-  .rd-turn {
-    position: absolute;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    left: 0;
-    z-index: 6;
-    overflow: hidden;
-    pointer-events: none;
-    perspective: 2400px;
-    perspective-origin: 50% 50%;
-  }
-  .rd-turn-static,
-  .rd-turn-leaf {
-    position: absolute;
-    top: 0;
-    background: var(--rd-bg);
-  }
-  .rd-turn-static { left: 0; overflow: hidden; }
-  .rd-turn-inner {
-    position: absolute;
-    top: 0;
-    left: 0;
-    background: var(--rd-bg);
-  }
-  .rd-turn-leaf {
-    transform-style: preserve-3d;
-    will-change: transform;
-  }
-  .rd-turn-face {
-    position: absolute;
-    inset: 0;
-    overflow: hidden;
-    background: var(--rd-bg);
-    backface-visibility: hidden;
-    -webkit-backface-visibility: hidden;
-  }
-  .rd-turn-face.back { transform: rotateY(180deg); }
-  .rd-turn-face::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    background: linear-gradient(to right, rgba(0, 0, 0, 0.22), rgba(0, 0, 0, 0) 14%, rgba(0, 0, 0, 0) 84%, rgba(0, 0, 0, 0.12));
-    pointer-events: none;
-  }
-  /* 未启动动画时停在起始角度：out/in 正好盖住旧页，in-single 停在屏幕外由垫层盖住。 */
-  .rd-turn-leaf.out {
-    transform-origin: left center;
-    box-shadow: 6px 0 22px rgba(0, 0, 0, 0.18);
-    transform: rotateY(0deg);
-  }
-  .rd-turn-leaf.out.run { animation: rdTurnOut 620ms cubic-bezier(0.25, 0.55, 0.3, 1) forwards; }
-  .rd-turn-leaf.in {
-    transform-origin: right center;
-    box-shadow: -6px 0 22px rgba(0, 0, 0, 0.18);
-    transform: rotateY(0deg);
-  }
-  .rd-turn-leaf.in.run { animation: rdTurnIn 620ms cubic-bezier(0.25, 0.55, 0.3, 1) forwards; }
-  .rd-turn-leaf.in-single {
-    transform-origin: left center;
-    box-shadow: 6px 0 22px rgba(0, 0, 0, 0.18);
-    transform: rotateY(-180deg);
-  }
-  .rd-turn-leaf.in-single.run {
-    animation: rdTurnInSingle 620ms cubic-bezier(0.25, 0.55, 0.3, 1) forwards;
-  }
-  @keyframes rdTurnOut {
-    0% { transform: rotateY(0deg); }
-    100% { transform: rotateY(-180deg); }
-  }
-  @keyframes rdTurnIn {
-    0% { transform: rotateY(0deg); }
-    100% { transform: rotateY(180deg); }
-  }
-  @keyframes rdTurnInSingle {
-    0% { transform: rotateY(-180deg); }
-    100% { transform: rotateY(0deg); }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .rd-turn-leaf.out.run,
-    .rd-turn-leaf.in.run,
-    .rd-turn-leaf.in-single.run { animation-duration: 1ms; }
-  }
-  .rd-meta {
-    font-size: 12px;
-    color: var(--rd-muted);
-    margin-bottom: 14px;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
-    align-items: center;
-  }
-  .dot { opacity: 0.6; }
-  .stale-hint {
-    font-size: 12px;
-    color: var(--rd-muted);
-    border: 1px solid var(--rd-border, #ccc);
-    border-radius: 6px;
-    padding: 4px 8px;
-    margin: 0 0 14px;
-  }
-  .rd-chapter-title {
-    font-size: 1.25em;
-    line-height: 1.5;
-    margin: 0 0 16px;
-    font-weight: 600;
-  }
-  .rd-p {
-    margin: 0 0 0.85em;
-    text-indent: 2em;
-    word-break: break-word;
-  }
-  .rd-h {
-    margin: 1.2em 0 0.6em;
-    text-indent: 0;
-    font-weight: 600;
-  }
-  .rd-li {
-    text-indent: 0;
-  }
-  .rd-li-mark {
-    display: inline-block;
-    min-width: 1.6em;
-  }
-  .rd-code {
-    margin: 0 0 0.85em;
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    font-size: 0.88em;
-    line-height: 1.5;
-    white-space: pre-wrap;
-    word-break: break-word;
-    overflow-wrap: anywhere;
-    tab-size: 4;
-  }
-  .rd-divider {
-    border: none;
-    border-top: 1px solid var(--rd-border, #bbb);
-    margin: 1.4em 0;
-  }
-  .rd-table-wrap {
-    margin: 0 0 1em;
-    max-width: 100%;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-  }
-  .rd-content.paged .rd-table-wrap,
-  .rd-content.paged .rd-math {
-    padding-left: 18px;
-    padding-right: 18px;
-  }
-  .rd-table {
-    border-collapse: collapse;
-    min-width: 100%;
-    font-size: 0.92em;
-    line-height: 1.45;
-  }
-  .rd-table caption {
-    caption-side: top;
-    text-align: left;
-    font-weight: 600;
-    padding: 0 0 0.45em;
-  }
-  .rd-table th,
-  .rd-table td {
-    border: 1px solid var(--rd-border, #bbb);
-    padding: 0.35em 0.55em;
-    text-align: left;
-    vertical-align: top;
-    white-space: pre-wrap;
-    word-break: break-word;
-    overflow-wrap: anywhere;
-  }
-  .rd-table th,
-  .rd-table tr.rd-thead td {
-    font-weight: 600;
-    background: rgba(127, 127, 127, 0.12);
-  }
-  .rd-math {
-    margin: 0.9em 0;
-    overflow-x: auto;
-    text-align: center;
-  }
-  .rd-math math {
-    font-size: 1.05em;
-  }
-  /* 内嵌图片：桌面居中 + max-width；手机满宽（颜色交给服务端灰度转码） */
-  .rd-img {
-    display: block;
-    margin: 0.8em 0;
-    text-align: center;
-    break-inside: avoid;
-    page-break-inside: avoid;
-  }
-  .rd-img img {
-    display: block;
-    margin: 0 auto;
-    max-width: 100%;
-    height: auto;
-    border-radius: 4px;
-  }
-  .rd-content.paged .rd-img {
-    padding-left: 18px;
-    padding-right: 18px;
-  }
-  .rd-img-ph {
-    display: block;
-    padding: 18px 12px;
-    border: 1px dashed var(--rd-border);
-    color: var(--rd-muted);
-    font-size: 13px;
-    text-align: center;
-  }
-  .rd-img-err {
-    margin-top: 4px;
-    font-size: 12px;
-    word-break: break-all;
-  }
-  .rd-img-ph .rd-btn {
-    margin-top: 10px;
-  }
-  :global(html[data-vp='sm']) .rd-img img {
-    width: 100%;
   }
   .rd-state {
     padding: 48px 24px;
@@ -580,11 +304,6 @@
   .rd-state.slim { padding: 20px; }
   .rd-empty { padding: 28px 8px; text-align: center; }
   .rd-empty-title { font-size: 15px; font-weight: 600; margin: 0; }
-  /* 长章节滚动：仅滚动模式启用渲染跳过，避免影响分页列宽测量 */
-  .rd-scroll:not(.mode-paged) .rd-p {
-    content-visibility: auto;
-    contain-intrinsic-size: auto 1.9em;
-  }
   .rd-error { color: #c0392b; font-size: 13px; margin: 0; }
   :global(.theme-dark) .rd-error { color: #e88; }
   .rd-muted { color: var(--rd-muted); }
@@ -597,7 +316,6 @@
   }
   @keyframes spin { to { transform: rotate(360deg); } }
 
-  /* 亮度遮罩：只调暗阅读区，不改系统亮度 */
   .dim-layer {
     position: fixed;
     top: 0;
@@ -610,8 +328,6 @@
     transition: opacity 0.2s;
   }
 
-  /* 分页底栏 / 自动滚动 / 提示 */
-  /* 覆盖在正文底部，不再作为 flex 子项占位；显隐不影响分页。 */
   .rd-pager {
     position: absolute;
     right: 0;

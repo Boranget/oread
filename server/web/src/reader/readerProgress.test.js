@@ -82,13 +82,14 @@ test('滚动模式 currentRatio 与 applyRatio（含 240ms 校正）', () => {
   assert.equal(st.suppress, false);
 });
 
-test('分页模式 applyRatio 校正页数与页码', () => {
+test('分页模式 applyRatio 用页码还原并校正', () => {
   const { tracker, st } = makeTracker({ isPaged: () => true });
+  st.pageCount = 3;
   st.el = { scrollWidth: 900, clientWidth: 300, scrollLeft: 0, scrollTo() {} };
   tracker.applyRatio(0.5);
+  assert.equal(st.pageIndex, 1);
   assert.equal(st.el.scrollLeft, 300);
   st.deferred[0]();
-  assert.equal(st.pageCount, 3);
   assert.equal(st.pageIndex, 1);
   assert.equal(tracker.currentRatio(), 0.5);
 });
@@ -130,6 +131,25 @@ test('flushSave 仅在已恢复且进章后补发，saveNow 夹取比例', () =>
   st.pos = -1;
   tracker.flushSave();
   assert.equal(st.calls.length, 2);
+});
+
+test('onScroll 抑制期间不覆盖页码、不吸附', () => {
+  const { tracker, st } = makeTracker({ isPaged: () => true });
+  st.pageCount = 5;
+  st.pageIndex = 3;
+  st.suppress = true;
+  st.el = {
+    scrollLeft: 0,
+    scrollWidth: 1500,
+    clientWidth: 300,
+    scrollTop: 0,
+    scrollHeight: 0,
+    clientHeight: 0,
+    scrollTo() {},
+  };
+  tracker.onScroll();
+  assert.equal(st.pageIndex, 3);
+  assert.equal(st.deferred.length, 0);
 });
 
 test('onScroll 更新页码并延迟吸附整页', () => {
