@@ -147,6 +147,42 @@ test('表格续页即使整段放得下也不重复 caption', () => {
   assert.equal(pages[1].fragments[0].last, true);
 });
 
+test('随机文本块分页不丢字且保持原顺序', () => {
+  // 固定种子的伪随机：覆盖不同页高、不同段长和 margin 组合。
+  let seed = 7;
+  const rnd = () => {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+    return seed / 0x7fffffff;
+  };
+  for (let round = 0; round < 40; round += 1) {
+    const pageHeight = 60 + Math.floor(rnd() * 140);
+    const metrics = [];
+    let expected = '';
+    const count = 1 + Math.floor(rnd() * 10);
+    for (let b = 0; b < count; b += 1) {
+      const n = 1 + Math.floor(rnd() * 10);
+      const chars = Array.from({ length: n }, () =>
+        String.fromCharCode(97 + Math.floor(rnd() * 26))
+      );
+      const text = chars.join('');
+      expected += text;
+      metrics.push({
+        type: 'text',
+        paraIndex: b,
+        text,
+        height: n * 20,
+        marginTop: b % 3 === 0 ? 0 : 6,
+        marginBottom: 10,
+        lines: chars.map((_, i) => ({ start: i, end: i + 1, height: 20 })),
+      });
+    }
+    const pages = packPages({ pageHeight, metrics });
+    const actual = pages.flatMap((p) => p.fragments.map((f) => f.text)).join('');
+    assert.equal(actual, expected);
+    assert.ok(pages.length >= 1);
+  }
+});
+
 test('pageForPara 找到包含指定段落的分页', () => {
   const pages = [
     { fragments: [{ paraIndex: 0 }, { paraIndex: 1 }] },
