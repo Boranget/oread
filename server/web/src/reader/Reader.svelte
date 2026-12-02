@@ -20,6 +20,7 @@
   import { createProgressTracker } from './readerProgress.js';
   import { createGestures } from './readerGestures.js';
   import { packPages, pageForPara } from './readerPaginate.js';
+  import { turnDuration, turnStep } from './readerTurn.js';
   import { clamp, clamp01, clampPos, isReadable, num, sibling } from './readerMath.js';
   import { applyTheme } from '../lib/theme.js';
   import {
@@ -125,6 +126,10 @@
   let turnFallback = null;
   // 快速连翻：记录相对 committed 页的待翻页数，动画结束后继续消费。
   let navPending = 0;
+  // 最近一小段时间内的翻页输入次数：用于缩短动画、合并多页。
+  let navBurst = 0;
+  let navBurstAt = 0;
+  let navBurstTimer = null;
   let turning = false;
   // 每次取消翻页队列递增：网络加载跨章页期间用户跳章/重排时，
   // 旧的 pump 循环不能再用过期目标提交。
@@ -963,6 +968,9 @@
   function cancelTurnQueue() {
     navGen += 1;
     navPending = 0;
+    navBurst = 0;
+    clearTimeout(navBurstTimer);
+    navBurstTimer = null;
     paginatePending = false;
     clearTimeout(turnFallback);
     turnFallback = null;
@@ -980,6 +988,34 @@
       const resolve = turnResolve;
       turnResolve = null;
       resolve(true);
+    }
+  }
+
+  function prefersReducedMotion() {
+    return (
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    );
+  }
+
+  // 记录一次用户翻页输入。700ms 内没有新输入就回到单翻节奏。
+  // 如果当前动画还在播，顺便把它也加速：CSS 动画改 duration 不会重播，
+  // 只会按新时长重新计算进度，表现为“页面突然翻快了一点”，不会倒退。
+  function noteNavInput() {
+    if (!isFade) return;
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (now - navBurstAt > 520) navBurst = 0;
+    navBurst = Math.min(12, navBurst + 1);
+    navBurstAt = now;
+    clearTimeout(navBurstTimer);
+    navBurstTimer = setTimeout(() => {
+      navBurst = 0;
+      navBurstTimer = null;
+    }, 700);
+    if (turn && turn.run) {
+      const next = turnDuration(navPending, navBurst, prefersReducedMotion());
+      if (next < turn.duration) turn = { ...turn, duration: next };
     }
   }
 
@@ -1097,7 +1133,7 @@
   }
 
   // 一轮翻页动画。非仿真模式直接提交，不创建翻页层。
-  async function animateTurn(target, dir) {
+  async function animateTurn(target, dir, duration = 620) {
     if (!isFade) {
       await commitTurn(target, 0);
       return true;
@@ -1113,6 +1149,7 @@
       newIndex: target.pageIndex,
       newPages: target.pages,
       pageW,
+      duration,
     };
     await tick();
     await nextPaint();
@@ -1139,6 +1176,7 @@
 
   // 快速连翻：pending 是相对 committed 的页数，动画结束后继续消费。
   // 每一轮动画的旧页都来自 committed，不会拿“还没显示过的页”当动画起点。
+  // 连按时一次动画可以跨多页（turnStep），把积压快速消费掉。
   async function pump() {
     if (turning || navPending === 0) return;
     turning = true;
@@ -1147,17 +1185,22 @@
       while (navPending !== 0) {
         if (gen !== navGen) break;
         if (!current || contentLoading || !isPaged) break;
-        const dir = Math.sign(navPending);
+        const backlog = navPending;
+        const dir = Math.sign(backlog);
+        // 本章内先合并连翻；到章边界后只跨一页，进入下一章再继续合并。
+        const room = dir > 0 ? pageCount - 1 - pageIndex : pageIndex;
+        const want = Math.min(Math.abs(backlog), turnStep(backlog), Math.max(0, room));
         let target = null;
-        const nextIndex = pageIndex + dir;
-        if (nextIndex >= 0 && nextIndex < pageCount) {
+        let consumed = 0;
+        if (want > 0) {
           target = {
             chapterIndex: currentPos,
-            pageIndex: nextIndex,
+            pageIndex: pageIndex + dir * want,
             pages,
             pageCount,
             data: current,
           };
+          consumed = dir * want;
         } else {
           const pos = dir > 0 ? nextPos : prevPos;
           if (pos < 0) {
@@ -1168,6 +1211,8 @@
           const loaded = await loadChapterPages(pos);
           // 等网络期间用户可能已跳章/重排：旧目标必须丢弃。
           if (gen !== navGen) break;
+          // 等网络期间用户可能又按了反方向：让下一轮 pump 重新判断。
+          if (!navPending || Math.sign(navPending) !== dir) break;
           if (!loaded) {
             navPending = 0;
             break;
@@ -1179,14 +1224,16 @@
             pageCount: loaded.pageCount,
             data: loaded.data,
           };
+          consumed = dir;
         }
-        const ok = await animateTurn(target, dir);
+        const duration = turnDuration(navPending, navBurst, prefersReducedMotion());
+        const ok = await animateTurn(target, dir, duration);
         if (gen !== navGen) break;
         if (!ok) {
           navPending = 0;
           break;
         }
-        navPending -= dir;
+        navPending -= consumed;
       }
     } finally {
       turning = false;
@@ -1236,6 +1283,7 @@
     if (isPaged) {
       if (pageIndex > 0 || prevPos >= 0) {
         navPending -= 1;
+        noteNavInput();
         void pump();
       } else {
         showToast('已经是第一页');
@@ -1256,6 +1304,7 @@
     if (isPaged) {
       if (pageIndex < pageCount - 1 || nextPos >= 0) {
         navPending += 1;
+        noteNavInput();
         void pump();
       } else {
         showToast('已经是最后一页');
