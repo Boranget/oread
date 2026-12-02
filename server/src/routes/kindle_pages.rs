@@ -201,49 +201,73 @@ pub(super) fn nav_link(href: &str, label: &str, vp: Vp) -> String {
     )
 }
 
-/// 阅读页底栏：形如贴视口底，但用 `position:absolute;bottom:0`，它的包含块
-/// （`body{position:relative}`）高度 = 运行时现算的版面高 `H`。
-/// **不能用 `position:fixed`**：老 Silk 把 fixed 元素锚在布局视口（1268）而不是真实可见区。
-/// 总高 `vp.bar_h()`（随运行时可用高派生，约 5.2%），内含 `SAFE_BOTTOM` 安全区。
-/// 底栏只有 3 格等分（前 / 当前字号 / 后），整格都是 `click` 热区。
-pub(super) fn fixed_bar(row: &str, vp: Vp) -> String {
+/// 阅读页底栏：左侧「书架 / 字体 / 目录」，中间页码，右侧「上一页 / 下一页」。
+/// 贴视口底，但用 `position:absolute;bottom:0`：包含块（`body{position:relative}`）
+/// 高度 = 运行时现算的版面高 `H`。**不能用 `position:fixed`**（老 Silk 会锚到布局视口）。
+/// 总高 `vp.bar_h()`，内含 `SAFE_BOTTOM` 安全区；链接整块可点（高 ≥ 44px）。
+pub(super) fn read_bar(
+    shelf_href: &str,
+    fs_href: &str,
+    toc_href: &str,
+    meta: &str,
+    prev: Option<&str>,
+    next: Option<&str>,
+    vp: Vp,
+) -> String {
+    let h = vp.bar_h();
+    let ch = vp.bar_content_h();
+    let link = |href: &str, label: &str| {
+        format!(
+            "<a href=\"{href}\" style=\"display:inline-block;height:{ch}px;line-height:{ch}px;padding:0 {pad}px;font-size:{fs}px;color:#000\">{label}</a>",
+            href = href,
+            ch = ch,
+            pad = vp.len(20),
+            fs = vp.px(26),
+            label = esc(label)
+        )
+    };
+    let off = |label: &str| {
+        format!(
+            "<span style=\"display:inline-block;height:{ch}px;line-height:{ch}px;padding:0 {pad}px;font-size:{fs}px;color:#555\">{label}</span>",
+            ch = ch,
+            pad = vp.len(20),
+            fs = vp.px(26),
+            label = esc(label)
+        )
+    };
+    let left = format!(
+        "{}{}{}",
+        link(shelf_href, "书架"),
+        link(fs_href, "字体"),
+        link(toc_href, "目录")
+    );
+    let right = format!(
+        "{}{}",
+        prev.map(|x| link(x, "上一页"))
+            .unwrap_or_else(|| off("上一页")),
+        next.map(|x| link(x, "下一页"))
+            .unwrap_or_else(|| off("下一页"))
+    );
     format!(
-        "<div id=\"k-bar\" style=\"position:absolute;left:0;right:0;bottom:0;height:{h}px;padding-bottom:{safe}px;background:#fff;z-index:10\">\
-         <table width=\"{pw}\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin-left:{pad}px;table-layout:fixed\"><tr>{row}</tr></table></div>",
-        h = vp.bar_h(),
+        "<div id=\"k-bar\" style=\"position:absolute;left:0;right:0;bottom:0;height:{h}px;padding-bottom:{safe}px;background:#fff;border-top:1px solid #ccc;z-index:10\">\
+         <table width=\"{pw}\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin-left:{pad}px;table-layout:fixed;white-space:nowrap\"><tr>\
+         <td width=\"42%\" height=\"{ch}\" align=\"left\" valign=\"middle\" style=\"height:{ch}px\">{left}</td>\
+         <td width=\"16%\" height=\"{ch}\" align=\"center\" valign=\"middle\" style=\"height:{ch}px;font-size:{mf}px;color:#999\">{meta}</td>\
+         <td width=\"42%\" height=\"{ch}\" align=\"right\" valign=\"middle\" style=\"height:{ch}px\">{right}</td>\
+         </tr></table></div>",
+        h = h,
         safe = vp.len(SAFE_BOTTOM),
         pw = vp.page_w(),
         pad = vp.pad(),
-        row = row
-    )
-}
-
-/// 底栏格：等分 1/3、整格可点，只有一行主标签（无下方小字）。
-pub(super) fn bar_cell(href: &str, label: &str, vp: Vp) -> String {
-    let ch = vp.bar_content_h().saturating_sub(1);
-    format!(
-        "<td width=\"33.33%\" height=\"{ch}\" align=\"center\" valign=\"middle\" style=\"height:{ch}px;border-top:1px solid #ccc\">\
-         <a href=\"{href}\" style=\"display:block;height:{ch}px;line-height:{ch}px;font-size:{fs}px;font-weight:700\">{label}</a></td>",
-        href = href,
         ch = ch,
-        fs = vp.px(34),
-        label = esc(label)
+        left = left,
+        meta = esc(meta),
+        right = right,
+        mf = vp.px(20)
     )
 }
 
-/// 底栏格：禁用态（弱灰、不可点），用于全书末页的「后」
-pub(super) fn bar_cell_off(label: &str, vp: Vp) -> String {
-    let ch = vp.bar_content_h().saturating_sub(1);
-    format!(
-        "<td width=\"33.33%\" height=\"{ch}\" align=\"center\" valign=\"middle\" style=\"height:{ch}px;border-top:1px solid #ccc\">\
-         <span style=\"display:block;height:{ch}px;line-height:{ch}px;font-size:{fs}px;font-weight:700;color:#555\">{label}</span></td>",
-        ch = ch,
-        fs = vp.px(34),
-        label = esc(label)
-    )
-}
-
-/// 列表页翻页条（书架/搜索/目录）：64px 高、两格各占一半，贴 stage 底部（左右跟随 stage）。
+/// 列表页翻页条（搜索）：64px 高、两格各占一半，贴 stage 底部（左右跟随 stage）。
 /// 禁用态用 `#555` 弱灰且不可点。
 pub(super) fn pager_bar(
     prev: Option<(String, &'static str)>,
@@ -283,16 +307,228 @@ pub(super) fn pager_bar(
     )
 }
 
-/// 左右透明翻页热区：各占屏宽 1/3，`top:{READ_NAV_H}`（从顶栏下沿开始）到底。
+/// 书架翻页条：一条细分隔线 + 右对齐的「上一页 / 下一页」文字，不再用两个大格子。
+/// 禁用态仍是同一行灰字，保证底部横线始终存在、版面不跳动。
+pub(super) fn shelf_pager(prev: Option<&str>, next: Option<&str>, vp: Vp) -> String {
+    let h = vp.pager_h();
+    let ch = h.saturating_sub(1);
+    let link = |href: &str, label: &str| {
+        format!(
+            "<a href=\"{href}\" style=\"display:inline-block;height:{ch}px;line-height:{ch}px;padding:0 {pad}px;font-size:{fs}px;color:#000\">{label}</a>",
+            href = href,
+            ch = ch,
+            pad = vp.px(20),
+            fs = vp.px(24),
+            label = esc(label)
+        )
+    };
+    let off = |label: &str| {
+        format!(
+            "<span style=\"display:inline-block;height:{ch}px;line-height:{ch}px;padding:0 {pad}px;font-size:{fs}px;color:#555\">{label}</span>",
+            ch = ch,
+            pad = vp.px(20),
+            fs = vp.px(24),
+            label = esc(label)
+        )
+    };
+    let p = prev
+        .map(|x| link(x, "上一页"))
+        .unwrap_or_else(|| off("上一页"));
+    let n = next
+        .map(|x| link(x, "下一页"))
+        .unwrap_or_else(|| off("下一页"));
+    format!(
+        "<div id=\"k-pager\" style=\"position:absolute;left:0;right:0;bottom:0;height:{h}px;background:#fff;border-top:1px solid #ccc;z-index:8\">\
+         <div style=\"height:{ch}px;line-height:{ch}px;text-align:right;padding-right:{pad}px\">{p}{n}</div></div>",
+        h = h,
+        ch = ch,
+        pad = vp.pad(),
+        p = p,
+        n = n
+    )
+}
+
+/// 书架顶部用户区：方形灰底首字头像 + 用户名 + 小「书」徽标。无顶栏、无边框。
+pub(super) fn shelf_header(username: &str, vp: Vp) -> String {
+    let hh = vp.shelf_header_h();
+    let av = vp.len(96).max(vp.tap(56));
+    let name = if username.trim().is_empty() {
+        "读者"
+    } else {
+        username.trim()
+    };
+    let first = name.chars().next().unwrap_or('读');
+    format!(
+        "<div id=\"k-shelf-head\" style=\"height:{hh}px;padding:0 {pad}px;white-space:nowrap;overflow:hidden\">\
+         <table width=\"{pw}\" height=\"{hh}\" cellpadding=\"0\" cellspacing=\"0\" style=\"table-layout:fixed\"><tr>\
+         <td width=\"{av}\" valign=\"middle\"><div style=\"width:{av}px;height:{av}px;border:1px solid #000;background:#eee;color:#555;font-size:{af}px;line-height:{al}px;text-align:center\">{first}</div></td>\
+         <td valign=\"middle\" style=\"padding-left:{gap}px\">\
+         <span style=\"font-size:{nf}px;line-height:{nl}px;font-weight:700\">{name}</span>\
+         <span style=\"display:inline-block;margin-left:{gap2}px;padding:0 {bp}px;border:1px solid #000;font-size:{bf}px;line-height:{bl}px;color:#000\">书</span>\
+         </td></tr></table></div>",
+        hh = hh,
+        pad = vp.pad(),
+        pw = vp.page_w(),
+        av = av,
+        af = vp.px(40),
+        al = av.saturating_sub(2),
+        gap = vp.len(24),
+        gap2 = vp.len(16),
+        nf = vp.px(32),
+        nl = vp.px(44),
+        bp = vp.px(10),
+        bf = vp.px(20),
+        bl = vp.px(32),
+        first = esc(&first.to_string()),
+        name = esc(name)
+    )
+}
+
+/// 书架封面网格：每行 `grid.cols` 本，封面 3:4，书名最多两行（超出裁掉）。
+/// 网格块绝对定位在用户区下方、翻页条上方，行高与每页本数都由 `Vp::shelf_grid` 算出。
+pub(super) fn shelf_grid(items: &[BookshelfItem], grid: &ShelfGrid, fs: usize, vp: Vp) -> String {
+    let pw = vp.page_w();
+    let cell_w = pw / grid.cols.max(1);
+    let title_h = grid.title_line * 2;
+    let mut rows = String::new();
+    for chunk in items.chunks(grid.cols.max(1)) {
+        rows.push_str("<tr>");
+        for b in chunk {
+            let title = b.title.clone().unwrap_or_else(|| "未命名".into());
+            let source_id = b.source_id.clone().unwrap_or_default();
+            let read = qlink(
+                &format!(
+                    "/k/read?book={}&source={}&ch={}&p=1",
+                    qenc(&b.book_id),
+                    qenc(&source_id),
+                    b.chapter_index
+                ),
+                fs,
+                vp,
+            );
+            let first = title.chars().next().unwrap_or('书');
+            let cover = b.cover.as_deref().unwrap_or("");
+            let img = if cover.starts_with("http://")
+                || cover.starts_with("https://")
+                || cover.starts_with("oread-img://")
+            {
+                format!(
+                    "<img src=\"/api/book/image?source={src}&book_url={book}&url={cover}&eink=1\" alt=\"\" onerror=\"this.style.display='none'\" style=\"position:absolute;top:0;left:0;width:100%;height:100%;display:block\">",
+                    src = qenc(&source_id),
+                    book = qenc(&b.book_id),
+                    cover = qenc(cover)
+                )
+            } else {
+                String::new()
+            };
+            rows.push_str(&format!(
+                "<td width=\"{cw}\" height=\"{rh}\" valign=\"top\">\
+                 <a href=\"{read}\" style=\"display:block;width:{cov}px;color:#000\">\
+                 <div style=\"position:relative;width:{cov}px;height:{covh}px;border:1px solid #000;background:#eee;overflow:hidden\">\
+                 <div style=\"position:absolute;top:0;left:0;width:{iw}px;height:{ih}px;font-size:{cf}px;line-height:{cl}px;text-align:center;color:#999\">{first}</div>{img}</div>\
+                 <div style=\"width:{cov}px;height:{th}px;overflow:hidden;font-size:{tf}px;line-height:{tl}px;margin-top:{mt}px;word-wrap:break-word\">{title}</div>\
+                 </a></td>",
+                cw = cell_w,
+                rh = grid.row_h,
+                read = read,
+                cov = grid.cover_w,
+                covh = grid.cover_h,
+                iw = grid.cover_w.saturating_sub(2),
+                ih = grid.cover_h.saturating_sub(2),
+                cf = vp.px(40),
+                cl = grid.cover_h.saturating_sub(2),
+                first = esc(&first.to_string()),
+                img = img,
+                th = title_h,
+                tf = vp.px(28),
+                tl = grid.title_line,
+                mt = vp.len(10),
+                title = esc(&title)
+            ));
+        }
+        for _ in chunk.len()..grid.cols.max(1) {
+            rows.push_str(&format!("<td width=\"{cw}\"></td>", cw = cell_w));
+        }
+        rows.push_str("</tr>");
+    }
+    format!(
+        "<div id=\"k-grid\" style=\"position:absolute;top:{top}px;left:{pad}px;width:{pw}px;height:{gh}px;overflow:hidden\">\
+         <table width=\"{pw}\" cellpadding=\"0\" cellspacing=\"0\" style=\"table-layout:fixed\">{rows}</table></div>",
+        top = vp.shelf_header_h(),
+        pad = vp.pad(),
+        pw = pw,
+        gh = vp
+            .layout_h()
+            .saturating_sub(vp.shelf_header_h() + vp.pager_h()),
+        rows = rows
+    )
+}
+
+/// 目录左栏淡化正文：只取前 1600 字，颜色由父容器统一给 `#ccc`。
+pub(super) fn toc_bg_html(text: &str, fs: usize, vp: Vp) -> String {
+    let spec = vp.fs(fs);
+    let cut: String = text.chars().take(1600).collect();
+    let mut out = String::new();
+    for para in cut.split('\n') {
+        let p = para.trim();
+        if p.is_empty() {
+            continue;
+        }
+        out.push_str(&format!(
+            "<p style=\"font-size:{s}px;line-height:{l}px;text-indent:2em;margin:0 0 {g}px;word-wrap:break-word\">{t}</p>",
+            s = spec.size,
+            l = spec.line,
+            g = para_gap_px(spec.line),
+            t = esc(p)
+        ));
+    }
+    out
+}
+
+/// 目录抽屉翻页条：两格各占一半，文字居中；放在抽屉内部底部（不是整屏底部）。
+pub(super) fn toc_pager(prev: Option<&str>, next: Option<&str>, vp: Vp) -> String {
+    let h = vp.pager_h();
+    let ch = h.saturating_sub(1);
+    let on = |href: &str, label: &str| {
+        format!(
+            "<td width=\"50%\" height=\"{ch}\" align=\"center\" valign=\"middle\" style=\"height:{ch}px\">\
+             <a href=\"{href}\" style=\"display:block;height:{ch}px;line-height:{ch}px;font-size:{fs}px;color:#000\">{label}</a></td>",
+            ch = ch,
+            href = href,
+            fs = vp.px(26),
+            label = label
+        )
+    };
+    let off = |label: &str| {
+        format!(
+            "<td width=\"50%\" height=\"{ch}\" align=\"center\" valign=\"middle\" style=\"height:{ch}px\">\
+             <span style=\"display:block;height:{ch}px;line-height:{ch}px;font-size:{fs}px;color:#555\">{label}</span></td>",
+            ch = ch,
+            fs = vp.px(26),
+            label = label
+        )
+    };
+    let p = prev
+        .map(|x| on(x, "上一页"))
+        .unwrap_or_else(|| off("上一页"));
+    let n = next
+        .map(|x| on(x, "下一页"))
+        .unwrap_or_else(|| off("下一页"));
+    format!(
+        "<div id=\"k-pager\" style=\"position:absolute;left:0;right:0;bottom:0;height:{h}px;background:#fff;border-top:1px solid #ccc;z-index:9\">\
+         <table width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"table-layout:fixed\"><tr>{p}{n}</tr></table></div>",
+        h = h,
+        p = p,
+        n = n
+    )
+}
+
+/// 左右透明翻页热区：各占屏宽 1/3，从视口顶到底（阅读页已无顶栏）。
 /// `position:absolute` 相对初始包含块（`.wrap` 不是定位元素，故不受其裁剪），
-/// `z-index:5` 高于正文（0）低于底栏（10）与顶栏（12）；顶栏整格可点，
-/// 热区又整整让开 56px，所以点书名/「书架」不会误翻页。不再写死 `height:vh−24`，
+/// `z-index:5` 高于正文（0）低于底栏（10）。不再写死 `height:vh−24`，
 /// 否则视口比参数矮时热区自己会顶出第二屏。
-pub(super) fn hot_zones(prev: Option<&str>, next: Option<&str>, vp: Vp) -> String {
-    let css = format!(
-        "position:absolute;top:{nav}px;bottom:0;width:33%;z-index:5;display:block",
-        nav = vp.read_nav_h()
-    );
+pub(super) fn hot_zones(prev: Option<&str>, next: Option<&str>, _vp: Vp) -> String {
+    let css = "position:absolute;top:0;bottom:0;width:33%;z-index:5;display:block";
     let mut out = String::new();
     if let Some(pv) = prev {
         out.push_str(&format!(
@@ -329,55 +565,20 @@ pub(super) fn fit_px(s: &str, max_px: usize, size: usize, half: usize) -> String
     out
 }
 
-/// 阅读页顶栏（小说页/漫画页共用）：左「← 书架」、中书名（按像素截断）、右「目录」。
-/// 高度 `READ_NAV_H`(56)，`position:fixed` 贴视口顶，白底 + 1px 黑分隔线，`z-index:12`
-/// 高于翻页热区（5）与底栏（10）；三格全部 `display:block` 整格可点，
-/// 书架/目录链接都带当前 `fs/vw/vh`，点一次就能带着同一档字号与视口回去。
-pub(super) fn read_nav_html(title: &str, back_href: &str, toc_href: &str, vp: Vp) -> String {
-    // 左右两格按统一比例缩放（1072 → 160/120，390 → 80/60），标题仍居中
-    let (bw, tw) = (vp.len(READ_NAV_BACK_W), vp.len(READ_NAV_TOC_W));
-    let title_px = vp
-        .content_w()
-        .saturating_sub(bw + tw)
-        .saturating_sub(vp.len(24));
-    let title = fit_px(title, title_px, vp.px(20), vp.len(10));
-    format!(
-        "<div id=\"k-read-nav\"><table cellpadding=\"0\" cellspacing=\"0\"><tr>\
-<td width=\"{bw}\" align=\"center\" style=\"border-right:1px solid #ccc\"><a href=\"{back}\">&larr; 书架</a></td>\
-<td align=\"center\">{title}</td>\
-<td width=\"{tw}\" align=\"center\" style=\"border-left:1px solid #ccc\"><a href=\"{toc}\">目录</a></td>\
-</tr></table></div>",
-        back = back_href,
-        toc = toc_href,
-        title = esc(&title)
-    )
-}
-
 pub(super) fn read_only_css(vp: Vp) -> String {
-    let nav_h = vp.read_nav_h();
     format!(
         // 整屏分页（v0.3.22）：文档高 = 运行时实测可用高（`layout_h()`，来自 `vh` 参数），
-        // 顶栏/正文/底栏全部从它派生；正文区写死高度（= 文档高 − 顶栏 − 底栏）且
-        // `overflow:hidden`，页面结构上就没有可滚内容。**不做任何隐藏滚动条的补偿**：
-        // 若 Silk 仍自绘视口竖条，就让它留着。也绝不用 `position:fixed`（老 Silk 会把它
-        // 锚到布局视口 1268 而不是真实可见高），`body` 作 absolute 子元素的包含块。
+        // 正文/底栏全部从它派生；正文区写死高度（= 文档高 − 底栏）且 `overflow:hidden`，
+        // 页面结构上就没有可滚内容。**不做任何隐藏滚动条的补偿**：若 Silk 仍自绘视口竖条，
+        // 就让它留着。也绝不用 `position:fixed`（老 Silk 会把它锚到布局视口 1268 而不是
+        // 真实可见高），`body` 作 absolute 子元素的包含块。
         "html,body{{position:relative;top:0;left:0;width:100%;height:{doc}px;overflow:hidden}}\
-         #k-read-nav{{position:absolute;top:0;left:0;right:0;height:{nav}px;padding:0 {pad}px;background:#fff;border-bottom:1px solid #000;z-index:12}}\
-         #k-read-nav table{{width:100%;table-layout:fixed;border-collapse:collapse}}\
-         #k-read-nav td{{height:{tdh}px;padding:0;font-size:{f20}px;line-height:{l28}px;vertical-align:middle;overflow:hidden;white-space:nowrap;color:#000}}\
-         #k-read-nav td a{{display:block;height:{tdh}px;line-height:{tdh}px;color:#000;text-decoration:none}}\
-         #k-stage{{position:absolute;top:{nav}px;left:{pad}px;width:{sw}px;height:{sh}px;padding:{pt}px {pad}px 0;overflow:hidden}}\
-         #k-page-no{{position:absolute;right:{pad}px;bottom:8px;width:{pnw}px;font-size:{f20}px;line-height:{l28}px;color:#555;text-align:right}}",
+         #k-stage{{position:absolute;top:0;left:{pad}px;width:{sw}px;height:{sh}px;padding:{pt}px {pad}px 0;overflow:hidden;text-align:justify}}",
         doc = vp.layout_h(),
         pad = vp.pad(),
-        nav = nav_h,
-        tdh = nav_h.saturating_sub(1),
         sw = vp.page_w(),
-        sh = vp.layout_h().saturating_sub(nav_h + vp.bar_h()),
-        pt = vp.read_pad_top(),
-        pnw = vp.len(200),
-        f20 = vp.px(20),
-        l28 = vp.px(28)
+        sh = vp.layout_h().saturating_sub(vp.bar_h()),
+        pt = vp.read_pad_top()
     )
 }
 
@@ -445,22 +646,6 @@ pub(super) fn read_nav(
     (prev, next)
 }
 
-/// 底栏「上一页」格：章首变「上一章」，全书首页为禁用态
-pub(super) fn bar_cell_prev(prev: Option<&(String, &'static str)>, vp: Vp) -> String {
-    match prev {
-        Some((href, _)) => bar_cell(href, "前", vp),
-        None => bar_cell_off("前", vp),
-    }
-}
-
-/// 底栏「下一页」格：有下一页/下一章则给链接，全书末页给弱灰不可点的禁用态。
-pub(super) fn bar_cell_next(next: Option<&(String, &'static str)>, vp: Vp) -> String {
-    match next {
-        Some((href, _)) => bar_cell(href, "后", vp),
-        None => bar_cell_off("后", vp),
-    }
-}
-
 /// 描边按钮（只描边不填充、圆角 0、无阴影/渐变/过渡）：参考 240×72，按统一比例缩放
 pub(super) fn outline_button(href: &str, label: &str, vp: Vp) -> String {
     let h = vp.tap(72);
@@ -489,7 +674,9 @@ pub(super) fn empty_shelf(fs: usize, vp: Vp) -> String {
          <div style=\"font-size:{f20}px;line-height:{l32}px;color:#555;margin-top:{mt}px\">在电脑浏览器打开主站，把想看的书加进书架。</div>\
          <div style=\"margin-top:{mt2}px\">{btn}</div></td></tr></table></td></tr></table>",
         pw = vp.page_w(),
-        h = vp.nav_h(),
+        h = vp
+            .layout_h()
+            .saturating_sub(vp.shelf_header_h() + vp.pager_h()),
         card_w = card_w,
         pad = vp.px(32),
         f26 = vp.px(26),
@@ -645,17 +832,31 @@ pub(super) fn split_para(s: &str, cap: usize, em: f64) -> (usize, usize) {
 /// 行预算按「行当量」计：段与段之间另计 0.6 行段距（与渲染的 `margin-top` 一致），
 /// 保证页面实际高度 ≤ `lines × line`，不把最后一行挤出可视区。
 /// 返回每页的字节区间（相对 `text`），页边界只落在字符边界上。
+#[allow(dead_code)] // 保留无标题预算的入口，供单测与后续非章节首屏复用
 pub(super) fn paginate_lines(
     text: &str,
     spec: &FsSpec,
     budget: usize,
     text_w: usize,
 ) -> Vec<(usize, usize)> {
+    paginate_lines_lead(text, spec, budget, 0, text_w)
+}
+
+/// 与 [`paginate_lines`] 相同，但首页顶部预留 `lead` 行（章节标题占位）。
+/// 首页预算 = `budget − lead`（至少 1 行），从第二页起恢复完整预算。
+pub(super) fn paginate_lines_lead(
+    text: &str,
+    spec: &FsSpec,
+    budget: usize,
+    lead: usize,
+    text_w: usize,
+) -> Vec<(usize, usize)> {
     if text.is_empty() {
         return vec![(0, 0)];
     }
     let em = line_em(spec, text_w);
-    let budget = budget.max(1) as f64;
+    let full = budget.max(1) as f64;
+    let mut cur_budget = (full - lead as f64).max(1.0);
     let gap = para_gap_px(spec.line) as f64 / spec.line as f64;
     let mut pages: Vec<(usize, usize)> = Vec::new();
     let mut page_start: Option<usize> = None;
@@ -676,15 +877,16 @@ pub(super) fn paginate_lines(
         let mut rem_start = trim_start;
         while rem_start < trim_end {
             let mut g = if has_para { gap } else { 0.0 };
-            if budget - used - g < 1.0 {
+            if cur_budget - used - g < 1.0 {
                 if let Some(ps) = page_start.take() {
                     pages.push((ps, page_end));
                 }
                 used = 0.0;
                 has_para = false;
                 g = 0.0;
+                cur_budget = full;
             }
-            let cap = (budget - used - g).floor() as usize;
+            let cap = (cur_budget - used - g).floor() as usize;
             let remaining = &text[rem_start..trim_end];
             let need = para_lines(remaining, em);
             if need <= cap {
@@ -709,6 +911,7 @@ pub(super) fn paginate_lines(
                 has_para = false;
                 page_end = rem_start + head;
                 rem_start += head;
+                cur_budget = full;
             }
         }
     }
@@ -731,10 +934,26 @@ pub(super) enum KPage {
 
 /// 正文块 → `/k` 页表。文字按行预算分页，插图单独成页（一张一页），
 /// 代码块用 `<pre>` 保留缩进并按行预算切页。
+/// 正文块分页（无章节标题占位）；阅读页走带 `lead` 的版本，本入口保留给单测。
+#[allow(dead_code)]
 pub(super) fn plan_doc_pages(
     blocks: &[boranlib_ebook::html::Block],
     spec: &FsSpec,
     budget: usize,
+    text_w: usize,
+    max_chars: usize,
+) -> (Vec<KPage>, bool) {
+    plan_doc_pages_lead(blocks, spec, budget, 0, text_w, max_chars)
+}
+
+/// 与 [`plan_doc_pages`] 相同，但首页顶部预留 `lead` 行给章节标题。
+/// `lead` 只会作用在**第一页**：文字页用缩小后的首页预算，插图页在渲染时按剩余高度缩放，
+/// 表格/代码页把首页可用行数扣掉。第一页生成后自动清零，后续页恢复完整预算。
+pub(super) fn plan_doc_pages_lead(
+    blocks: &[boranlib_ebook::html::Block],
+    spec: &FsSpec,
+    budget: usize,
+    lead: usize,
     text_w: usize,
     max_chars: usize,
 ) -> (Vec<KPage>, bool) {
@@ -745,15 +964,17 @@ pub(super) fn plan_doc_pages(
         pages: &mut Vec<KPage>,
         spec: &FsSpec,
         budget: usize,
+        lead: &mut usize,
         text_w: usize,
     ) {
         if text.trim().is_empty() {
             text.clear();
             return;
         }
-        for (s, e) in paginate_lines(text, spec, budget, text_w) {
+        for (s, e) in paginate_lines_lead(text, spec, budget, *lead, text_w) {
             pages.push(KPage::Text(text[s..e].to_string()));
         }
+        *lead = 0;
         text.clear();
     }
 
@@ -790,6 +1011,7 @@ pub(super) fn plan_doc_pages(
         pages: &mut Vec<KPage>,
         spec: &FsSpec,
         budget: usize,
+        lead: &mut usize,
         text_w: usize,
         remaining: &mut usize,
         truncated: &mut bool,
@@ -851,8 +1073,9 @@ pub(super) fn plan_doc_pages(
         let mut cur = String::new();
         let mut used = 0usize;
         let mut cur_has_body = false;
-        let start = |cur: &mut String, used: &mut usize, caption: Option<&str>| {
-            *used = 0;
+        let first_lead = (*lead).min(budget.saturating_sub(1));
+        let start = |cur: &mut String, used: &mut usize, caption: Option<&str>, lead: usize| {
+            *used = lead;
             if let Some(c) = caption {
                 cur.push_str(c);
                 cur.push('\n');
@@ -864,13 +1087,14 @@ pub(super) fn plan_doc_pages(
                 *used += pre_lines(h, em);
             }
         };
-        start(&mut cur, &mut used, caption);
+        start(&mut cur, &mut used, caption, first_lead);
+        *lead = 0;
 
         for line in &body {
             let need = pre_lines(line, em).min(budget);
             if cur_has_body && used + need > budget {
                 pages.push(KPage::Text(std::mem::take(&mut cur)));
-                start(&mut cur, &mut used, None);
+                start(&mut cur, &mut used, None, 0);
             }
             cur.push_str(line);
             cur.push('\n');
@@ -878,7 +1102,7 @@ pub(super) fn plan_doc_pages(
             cur_has_body = true;
             if used >= budget {
                 pages.push(KPage::Text(std::mem::take(&mut cur)));
-                start(&mut cur, &mut used, None);
+                start(&mut cur, &mut used, None, 0);
                 cur_has_body = false;
             }
         }
@@ -887,26 +1111,35 @@ pub(super) fn plan_doc_pages(
         }
     }
 
-    fn paginate_pre(text: &str, spec: &FsSpec, budget: usize, text_w: usize) -> Vec<String> {
+    fn paginate_pre(
+        text: &str,
+        spec: &FsSpec,
+        budget: usize,
+        lead: usize,
+        text_w: usize,
+    ) -> Vec<String> {
         let em = line_em(spec, text_w);
         let budget = budget.max(1);
+        let mut cur_budget = budget.saturating_sub(lead).max(1);
         let mut pages = Vec::new();
         let mut cur = String::new();
         let mut used = 0usize;
         for line in text.split('\n') {
             let need = pre_lines(line, em).min(budget);
-            if used + need > budget && !cur.is_empty() {
+            if used + need > cur_budget && !cur.is_empty() {
                 pages.push(std::mem::take(&mut cur));
                 used = 0;
+                cur_budget = budget;
             }
             if !cur.is_empty() {
                 cur.push('\n');
             }
             cur.push_str(line);
             used += need;
-            if used >= budget {
+            if used >= cur_budget {
                 pages.push(std::mem::take(&mut cur));
                 used = 0;
+                cur_budget = budget;
             }
         }
         if !cur.is_empty() {
@@ -922,6 +1155,7 @@ pub(super) fn plan_doc_pages(
     let mut text = String::new();
     let mut remaining = max_chars;
     let mut truncated = false;
+    let mut lead = lead;
     for block in blocks {
         match block {
             Block::Heading(_, t) | Block::Paragraph(t) => {
@@ -955,7 +1189,7 @@ pub(super) fn plan_doc_pages(
                 }
             }
             Block::Code(t) => {
-                flush(&mut text, &mut pages, spec, budget, text_w);
+                flush(&mut text, &mut pages, spec, budget, &mut lead, text_w);
                 if remaining == 0 {
                     truncated = true;
                     continue;
@@ -977,24 +1211,27 @@ pub(super) fn plan_doc_pages(
                 if code.trim().is_empty() {
                     continue;
                 }
-                for chunk in paginate_pre(&code, spec, budget, text_w) {
+                for chunk in paginate_pre(&code, spec, budget, lead, text_w) {
                     pages.push(KPage::Pre(chunk));
                 }
+                lead = 0;
             }
             Block::Image { src, alt } => {
-                flush(&mut text, &mut pages, spec, budget, text_w);
+                flush(&mut text, &mut pages, spec, budget, &mut lead, text_w);
                 pages.push(KPage::Image {
                     src: src.clone(),
                     alt: alt.clone(),
                 });
+                lead = 0;
             }
             Block::Table(table) => {
-                flush(&mut text, &mut pages, spec, budget, text_w);
+                flush(&mut text, &mut pages, spec, budget, &mut lead, text_w);
                 push_table(
                     table,
                     &mut pages,
                     spec,
                     budget,
+                    &mut lead,
                     text_w,
                     &mut remaining,
                     &mut truncated,
@@ -1008,9 +1245,104 @@ pub(super) fn plan_doc_pages(
             }
         }
     }
-    flush(&mut text, &mut pages, spec, budget, text_w);
+    flush(&mut text, &mut pages, spec, budget, &mut lead, text_w);
     if pages.is_empty() {
         pages.push(KPage::Text(String::new()));
     }
     (pages, truncated)
+}
+
+/// 章节标题在首页占用的正文行数：标题字号 1.5×、行高 4/3 字号，另加两倍段距。
+/// 返回的是**正文行**数，分页器直接用它给首页让位；渲染时标题块高度 = lead × 正文行高。
+pub(super) fn chapter_title_lead(title: &str, spec: &FsSpec, vp: Vp) -> usize {
+    let ts = (spec.size * 3 / 2).max(1);
+    let tl = (ts * 4 / 3).max(1);
+    let em = vp.content_w() as f64 / ts as f64;
+    let lines = pre_lines(title, em).max(1);
+    let h = lines * tl + para_gap_px(spec.line) * 2;
+    h.div_ceil(spec.line.max(1)).max(1)
+}
+
+/// 渲染一页正文：可选居中章节标题 + 文字/代码/插图。
+/// `lead` 只在首页传入（分页时首页已按它扣行），标题块高度严格等于 `lead × 行高`，
+/// 保证标题与正文的总高不超过一屏；`budget` 用于插图页按剩余高度缩放。
+#[allow(clippy::too_many_arguments)] // 渲染上下文（标题/页/字号/视口/占位/页码预算/书/章）都来自同一屏。
+pub(super) fn render_page_html(
+    title: &str,
+    page: &KPage,
+    spec: &FsSpec,
+    vp: Vp,
+    lead: usize,
+    show_title: bool,
+    budget: usize,
+    q: &ReadQ,
+    chapter_url: &str,
+) -> String {
+    let mut out = String::new();
+    if show_title && lead > 0 {
+        let ts = (spec.size * 3 / 2).max(1);
+        let tl = (ts * 4 / 3).max(1);
+        let box_h = lead * spec.line;
+        let em = vp.content_w() as f64 / ts as f64;
+        let title_h = pre_lines(title, em) * tl;
+        let pt = box_h.saturating_sub(title_h) / 2;
+        out.push_str(&format!(
+            "<div style=\"height:{h}px;padding-top:{pt}px;text-align:center;font-size:{ts}px;line-height:{tl}px;font-weight:700;overflow:hidden\">{title}</div>",
+            h = box_h,
+            pt = pt,
+            ts = ts,
+            tl = tl,
+            title = esc(title)
+        ));
+    }
+    let gap = para_gap_px(spec.line);
+    match page {
+        KPage::Text(cur) => {
+            let mut first_para = true;
+            for para in cur.split('\n') {
+                let para = para.trim();
+                if para.is_empty() {
+                    continue;
+                }
+                let mt = if first_para { 0 } else { gap };
+                first_para = false;
+                out.push_str(&format!(
+                    "<p style=\"font-size:{size}px;line-height:{line}px;text-indent:2em;margin-top:{mt}px;word-wrap:break-word\">{para}</p>",
+                    size = spec.size,
+                    line = spec.line,
+                    mt = mt,
+                    para = esc(para)
+                ));
+            }
+        }
+        KPage::Pre(cur) => {
+            let mt = if show_title && lead > 0 { gap } else { 0 };
+            out.push_str(&format!(
+                "<pre style=\"font-family:monospace;font-size:{size}px;line-height:{line}px;white-space:pre-wrap;word-wrap:break-word;text-align:left;margin:{mt}px 0 0\">{cur}</pre>",
+                size = spec.size,
+                line = spec.line,
+                mt = mt,
+                cur = esc(cur)
+            ));
+        }
+        KPage::Image { src, alt } => {
+            // 插图单独成页，走与漫画相同的图片代理（墨水屏灰度/限宽在服务端生成）。
+            let proxy = format!(
+                "/api/book/image?source={}&book_url={}&chapter_url={}&url={}&eink=1",
+                qenc(&q.source),
+                qenc(&q.book),
+                qenc(chapter_url),
+                qenc(src)
+            );
+            let max_h = budget.saturating_sub(lead + 1).max(1) * spec.line;
+            out.push_str(&format!(
+                "<div style=\"text-align:center;margin-top:{gap}px\"><img src=\"{proxy}\" alt=\"{alt}\" style=\"display:block;max-width:100%;max-height:{max_h}px;margin:0 auto\"></div>",
+                gap = gap,
+                proxy = proxy,
+                alt = esc(alt),
+                max_h = max_h
+            ));
+        }
+    }
+    out
 }

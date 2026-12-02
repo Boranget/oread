@@ -63,8 +63,6 @@ const NAV_H: usize = 72;
 const BAR_H: usize = 64;
 /// 目录每行高度（参考视口 72px；窄屏按统一比例缩放，见 `Vp::toc_row_h`）
 const TOC_ROW_H: usize = 72;
-/// 书架每行最高高度（参考视口 112px；窄屏按统一比例缩放）
-const K_SHELF_ROW_H: usize = 112;
 /// 底栏内部的底部安全留白（12px）：底栏总高 = 64 内容 + 12 安全区，避免文字贴屏幕底。
 const SAFE_BOTTOM: usize = 12;
 /// **版面尺寸不写死**（v0.3.22）：每次进页面由 `K_VP_JS` 在浏览器里现算，写成
@@ -79,17 +77,8 @@ const SAFE_BOTTOM: usize = 12;
 /// 首屏（链接未带参数）用 `Config.kindle_vw/vh` 的默认值渲染一次，脚本在 `<head>` 里
 /// 立刻 `location.replace` 到实测值，用户看不到错误版面。
 ///
-/// 阅读页顶栏高：56px。够大（≥48 触控热区，整格可点），又比列表页的 73px 顶栏少 17px，
-/// 四档字号只各让出 1–2 行；顶栏固定贴视口顶，正文区从它下沿开始。
-const READ_NAV_H: usize = 56;
-/// 顶栏左格「← 书架」宽（160px，两字 + 箭头 + 分隔留白）
-const READ_NAV_BACK_W: usize = 160;
-/// 顶栏右格「目录」宽（120px）
-const READ_NAV_TOC_W: usize = 120;
 /// 阅读页正文顶部留白：与左右版心一致 36px（此前贴顶 10px，视觉上像被裁切）
 const READ_PAD_TOP: usize = 36;
-/// 正文底部页码行：28px 行高 + 上下各 14px = 56
-const READ_PAGENO_H: usize = 56;
 
 pub fn routes() -> Router<AppState> {
     Router::new()

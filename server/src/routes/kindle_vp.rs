@@ -106,22 +106,13 @@ impl Vp {
     pub(super) fn toc_row_h(self) -> usize {
         self.tap(TOC_ROW_H)
     }
-    /// 阅读页顶栏高（56 → 44 触控下限）
-    pub(super) fn read_nav_h(self) -> usize {
-        self.tap(READ_NAV_H)
-    }
     /// 阅读页正文顶部留白（36 → 18）
     pub(super) fn read_pad_top(self) -> usize {
         self.px(READ_PAD_TOP)
     }
-    /// 正文底部页码行高（56 → 28）
-    pub(super) fn read_pageno_h(self) -> usize {
-        self.px(READ_PAGENO_H)
-    }
-    /// 小说正文可用高 = 正文容器 − 顶栏 − 顶部留白 − 页码行（1268 → 1055）
+    /// 小说正文可用高 = 正文容器 − 顶部留白（底栏已由 `body_h` 扣掉；无顶栏、无独立页码行）
     pub(super) fn text_h(self) -> usize {
-        self.body_h()
-            .saturating_sub(self.read_nav_h() + self.read_pad_top() + self.read_pageno_h())
+        self.body_h().saturating_sub(self.read_pad_top())
     }
     /// 指定档位的实际字号/行高（参考表 × 统一比例）：分页与渲染必须用同一份。
     pub(super) fn fs(self, fs: usize) -> FsSpec {
@@ -141,32 +132,88 @@ impl Vp {
     pub(super) fn narrow(self) -> bool {
         self.w < NARROW_W
     }
-    /// 目录列数：窄屏单列，宽屏两列（每列最多 `K_TOC_PAGE / K_TOC_COLS` 行）。
+    /// 目录列数：新版目录是右侧单列抽屉，恒为 1。
+    #[allow(dead_code)] // 仅单测与语义断言引用
     pub(super) fn toc_cols(self) -> usize {
-        if self.narrow() {
-            1
-        } else {
-            K_TOC_COLS
-        }
+        1
     }
     /// 左右翻页热区宽 = 视口宽 / 3（1072 → 357，CSS 用 33% 自适应）
     #[allow(dead_code)] // 仅单测引用：渲染改用 CSS 百分比，不再需要服务端算像素
     pub(super) fn hot_w(self) -> usize {
         self.w / 3
     }
-    /// 书架每页本数与行高：行高按统一比例缩放（112 → 56），把可用高（`nav_h − 翻页条`）
-    /// 均分给整行；参考视口仍是 10 本/页，窄屏行变矮后多排几本（上限 `rows_cap`），
-    /// 视口极矮时减少本数，列表永不超过 stage。
-    pub(super) fn shelf_layout(self) -> (usize, usize) {
-        let avail = self.nav_h().saturating_sub(self.pager_h());
-        let row_h = (avail / K_SHELF_PAGE).clamp(self.tap(56), self.tap(K_SHELF_ROW_H));
-        let per_page = (avail / row_h).clamp(1, self.rows_cap(K_SHELF_PAGE));
-        (per_page, row_h)
+    /// 书架顶部用户信息区高度（参考 132px；窄屏 66px）
+    pub(super) fn shelf_header_h(self) -> usize {
+        self.len(132).max(self.tap(88))
+    }
+    /// 书架封面列数：按视口宽分档，避免窄屏挤成 5 列、宽屏只有 2 列。
+    pub(super) fn shelf_cols(self) -> usize {
+        if self.w >= 1000 {
+            5
+        } else if self.w >= 700 {
+            4
+        } else if self.w >= 500 {
+            3
+        } else {
+            2
+        }
+    }
+    /// 书架封面网格：封面按 3:4 竖版，书名固定两行，行高由封面 + 书名 + 留白算出。
+    /// 每页本数 = 列数 × 可用高能放下的行数（`layout_h − 用户信息区 − 翻页条`）。
+    pub(super) fn shelf_grid(self) -> ShelfGrid {
+        let cols = self.shelf_cols();
+        let gap = self.len(32);
+        let cover_w = self.page_w().saturating_sub(gap * cols.saturating_sub(1)) / cols;
+        let cover_h = cover_w * 4 / 3;
+        let title_line = self.px(40);
+        let row_h = cover_h + self.len(10) + title_line * 2 + self.len(28);
+        let avail = self
+            .layout_h()
+            .saturating_sub(self.shelf_header_h() + self.pager_h());
+        let rows = (avail / row_h.max(1)).max(1);
+        ShelfGrid {
+            cols,
+            cover_w,
+            cover_h,
+            title_line,
+            row_h,
+            per_page: cols * rows,
+        }
+    }
+    /// 目录抽屉宽度：宽屏占右侧 2/3，窄屏留一条 72px 的左侧返回带。
+    pub(super) fn toc_panel_w(self) -> usize {
+        if self.narrow() {
+            self.w.saturating_sub(self.len(72).max(self.tap(44)))
+        } else {
+            self.w * 2 / 3
+        }
+    }
+    /// 目录抽屉顶部书名 + 「去底部」行高（96px；窄屏 48px）
+    pub(super) fn toc_head_h(self) -> usize {
+        self.tap(96)
+    }
+    /// 目录每页章节数：抽屉内单列，按「可用高 − 书名行 − 翻页条」实算。
+    pub(super) fn toc_page_size(self) -> usize {
+        let rows = self
+            .layout_h()
+            .saturating_sub(self.toc_head_h() + self.pager_h())
+            / self.toc_row_h();
+        rows.max(1)
     }
     /// 行数上限：参考上限 × (100 / pct)。窄屏行变矮后仍能填满屏幕（1072 → 原值）。
     pub(super) fn rows_cap(self, base: usize) -> usize {
         (base * 100 / self.pct()).max(base)
     }
+}
+
+/// 书架封面网格参数（`Vp::shelf_grid` 的返回值）。
+pub(super) struct ShelfGrid {
+    pub(super) cols: usize,
+    pub(super) cover_w: usize,
+    pub(super) cover_h: usize,
+    pub(super) title_line: usize,
+    pub(super) row_h: usize,
+    pub(super) per_page: usize,
 }
 
 impl Default for Vp {
@@ -192,11 +239,9 @@ pub(super) const PARA_GAP_LINES: f64 = 0.6;
 pub(super) const fn para_gap_px(line: usize) -> usize {
     (line * 6) / 10
 }
-/// 目录每页章节数 = 每列行数 × 列数（窄屏单列）；每列行数按可用高实算（行高随缩放）。
+/// 目录每页章节数（单列抽屉）；保留自由函数给链接生成用。
 pub(super) fn toc_page_size(vp: Vp) -> usize {
-    let rows = (vp.nav_h().saturating_sub(vp.pager_h()) / vp.toc_row_h())
-        .clamp(1, vp.rows_cap(K_TOC_PAGE / K_TOC_COLS));
-    rows * vp.toc_cols()
+    vp.toc_page_size()
 }
 /// 搜索结果每页条数 = （正文区 − 表单 − 翻页条）/ 行高；表单高度窄屏是两行输入。
 /// `extra_rows` 是状态提示/回退说明/升级按钮额外占用的行数。
@@ -211,12 +256,6 @@ pub(super) fn search_page_size_extra(vp: Vp, extra_rows: usize) -> usize {
         .clamp(1, vp.rows_cap(K_SEARCH_PAGE));
     base.saturating_sub(extra_rows).max(1)
 }
-/// 目录每页章节数上限：两列各 15 行 × 72px = 1080（实际行数按可用高实算）
-pub(super) const K_TOC_PAGE: usize = 30;
-/// 目录每列行数
-pub(super) const K_TOC_COLS: usize = 2;
-/// 书架每页本数上限：10 行 × 112px = 1120（实际行高按可用高等分，见 `Vp::shelf_layout`）
-pub(super) const K_SHELF_PAGE: usize = 10;
 /// 搜索结果每页条数上限：9 行 × 112px = 1008（实际条数按可用高实算）
 pub(super) const K_SEARCH_PAGE: usize = 9;
 /// /k 渲染前对正文纯文本的硬截断（防御超大章节把分页临时索引撑爆内存）

@@ -95,14 +95,13 @@ pub(super) fn comic_pages(
 
 /// 渲染漫画页：`#k-stage` 与小说页同高同宽，图片给显式宽高（不用 `height:auto`，避免抖动）。
 /// 只有长条页的切片才带 `slice=1&i=k`，整图页维持旧 URL（桌面端与 `slice=0` 路径完全不受影响）。
-#[allow(clippy::too_many_arguments)] // 漫画渲染上下文（图集/页码/源/书/章/meta/视口），拆分会把同一屏的数据分散到多处。
+#[allow(clippy::too_many_arguments)] // 漫画渲染上下文（图集/页码/源/书/章/视口），拆分会把同一屏的数据分散到多处。
 pub(super) fn comic_stage(
     images: &[BookImage],
     pg: &ComicPage,
     source_id: &str,
     book_url: &str,
     chapter_url: &str,
-    meta: &str,
     vp: Vp,
     sp: &image::SliceParams,
 ) -> String {
@@ -141,16 +140,13 @@ pub(super) fn comic_stage(
             src = src
         )
     };
-    let nav_h = vp.read_nav_h();
     format!(
-        "<div id=\"k-stage\" style=\"position:relative;top:0;left:0;right:auto;bottom:auto;margin-top:{nav}px;height:{h}px;width:{w}px;padding:0 {pad}px {pb}px;overflow:hidden\">{img}<div id=\"k-page-no\">{meta}</div></div>",
-        nav = nav_h,
-        h = vp.layout_h().saturating_sub(nav_h),
+        "<div id=\"k-stage\" style=\"position:relative;top:0;left:0;right:auto;bottom:auto;margin-top:0;height:{h}px;width:{w}px;padding:0 {pad}px {pb}px;overflow:hidden\">{img}</div>",
+        h = vp.layout_h(),
         w = vp.page_w(),
         pad = vp.pad(),
         pb = vp.bar_h() + 8,
-        img = img,
-        meta = esc(meta)
+        img = img
     )
 }
 

@@ -55,12 +55,11 @@ pub(super) async fn comic_read(
         }
     }
     // 切片参数按请求视口推导：版心宽 = vw − 144（1072 → 928），
-    // 可用高 = 文档高 − 底栏 − 8 − 顶栏（1268 → 1184 − 56 = 1128），
-    // 少切这一刀，整图/切片才不会被新顶栏压掉最后 56px
+    // 可用高 = 文档高 − 底栏 − 8（无顶栏，1268 → 1196）
     let sp = image::SliceParams::from_config(
         &s.cfg,
         Some(vp.content_w() as u32),
-        Some(vp.content_h().saturating_sub(vp.read_nav_h()) as u32),
+        Some(vp.content_h() as u32),
         None,
     );
     let pages = comic_pages(&images, &dims, &s.cfg, &sp);
@@ -86,45 +85,22 @@ pub(super) async fn comic_read(
     let next_fs = cycle_fs(fs);
     let fs_href = read_link(q, next_fs, ch, p, vp);
 
-    let stage = comic_stage(
-        &images,
-        pg,
-        &q.source,
-        &q.book,
-        &chapter.url,
+    let stage = comic_stage(&images, pg, &q.source, &q.book, &chapter.url, vp, &sp);
+    let bottom = read_bar(
+        &qlink("/k", fs, vp),
+        &fs_href,
+        &toc_url,
         &meta,
-        vp,
-        &sp,
-    );
-    let bottom = fixed_bar(
-        &format!(
-            "{prev}{fs}{next}",
-            prev = bar_cell_prev(prev.as_ref(), vp),
-            fs = bar_cell(&fs_href, FS_SPECS[fs - 1].label, vp),
-            next = bar_cell_next(next.as_ref(), vp),
-        ),
+        prev.as_ref().map(|x| x.0.as_str()),
+        next.as_ref().map(|x| x.0.as_str()),
         vp,
     );
     let title = chapter
         .title
         .clone()
         .unwrap_or_else(|| format!("第 {} 章", ch + 1));
-    // 与小说页同一套顶栏：书名优先，取不到回落章节名
-    let book_name = load_book_meta(&s.store(), &s.library, pool, &q.book)
-        .await
-        .ok()
-        .flatten()
-        .and_then(|b| b.name)
-        .unwrap_or_default();
-    let nav_title = if book_name.is_empty() {
-        title.as_str()
-    } else {
-        book_name.as_str()
-    };
-    let nav = read_nav_html(nav_title, &qlink("/k", fs, vp), &toc_url, vp);
     let body = format!(
-        "{nav}{stage}{hot}{bottom}",
-        nav = nav,
+        "{stage}{hot}{bottom}",
         stage = stage,
         hot = hot_zones(
             prev.as_ref().map(|x| x.0.as_str()),

@@ -77,12 +77,12 @@ fn vps(w: usize, h: usize) -> Vp {
 fn budget(spec: &FsSpec) -> usize {
     line_budget(vp(), spec.line)
 }
-/// 默认视口下的切片参数（与 `comic_read` 推出来的完全一致：漫画可用高再扣 56 顶栏）。
+/// 默认视口下的切片参数（与 `comic_read` 推出来的完全一致：漫画可用高不扣顶栏）。
 fn slice_p() -> image::SliceParams {
     image::SliceParams::from_config(
         &test_cfg(true),
         Some(vp().content_w() as u32),
-        Some(vp().content_h().saturating_sub(READ_NAV_H) as u32),
+        Some(vp().content_h() as u32),
         None,
     )
 }
@@ -378,20 +378,22 @@ fn toc_skips_volumes_and_keeps_original_index() {
     assert_eq!(visible[39].index, 44);
 
     let total = visible.len() as i64;
-    let pages = (total + K_TOC_PAGE as i64 - 1) / K_TOC_PAGE as i64;
-    assert_eq!(pages, 2, "40 条非分卷章节应分 2 页");
-    let page1 = &visible[0..K_TOC_PAGE];
-    let page2 = &visible[K_TOC_PAGE..visible.len()];
-    assert_eq!(page1.len(), 30, "每页两列各 15 行");
-    assert_eq!(page2.len(), 10);
+    let per = toc_page_size(vp());
+    let pages = (total + per as i64 - 1) / per as i64;
+    assert_eq!(pages, 3, "40 条非分卷章节按当前单列行数应分 3 页");
+    let page1 = &visible[..per];
+    let page2 = &visible[per..];
+    assert_eq!(page1.len(), per);
+    assert_eq!(page2.len(), visible.len() - per);
     // 分页区间仍指向原 Vec 里的章节，index 单调且跳过被过滤的分卷下标。
     assert!(page1.windows(2).all(|w| w[0].index < w[1].index));
     assert!(page2.windows(2).all(|w| w[0].index < w[1].index));
     assert!(page1
         .iter()
+        .chain(page2.iter())
         .all(|c| !matches!(c.index, 0 | 10 | 20 | 30 | 40)));
-    assert_eq!(page1.last().unwrap().index, 33);
-    assert_eq!(page2.first().unwrap().index, 34);
+    assert_eq!(page1.last().unwrap().index, visible[per - 1].index);
+    assert_eq!(page2.first().unwrap().index, visible[per].index);
 }
 
 #[test]
@@ -414,14 +416,14 @@ fn volume_entry_detects_flag_and_synthetic_url() {
 }
 
 /// 阅读页版面高 = 运行时现算可用高（vp.h）；四档行预算按
-/// 「正文可用高 − 56 顶栏 − 36 上留白 − 56 页码」动态算出。
+/// 「正文可用高 − 底栏 − 36 上留白」动态算出。
 #[test]
 fn font_specs_fit_read_stage() {
     assert_eq!(vp().h, 1268);
     assert_eq!(vp().layout_h(), 1268);
     assert_eq!(vp().content_h(), vp().h - vp().bar_h() - 8);
-    // 1072×1268（运行时高 1268，底栏派生 65）下表：1055/46=22、1055/52=20、1055/62=17、1055/36=29
-    let expect = [(28, 46, 22), (32, 52, 20), (38, 62, 17), (20, 36, 29)];
+    // 1072×1268（运行时高 1268，底栏派生 65）下表：1167/46=25、1167/52=22、1167/62=18、1167/36=32
+    let expect = [(28, 46, 25), (32, 52, 22), (38, 62, 18), (20, 36, 32)];
     assert_eq!(FS_SPECS.len(), 4, "应有四档字号");
     for (spec, (size, line, lines)) in FS_SPECS.iter().zip(expect) {
         assert_eq!((spec.size, spec.line), (size, line));
@@ -710,14 +712,11 @@ fn spa_entry_gate_excludes_k_page_and_assets() {
 }
 
 /// 版式硬约束：底栏高随运行时可用高派生、不压正文；
-/// 正文区 = 文档高 − 底栏 − 56（顶栏）− 36（顶部留白）− 56（页码行）；标准档显式 32/52。
+/// 正文区 = 文档高 − 底栏 − 36（顶部留白）；标准档显式 32/52。
 #[test]
 fn fixed_bar_keeps_content_clear_of_bar() {
     assert_eq!(vp().body_h(), vp().h - vp().bar_h());
-    assert_eq!(
-        vp().text_h(),
-        vp().body_h() - READ_NAV_H - READ_PAD_TOP - READ_PAGENO_H
-    );
+    assert_eq!(vp().text_h(), vp().body_h() - READ_PAD_TOP);
     assert!(vp().text_h() <= vp().content_h(), "正文不得越过一屏可用高");
     let spec = &FS_SPECS[1];
     assert_eq!(
@@ -735,8 +734,8 @@ fn fixed_bar_keeps_content_clear_of_bar() {
     assert!(budget(spec) <= vp().text_h() / spec.line);
 }
 
-/// 四档行预算全部由视口高动态算出（已扣 56px 顶栏）：
-/// 1072×1268 → 22/20/17/29，1024×1200 同档位按更低可用高再算一遍（21/19/15/27），
+/// 四档行预算全部由视口高动态算出（已扣底栏与顶部留白）：
+/// 1072×1268 → 25/22/18/32，1024×1200 同档位按更低可用高再算一遍，
 /// 且总高始终 ≤ 可用高。
 #[test]
 fn read_line_budget_matches_reference() {
@@ -745,7 +744,7 @@ fn read_line_budget_matches_reference() {
             .iter()
             .map(|s| line_budget(vp(), s.line))
             .collect::<Vec<_>>(),
-        vec![22, 20, 17, 29]
+        vec![25, 22, 18, 32]
     );
     for s in FS_SPECS.iter() {
         assert!(budget(s) * s.line <= vp().text_h(), "{}px 行高溢出", s.line);
@@ -758,23 +757,23 @@ fn read_line_budget_matches_reference() {
         .collect();
     assert_eq!(
         small_lines,
-        vec![23, 20, 17, 29],
+        vec![25, 22, 19, 32],
         "1024×1200 行预算应按可用高重算"
     );
     for i in 1..=FS_SPECS.len() {
         let spec = small.fs(i);
         assert!(line_budget(small, spec.line) * spec.line <= small.text_h());
     }
-    // 运行时低高（vh=1224）：底栏派生 63 → 正文可用 1013 → 22/19/16/28
+    // 运行时低高（vh=1224）：底栏派生 63 → 正文可用 1125 → 24/21/18/31
     let fb = vps(1072, 1224);
     let fb_lines: Vec<usize> = FS_SPECS.iter().map(|s| line_budget(fb, s.line)).collect();
     assert_eq!(
         fb_lines,
-        vec![22, 19, 16, 28],
+        vec![24, 21, 18, 31],
         "1224 行预算应按运行时可用来重算"
     );
     for s in FS_SPECS.iter() {
-        let last_bottom = fb.read_nav_h() + fb.read_pad_top() + line_budget(fb, s.line) * s.line;
+        let last_bottom = fb.read_pad_top() + line_budget(fb, s.line) * s.line;
         assert!(
             last_bottom <= fb.layout_h() - fb.bar_h(),
             "{}px 末行越界：{last_bottom} > {}",
@@ -785,29 +784,36 @@ fn read_line_budget_matches_reference() {
     }
 }
 
-/// 列表页（书架/目录/搜索）每页条数按「页面高 − 顶栏 − 分页条 − 安全余量」实算：
-/// 1072×1268 与 1024×1200 两档都必须装得下，也不允许多留一整行。
+/// 列表页（书架/目录/搜索）每页条数按可用高实算：
+/// 书架封面网格、目录单列抽屉、搜索结果都必须装得下，也不允许多留一整行。
 #[test]
 fn list_pages_fit_inside_stage_at_reference_viewports() {
-    // 1268：正文区 1195；书架 10×112+64=1184、目录 15×2=30 行、搜索 9×112+152=1160
     let v = vp();
-    assert_eq!((v.nav_h(), v.shelf_layout()), (1195, (10, 112)));
-    assert_eq!(toc_page_size(v), 30);
+    let g = v.shelf_grid();
+    assert_eq!((g.cols, g.per_page), (5, 15));
+    assert_eq!(toc_page_size(v), 15);
     assert_eq!(search_page_size_extra(v, 0), 9);
     let s = vps(1024, 1200);
-    assert_eq!((s.nav_h(), s.shelf_layout()), (1131, (10, 106)));
-    assert_eq!(toc_page_size(s), 30);
+    let gs = s.shelf_grid();
+    assert_eq!((gs.cols, gs.per_page), (5, 15));
+    assert_eq!(toc_page_size(s), 15);
     assert_eq!(search_page_size_extra(s, 0), 9);
     for vp in [v, s] {
-        let (pp, rh) = vp.shelf_layout();
-        assert!(pp * rh + vp.pager_h() <= vp.nav_h(), "书架列表溢出正文区");
+        let g = vp.shelf_grid();
+        let rows = g.per_page / g.cols;
+        let used = vp.shelf_header_h() + rows * g.row_h + vp.pager_h();
         assert!(
-            (pp + 1) * rh + vp.pager_h() > vp.nav_h(),
+            used <= vp.layout_h(),
+            "书架网格溢出：{used} > {}",
+            vp.layout_h()
+        );
+        assert!(
+            vp.shelf_header_h() + (rows + 1) * g.row_h + vp.pager_h() > vp.layout_h(),
             "书架应贴近填满，别多留一整行"
         );
         let t = toc_page_size(vp);
         assert!(
-            t / vp.toc_cols() * vp.toc_row_h() + vp.pager_h() <= vp.nav_h(),
+            vp.toc_head_h() + t * vp.toc_row_h() + vp.pager_h() <= vp.layout_h(),
             "目录溢出"
         );
         let q = search_page_size_extra(vp, 0);
@@ -816,10 +822,13 @@ fn list_pages_fit_inside_stage_at_reference_viewports() {
             "搜索结果溢出"
         );
     }
-    // 极矮视口：行高触底后减少每页本数，绝不溢出
+    // 极矮视口：行数触底后减少每页本数，绝不溢出
     let tiny = vps(1072, 600);
-    let (pp, rh) = tiny.shelf_layout();
-    assert!(pp * rh + tiny.pager_h() <= tiny.nav_h(), "极矮视口书架溢出");
+    let g = tiny.shelf_grid();
+    assert!(
+        tiny.shelf_header_h() + (g.per_page / g.cols) * g.row_h + tiny.pager_h() <= tiny.layout_h(),
+        "极矮视口书架溢出"
+    );
 }
 
 /// 搜索页状态提示/回退说明/升级按钮各占一行：每多一行就少放一条结果，且至少保留 1 条。
@@ -852,13 +861,13 @@ fn read_page_locks_one_screen_without_scrollbar_hacks() {
     assert!(!css.contains("103%"), "不得再有 body 103% hack：{css}");
     assert!(!css.contains("k-scroll"), "不得再有嵌套滚动容器：{css}");
     assert!(
-            css.contains(&format!(
-                "#k-stage{{position:absolute;top:56px;left:36px;width:{}px;height:{}px;padding:36px 36px 0;overflow:hidden}}",
-                dev.page_w(),
-                dev.layout_h() - READ_NAV_H - dev.bar_h()
-            )),
-            "正文区高度必须由运行时高派生：{css}"
-        );
+        css.contains(&format!(
+            "#k-stage{{position:absolute;top:0;left:36px;width:{}px;height:{}px;padding:36px 36px 0;overflow:hidden;text-align:justify}}",
+            dev.page_w(),
+            dev.layout_h() - dev.bar_h()
+        )),
+        "正文区高度必须由运行时高派生：{css}"
+    );
     // 页面里彻底没有滚动条相关规则
     let html_css = page_html_css("测试", 2, "", "", vp());
     assert!(
@@ -878,7 +887,7 @@ fn read_page_locks_one_screen_without_scrollbar_hacks() {
     assert!(vpjs.contains("location.replace"), "{vpjs}");
     assert!(vpjs.contains("document.links"), "链接要补 vw/vh：{vpjs}");
     // 底栏：相对 body 贴底 + 内建 12px 安全区，高度随运行时高派生（不写死）
-    let bar = fixed_bar("", vp());
+    let bar = read_bar("/k", "/k?fs=3", "/k/toc", "1/9", None, None, vp());
     assert!(
         bar.contains(&format!(
             "position:absolute;left:0;right:0;bottom:0;height:{}px;padding-bottom:12px",
@@ -894,36 +903,38 @@ fn read_page_locks_one_screen_without_scrollbar_hacks() {
     );
 }
 
-/// 阅读页顶栏：左「← 书架」回 `/k`、右「目录」回目录页，两者都透传当前 fs/vw/vh；
-/// 书名按像素截断成单行（超长加 `…`），z-index 12 高于翻页热区 5。
+/// 阅读页底栏：左「书架 / 字体 / 目录」、右「上一页 / 下一页」，全部透传当前 fs/vw/vh；
+/// 无上一页/下一页时给弱灰不可点，保证底栏高度与分隔线稳定。
 #[test]
-fn read_page_has_nav_with_shelf_entry_and_params() {
+fn read_page_bar_has_shelf_font_toc_and_paging() {
     let v = vp();
-    let back = qlink("/k", 2, v);
+    let shelf = qlink("/k", 2, v);
+    let fs = qlink("/k/read?book=b&source=s&ch=0&p=1", 3, v);
     let toc = qlink("/k/toc", 2, v);
     assert!(
-        back.contains("fs=2") && back.contains("vw=1072") && back.contains("vh=1268"),
-        "书架入口必须透传参数：{back}"
+        shelf.contains("fs=2") && shelf.contains("vw=1072") && shelf.contains("vh=1268"),
+        "书架入口必须透传参数：{shelf}"
     );
-    let long = "一个特别特别长的书名".repeat(6);
-    let nav = read_nav_html(&long, &back, &toc, v);
-    assert!(nav.contains("id=\"k-read-nav\""), "{nav}");
-    assert!(nav.contains("&larr; 书架"), "必须有返回书架入口：{nav}");
-    assert!(nav.contains("目录"), "必须有目录入口：{nav}");
-    assert!(nav.contains(&format!("href=\"{}\"", back)), "{nav}");
-    assert!(nav.contains(&format!("href=\"{}\"", toc)), "{nav}");
-    assert!(
-        nav.contains('…'),
-        "超长书名必须按像素截断并用省略号收尾：{nav}"
+    let bar = read_bar(
+        &shelf,
+        &fs,
+        &toc,
+        "1/9",
+        Some("/k/read?p=0"),
+        Some("/k/read?p=2"),
+        v,
     );
-    let short = read_nav_html("三体", &back, &toc, v);
-    assert!(!short.contains('…'), "短书名不得加省略号：{short}");
-    assert!(short.contains(">三体<"), "{short}");
-    // 顶栏整格可点（链接 display:block 撑满 55px），热区又让开 56px
-    assert!(
-        read_only_css(v).contains("z-index:12"),
-        "顶栏须高于热区/底栏"
-    );
+    assert!(bar.contains("id=\"k-bar\""), "{bar}");
+    for label in ["书架", "字体", "目录", "上一页", "下一页"] {
+        assert!(bar.contains(label), "底栏缺少「{label}」：{bar}");
+    }
+    assert!(bar.contains(&format!("href=\"{}\"", shelf)), "{bar}");
+    assert!(bar.contains(&format!("href=\"{}\"", fs)), "{bar}");
+    assert!(bar.contains(&format!("href=\"{}\"", toc)), "{bar}");
+    assert!(bar.contains(">1/9<"), "中间保留淡色页码：{bar}");
+    let off = read_bar(&shelf, &fs, &toc, "9/9", None, None, v);
+    assert!(off.contains("color:#555"), "禁用态用弱灰：{off}");
+    assert_eq!(off.matches("<a ").count(), 3, "只有左侧三个入口可点");
 }
 
 /// 高度不做持久化：请求未带 `vh` 时用环境默认，带了就完全按参数排版（每次现算）。
@@ -977,7 +988,7 @@ fn line_budget_tracks_runtime_height() {
     );
     for v in [small, big] {
         for s in FS_SPECS.iter() {
-            let last_bottom = READ_NAV_H + READ_PAD_TOP + line_budget(v, s.line) * s.line;
+            let last_bottom = v.read_pad_top() + line_budget(v, s.line) * s.line;
             assert!(
                 last_bottom <= v.layout_h() - v.bar_h(),
                 "{}px 末行越界",
@@ -999,12 +1010,61 @@ fn top_nav_is_single_and_has_no_gray_fill() {
     assert_eq!(nav.matches("id=\"k-nav\"").count(), 1, "顶栏只能有一条");
 }
 
+/// 书架页：无顶栏，头像 + 用户名 + 「书」徽标，封面网格，底部右对齐翻页条。
+#[test]
+fn shelf_page_has_header_grid_and_right_aligned_pager() {
+    let v = vp();
+    let head = shelf_header("阿读", v);
+    assert!(head.contains("id=\"k-shelf-head\""), "{head}");
+    assert!(head.contains("阿读") && head.contains(">书<"), "{head}");
+    assert!(
+        head.contains("background:#eee") && !head.contains("border-radius"),
+        "头像用灰底方形首字，不得圆角：{head}"
+    );
+
+    let items: Vec<BookshelfItem> = (0..6)
+        .map(|i| BookshelfItem {
+            book_id: format!("https://example.test/book{i}"),
+            title: Some(format!("很长的书名第{i}本")),
+            author: Some("作者".into()),
+            cover: Some(format!("https://example.test/cover{i}.jpg")),
+            source_id: Some("src".into()),
+            chapter_index: 3,
+            position: 0.0,
+            total_chapter_num: 10,
+            total_chapters: 10,
+            reading_progress: 30.0,
+            added_at: None,
+            last_read_at: None,
+        })
+        .collect();
+    let grid = v.shelf_grid();
+    let html = shelf_grid(&items, &grid, 2, v);
+    assert!(html.contains("id=\"k-grid\""), "{html}");
+    assert!(html.contains("width=\"1000\""), "{html}");
+    assert!(html.contains("很长的书名第0本"), "{html}");
+    assert!(html.contains("ch=3&p=1"), "继续上次章节：{html}");
+    assert!(
+        html.contains("/api/book/image?source=src&book_url=https%3A%2F%2Fexample.test%2Fbook0&url=https%3A%2F%2Fexample.test%2Fcover0.jpg&eink=1"),
+        "封面走墨水屏代理：{html}"
+    );
+
+    let pager = shelf_pager(None, Some("/k?sp=2"), v);
+    assert!(pager.contains("border-top:1px solid #ccc"), "{pager}");
+    assert!(pager.contains("text-align:right"), "{pager}");
+    assert!(
+        pager.contains("上一页") && pager.contains("下一页"),
+        "{pager}"
+    );
+    assert!(pager.contains("color:#555"), "单页时灰字禁用：{pager}");
+}
+
 /// 空书架：1px 描边块 + 满区居中（table 100% + valign=middle）+ 240×72 描边按钮。
 #[test]
 fn empty_shelf_is_outlined_and_centered() {
     let html = empty_shelf(2, vp());
     assert!(html.contains("border:1px solid #000"), "{html}");
-    assert!(html.contains("width=\"1000\" height=\"1195\""), "{html}");
+    assert!(html.contains("width=\"1000\" height=\"1072\""), "{html}");
     assert!(
         html.contains("align=\"center\" valign=\"middle\""),
         "{html}"
@@ -1013,38 +1073,37 @@ fn empty_shelf_is_outlined_and_centered() {
     assert!(html.contains("width:240px;height:72px;line-height:70px;border:1px solid #000"));
 }
 
-/// 底栏 3 格等宽（各 33.33%）、整格 click 热区，只有一行主标签（无下方小字）。
-/// 「目录」已删除（入口只留顶栏右上角），中间格显示当前字号档位。
+/// 阅读页底栏：三列固定布局（左入口 / 中间页码 / 右翻页），链接整块可点。
 #[test]
-fn bottom_bar_has_three_equal_cells() {
-    let row = format!(
-        "{}{}{}",
-        bar_cell("/k?a", "前", vp()),
-        bar_cell("/k?b", "中", vp()),
-        bar_cell_off("后", vp()),
+fn bottom_bar_has_left_entries_and_right_paging() {
+    let bar = read_bar(
+        "/k",
+        "/k?fs=3",
+        "/k/toc",
+        "1/9",
+        Some("/k/read?p=0"),
+        None,
+        vp(),
     );
-    let bar = fixed_bar(&row, vp());
-    let ch = vp().bar_content_h().saturating_sub(1);
+    let ch = vp().bar_content_h();
     assert_eq!(bar.matches("<td ").count(), 3, "{bar}");
-    assert_eq!(bar.matches("width=\"33.33%\"").count(), 3, "{bar}");
+    assert!(bar.contains("width=\"42%\""), "{bar}");
+    assert!(bar.contains("width=\"16%\""), "{bar}");
     assert_eq!(bar.matches(&format!("height=\"{ch}\"")).count(), 3, "{bar}");
-    assert!(bar.contains("font-size:34px"), "{bar}");
-    assert!(!bar.contains("border:1px solid #000"), "格子不得再套方框");
-    assert!(bar.contains("<a href=\"/k?a\""), "上一页必须是链接");
-    assert_eq!(bar.matches("<a ").count(), 2, "前/字号两格是链接");
-    assert!(!bar.contains("<form"), "记录表单已删除");
-    assert!(
-        !bar.contains("目录") && !bar.contains(">目<"),
-        "目录格已删除"
-    );
-    assert!(
-        !bar.contains("上一页") && !bar.contains("下一页") && !bar.contains("上一章"),
-        "不再有下方小字"
-    );
-    assert!(bar.contains("color:#555"), "禁用态用弱灰 #555");
+    assert!(bar.contains("font-size:26px"), "{bar}");
+    assert!(bar.contains("上一页") && bar.contains("下一页"), "{bar}");
+    assert!(bar.contains("color:#555"), "禁用态用弱灰 #555：{bar}");
     assert!(!bar.contains("background:#e6e6e6"));
     // 底栏高随运行时可用高派生：不同高度得到不同像素，不写死
-    let tall = fixed_bar(&row, vps(1072, 1280));
+    let tall = read_bar(
+        "/k",
+        "/k?fs=3",
+        "/k/toc",
+        "1/9",
+        None,
+        None,
+        vps(1072, 1280),
+    );
     assert!(
         tall.contains(&format!("height:{}px", vps(1072, 1280).bar_h())),
         "{tall}"
@@ -1052,7 +1111,7 @@ fn bottom_bar_has_three_equal_cells() {
     assert_ne!(vps(1072, 1280).bar_h(), vp().bar_h());
 }
 
-/// 左右热区：CSS `top:56px;bottom:0;width:33%`（从顶栏下沿开始）跟随真实视口
+/// 左右热区：CSS `top:0;bottom:0;width:33%`（阅读页已无顶栏）跟随真实视口
 /// （1072 → 353），无下一页时右区不渲染。
 #[test]
 fn hot_zones_are_one_third_screen_and_clickable() {
@@ -1065,10 +1124,9 @@ fn hot_zones_are_one_third_screen_and_clickable() {
     assert!(z.contains("left:0"), "{z}");
     assert!(z.contains("right:0"), "{z}");
     assert!(
-        z.contains("top:56px;bottom:0;width:33%") && !z.contains("height:"),
-        "热区必须从顶栏下沿跟随真实视口（top/bottom + 33%），不得写死像素：{z}"
+        z.contains("top:0;bottom:0;width:33%") && !z.contains("height:"),
+        "热区必须跟随真实视口（top/bottom + 33%），不得写死像素：{z}"
     );
-    // 顶栏整格可点，热区 z-index 5 < 顶栏 12：点书名/「书架」不会落到翻页区
     assert!(z.contains("z-index:5"), "{z}");
     assert_eq!(
         hot_zones(Some("/k/read?p=1"), None, vp())
@@ -1101,8 +1159,8 @@ fn viewport_params_override_defaults_and_clamp() {
         assert_eq!(v.content_h(), h - v.bar_h() - 8);
         assert_eq!(
             v.text_h(),
-            h - v.bar_h() - v.read_nav_h() - v.read_pad_top() - v.read_pageno_h(),
-            "正文可用高必须扣掉顶栏、顶部留白与页码行"
+            h - v.bar_h() - v.read_pad_top(),
+            "正文可用高必须扣掉底栏与顶部留白"
         );
     }
 }
@@ -1129,38 +1187,44 @@ fn narrow_viewport_switches_to_single_column_and_fits() {
     assert_eq!(phone.toc_cols(), 1);
     assert_eq!(phone.page_w(), 354);
     assert_eq!(phone.content_w(), 318);
-    // 目录每页 = 单列行数（按高实算），且不溢出正文区
-    let rows = (phone.nav_h().saturating_sub(phone.pager_h())) / phone.toc_row_h();
+    // 目录每页 = 单列行数（按高实算），且不溢出
+    let rows = (phone.layout_h() - phone.toc_head_h() - phone.pager_h()) / phone.toc_row_h();
     assert_eq!(toc_page_size(phone), rows);
-    assert!(toc_page_size(phone) * phone.toc_row_h() + phone.pager_h() <= phone.nav_h());
-    // 书架：行高触底 44/56，行数按可用高填满且不溢出
-    let (pp, rh) = phone.shelf_layout();
-    assert_eq!((pp, rh), (13, 56));
-    assert!(pp * rh + phone.pager_h() <= phone.nav_h());
+    assert!(
+        phone.toc_head_h() + toc_page_size(phone) * phone.toc_row_h() + phone.pager_h()
+            <= phone.layout_h()
+    );
+    // 书架：两列封面网格，行数按可用高填满且不溢出
+    let g = phone.shelf_grid();
+    assert_eq!((g.cols, g.per_page), (2, 4));
+    assert!(
+        phone.shelf_header_h() + (g.per_page / g.cols) * g.row_h + phone.pager_h()
+            <= phone.layout_h()
+    );
     // 搜索：表单两行 + 结果行 + 翻页条都装得下
     let q = search_page_size_extra(phone, 0);
     let form_h = phone.tap(56) * 2 + phone.len(12) + phone.len(32);
     assert!(q * phone.tap(112) + phone.pager_h() + form_h <= phone.nav_h());
-    // 顶栏三个动作压缩后仍放得下（360 宽同样成立）
-    let nav = format!(
-        "{}{}{}",
-        nav_link("/k", "书架", phone),
-        nav_link("/k", "标准", phone),
-        nav_link("/k", "退出", phone)
+    // 阅读页底栏在窄屏仍保留全部入口与翻页
+    let bar = read_bar(
+        "/k",
+        "/k?fs=3",
+        "/k/toc",
+        "1/9",
+        Some("/k?p=0"),
+        Some("/k?p=2"),
+        phone,
     );
-    assert!(nav.contains("padding-left:16px") && nav.contains("font-size:13px"));
-    assert!(!nav.contains("padding-left:32px"));
+    for label in ["书架", "字体", "目录", "上一页", "下一页"] {
+        assert!(bar.contains(label), "窄屏底栏缺少「{label}」：{bar}");
+    }
     // 空书架卡片收进版心（600 × 50% = 300）
     let empty = empty_shelf(2, phone);
     assert!(empty.contains("width=\"300\""), "{empty}");
     assert!(!empty.contains("width=\"600\""), "{empty}");
-    // 阅读页顶栏左右格按比例压缩（160/120 × 50%），标题区不为负
-    let read_nav = read_nav_html("很长的书名", "/k", "/k/toc", phone);
-    assert!(read_nav.contains("width=\"80\"") && read_nav.contains("width=\"60\""));
-    assert!(!read_nav.contains("width=\"160\""), "{read_nav}");
     // 宽屏（Kindle）行为不变
     assert!(!vp().narrow());
-    assert_eq!(vp().toc_cols(), 2);
+    assert_eq!(vp().toc_cols(), 1);
     assert!(nav_link("/k", "书架", vp()).contains("padding-left:32px"));
 }
 
@@ -1233,11 +1297,7 @@ fn comic_pages_slice_long_strip_and_keep_one_screen() {
     let off = comic_pages(&images, &dims, &test_cfg(false), &sp);
     assert_eq!(off.len(), 3, "关闭时三张图各一页");
     assert!(off.iter().all(|p| p.layers == 1 && p.slice == 0));
-    assert_eq!(
-        off[0].height,
-        vp().content_h() - READ_NAV_H,
-        "整图按高度约束缩到一屏（扣顶栏）"
-    );
+    assert_eq!(off[0].height, vp().content_h(), "整图按高度约束缩到一屏");
     // 1.1 屏（1024×1471）：不切，一屏一页，按高度约束等比缩小
     let one = vec![BookImage {
         index: 1,
@@ -1250,7 +1310,7 @@ fn comic_pages_slice_long_strip_and_keep_one_screen() {
     let p1 = comic_pages(&one, &one_dims, &cfg, &sp);
     assert_eq!(p1.len(), 1, "1.1 屏不切");
     assert_eq!(p1[0].layers, 1);
-    assert_eq!(p1[0].height, vp().content_h() - READ_NAV_H);
+    assert_eq!(p1[0].height, vp().content_h());
     assert!(p1[0].width <= 928, "等比缩小后不得宽于版心");
     // 尺寸未知：整图一页，height=0（渲染退化为 max-height）
     let unknown = vec![BookImage {
@@ -1282,7 +1342,6 @@ fn comic_stage_uses_explicit_height_and_slice_only_for_long_pages() {
         "src",
         "book",
         "https://example.test/ch",
-        "1/1",
         vp(),
         &sp0,
     );
@@ -1290,12 +1349,12 @@ fn comic_stage_uses_explicit_height_and_slice_only_for_long_pages() {
     // 1024×1200 缩到 928 宽 → 高 1088（≤ 运行时漫画可用高），显式宽高防抖动
     assert!(html.contains("width=\"928\" height=\"1088\""), "{html}");
     assert!(html.contains("max-width:100%"), "禁止横向溢出");
-    // 漫画页保留像素高（运行时 1268 − 56 顶栏 = 1212），并整体下移到顶栏下沿
-    assert!(html.contains("id=\"k-stage\"") && html.contains("height:1212px"));
+    // 漫画页保留像素高（运行时 1268），底栏由 padding-bottom 让位
+    assert!(html.contains("id=\"k-stage\"") && html.contains("height:1268px"));
     // 漫画页同样清零 read_only_css 的绝对定位偏移，否则整页会被 right 挤向右
     assert!(
         html.contains(
-            "position:relative;top:0;left:0;right:auto;bottom:auto;margin-top:56px;height:1212px"
+            "position:relative;top:0;left:0;right:auto;bottom:auto;margin-top:0;height:1268px"
         ),
         "{html}"
     );
@@ -1308,7 +1367,6 @@ fn comic_stage_uses_explicit_height_and_slice_only_for_long_pages() {
             "src",
             "book",
             "https://example.test/ch",
-            "1/1",
             vp(),
             &sp0,
         )
@@ -1330,13 +1388,12 @@ fn comic_stage_uses_explicit_height_and_slice_only_for_long_pages() {
         "src",
         "book",
         "https://example.test/ch",
-        "2/2",
         vp(),
         &sp0,
     );
     assert!(s2.contains("slice=1&i=1"), "{s2}");
-    // 切片 URL 必须带 dw/vh：缓存 key 按尺寸天然隔离（vh 取运行时漫画可用高 1139）
-    assert!(s2.contains("dw=928") && s2.contains("vh=1139"), "{s2}");
+    // 切片 URL 必须带 dw/vh：缓存 key 按尺寸天然隔离（vh 取运行时漫画可用高 1195）
+    assert!(s2.contains("dw=928") && s2.contains("vh=1195"), "{s2}");
     assert!(s2.contains("width=\"928\""), "{s2}");
     assert!(
         !s2.contains("height=\""),
