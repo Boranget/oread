@@ -2634,19 +2634,30 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
 | `POST /api/library/book/edit/chapter/create` | body `{book_url, revision, title, after?}` → `{ok, revision, chapters[], chapter, ref}`；`after` 为空追加到末尾 |
 | `POST /api/library/book/edit/chapter/delete` | body `{book_url, chapter_url, revision}` → `{ok, revision, chapters[], deleted}`；至少保留一章 |
 | `POST /api/library/book/edit/chapter/order` | body `{book_url, revision, chapter_refs[]}` → `{ok, revision, chapters[]}`；必须是完整章节列表 |
+| `POST /api/library/book/edit/chapter/image` | body `{book_url, chapter_url, revision, data}` → `{ok, revision, href, src, mime, url}`；写 `OEBPS/images/` 并登记 OPF，返回相对章节的 `src` |
 | `POST /api/library/book/edit/cover` | body `{book_url, revision, mime, data}` 或 `{book_url, revision, url}` → `{ok, revision, cover:{href, media_type, url}}` |
 | `POST /api/library/book/edit/page` | body `{book_url, chapter_url, href, revision, mime, data}` → `{ok, revision, page:{href, mime, width, height, bytes}}` |
 
 - 编辑视图字段：
   - `meta`：与 `content.opf` / `oread.json` 一致（`title/author/language/publisher/pubdate/description/subjects/series/series_index/isbn`）。
   - `cover`：文字书为 `{href, media_type, data_url}`（≤4 MB 才带 `data_url`），无封面为 `null`；漫画恒为 `null`。
-  - `chapters[]`：文字书 `{id, title, url, is_volume, cached}`；漫画 `{id, title, url, is_volume, pages, cached}`。
+  - `chapters[]`：文字书 `{id, title, url, href, is_volume, cached}`；漫画 `{id, title, url, is_volume, pages, cached}`。
 - 正文提交：
   - `html` 会先经 `boranlib_ebook::html::to_blocks` 解析成标题/段落/列表/代码/图片/表格/公式等语义块，
     再由服务端重新序列化为 XHTML；客户端 HTML 不会原样落盘，脚本与未知标签被丢弃。
+  - 保存前先跑白名单检查：原始 HTML 里出现 `table` / `math` / `ruby` / `svg` / 音视频嵌入等
+    TipTap 无法表达的标签（或解析后仍落到 `Block::Table` / `Block::Math`）直接返回 `400`，
+    并列明具体结构名，避免一次保存把复杂排版悄悄拍平；这类章节应走 6.12.13 的源码编辑。
   - 纯文本段落接口仍可用：含插图/列表/代码块的章节会拒绝纯文本保存，避免结构被抹掉。
-  - `editable=false` 表示本章含 TipTap 没有的节点（表格/公式），前端应只读展示并引导到文件编辑器；
-    `unsupported[]` 给出块名，便于提示具体原因。
+  - `editable=false` 表示本章含 TipTap 没有的节点（表格/公式/注音/内嵌 SVG 等），前端应只读展示并引导到文件编辑器；
+    `unsupported[]` 给出结构名，便于提示具体原因。
+- 正文插图：`chapter/image` 按文件内容写成 `OEBPS/images/<sha256>.<jpg|webp>` 并登记 OPF manifest，
+  返回章节相对地址（`chapters/` 下通常是 `../images/<hash>.jpg`）。内容相同的重复上传复用原文件、
+  不推进 revision；前端模型只保存这个相对 `src`，预览时再解析成 `oread-img://`。
+- 章节结构变化（新建/删除/重排）会返回旧章号到新章号的映射，服务端据此同步每个用户库：
+  `reading_progress.chapter_index` 跟随章节移动（指向被删章节时夹到最后一个合法章并重置章内位置），
+  指向被删章节的书签删除、其余书签改号，`book_meta.dur_chapter_index` 一并处理。
+  单个用户库更新失败只记日志，不影响已经完成的书目录修改。
 - 正文限制：最多 5000 段、单段 20000 字、总计 200 万字；空正文返回 `400`。
 - 换封面：接受 base64（`mime` + `data`）或图片网络地址（`url`）。网络地址由服务端经 `image_fetch` 下载（SSRF / MIME 校验，上限 10 MB），再写 `OEBPS/images/cover.<ext>` 并更新 OPF；旧扩展名不同会删除旧文件，同时把
   OPF 的 `cover-image` 指向 `OEBPS/images/cover.<ext>`，列表通过 `oread-img://<book_id>/OEBPS/images/cover.<ext>?v=<revision>` 读取。

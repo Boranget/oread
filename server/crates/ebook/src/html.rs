@@ -239,6 +239,39 @@ pub fn to_text(html: &str) -> String {
     blocks_to_text(&to_blocks(html))
 }
 
+/// 会被块模型有损归一化的原书结构。
+///
+/// 返回去重后的中文名；命中任意一项时，章节不应进入块编辑器：
+/// `to_blocks` 会把这些结构拆成普通段落/图片，一旦保存就再也还原不回去。
+/// 元素名检测同时用于读取时的只读判定和保存时的白名单拦截。
+pub fn lossy_features(html: &str) -> Vec<&'static str> {
+    let doc = Html::parse_document(html);
+    let mut out: Vec<&'static str> = Vec::new();
+    let mut stack: Vec<NodeRef<'_, Node>> = vec![*doc.root_element()];
+    while let Some(node) = stack.pop() {
+        let Node::Element(el) = node.value() else {
+            continue;
+        };
+        let label = match el.name() {
+            "ruby" => Some("注音"),
+            "svg" => Some("SVG"),
+            "math" => Some("公式"),
+            "table" => Some("表格"),
+            "audio" | "video" | "iframe" | "object" | "embed" => Some("嵌入内容"),
+            _ => None,
+        };
+        if let Some(label) = label {
+            if !out.contains(&label) {
+                out.push(label);
+            }
+        }
+        // 逆序压栈，弹出时保持文档顺序，返回值稳定可测试。
+        let children: Vec<_> = node.children().collect();
+        stack.extend(children.into_iter().rev());
+    }
+    out
+}
+
 /// 把一章正文转成块序列。纯文本输入同样适用（按换行断段）。
 pub fn to_blocks(html: &str) -> Vec<Block> {
     let doc = Html::parse_fragment(html);
@@ -1653,6 +1686,26 @@ mod tests {
     fn ruby_annotation_text_is_not_duplicated() {
         let blocks = to_blocks("<p>漢<ruby>字<rt>じ</rt><rp>(</rp></ruby>です。</p>");
         assert_eq!(blocks, vec![Block::Paragraph("漢字です。".into())]);
+    }
+
+    #[test]
+    fn lossy_features_flags_structures_the_block_model_drops() {
+        assert_eq!(
+            super::lossy_features(
+                "<p>漢<ruby>字<rt>じ</rt></ruby></p>\
+                 <svg><text>图</text></svg>\
+                 <math><mi>x</mi></math>\
+                 <table><tr><td>甲</td><td>乙</td></tr><tr><td>1</td><td>2</td></tr></table>\
+                 <video src=\"a.mp4\"></video>"
+            ),
+            vec!["注音", "SVG", "公式", "表格", "嵌入内容"]
+        );
+        // 普通段落/标题/列表/图片/代码块都能被块模型无损表示。
+        assert!(super::lossy_features(
+            "<h2>题</h2><p>正文</p><ul><li>一</li></ul><pre>code</pre>\
+             <div class=\"oread-img\"><img src=\"a.jpg\"/></div>"
+        )
+        .is_empty());
     }
 
     #[test]

@@ -700,6 +700,9 @@ export const api = {
   createBookChapter: (body) => request('POST', '/library/book/edit/chapter/create', body),
   deleteBookChapter: (body) => request('POST', '/library/book/edit/chapter/delete', body),
   orderBookChapters: (body) => request('POST', '/library/book/edit/chapter/order', body),
+  // 正文插图：写 OEBPS/images + 登记 OPF，返回相对章节的 src
+  addBookChapterImage: (body) =>
+    request('POST', '/library/book/edit/chapter/image', body, { timeout: 60000 }),
   // 换封面 / 换漫画单页：data 为 base64（可带 data URL 前缀）
   saveBookCover: (body) =>
     request('POST', '/library/book/edit/cover', body, { timeout: 60000 }),

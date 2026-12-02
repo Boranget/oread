@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use axum::body::Body;
 use axum::http::{header, Request, StatusCode};
 use axum::response::Response;
+use base64::Engine as _;
 use boranlib::config::Config;
 use boranlib::entities::BookChapter;
 use boranlib::library_store::{text_blocks, write as store_write, Store};
@@ -149,6 +150,14 @@ fn png_bytes(w: u32, h: u32) -> Vec<u8> {
     let mut out = Vec::new();
     image::DynamicImage::ImageRgba8(img)
         .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+        .unwrap();
+    out
+}
+
+fn jpeg_bytes() -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 80);
+    enc.encode(&[0u8, 0, 0], 1, 1, image::ExtendedColorType::Rgb8)
         .unwrap();
     out
 }
@@ -2299,7 +2308,30 @@ async fn admin_book_chapter_editor_routes() {
     revision = created["revision"].as_u64().expect("revision");
     assert_eq!(created["chapters"].as_array().unwrap().len(), 2);
     assert_eq!(created["chapter"]["id"], "ch-0002");
+    assert_eq!(created["chapters"][0]["href"], first.href);
     let new_ref = created["ref"].as_str().expect("ref").to_string();
+
+    // 用户库：进度在第 2 章、书签在第 1 章，结构变化后都应跟着章号走。
+    let uid: i64 = sqlx::query_scalar("SELECT id FROM users WHERE username = 'chapteradmin'")
+        .fetch_one(&shared)
+        .await
+        .unwrap();
+    let user_db = db::user_pool(&test_config(&dir), uid).await.unwrap();
+    sqlx::query(
+        "INSERT INTO reading_progress (book_id, chapter_index, position) VALUES (?1, 1, 0.5)",
+    )
+    .bind(book_url)
+    .execute(&user_db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO bookmarks (book_id, chapter_index, position, chapter_title) \
+         VALUES (?1, 0, 0.25, '第一章')",
+    )
+    .bind(book_url)
+    .execute(&user_db)
+    .await
+    .unwrap();
 
     let resp = app
         .clone()
@@ -2320,6 +2352,72 @@ async fn admin_book_chapter_editor_routes() {
     let saved = body_json(resp).await;
     revision = saved["revision"].as_u64().expect("revision");
 
+    // 白名单：带表格的 HTML 必须 400，不能悄悄写成段落。
+    let resp = app
+        .clone()
+        .oneshot(authed_post(
+            "/api/library/book/edit/chapter",
+            &serde_json::json!({
+                "book_url": book_url,
+                "chapter_url": new_ref,
+                "revision": revision,
+                "html": "<table><tr><td>甲</td><td>乙</td></tr><tr><td>1</td><td>2</td></tr></table>",
+            })
+            .to_string(),
+            &admin,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+
+    // 插图：上传后写 OEBPS/images、登记 manifest，再作为正文保存。
+    let jpeg = jpeg_bytes();
+    let data_url = format!(
+        "data:image/jpeg;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(&jpeg)
+    );
+    let resp = app
+        .clone()
+        .oneshot(authed_post(
+            "/api/library/book/edit/chapter/image",
+            &serde_json::json!({
+                "book_url": book_url,
+                "chapter_url": new_ref,
+                "revision": revision,
+                "data": data_url,
+            })
+            .to_string(),
+            &admin,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let uploaded = body_json(resp).await;
+    revision = uploaded["revision"].as_u64().expect("revision");
+    let img_src = uploaded["src"].as_str().expect("src").to_string();
+    assert!(img_src.starts_with("../images/"), "src={img_src}");
+    assert_eq!(store.read_opf(&book_dir).await.unwrap().images.len(), 1);
+
+    let resp = app
+        .clone()
+        .oneshot(authed_post(
+            "/api/library/book/edit/chapter",
+            &serde_json::json!({
+                "book_url": book_url,
+                "chapter_url": new_ref,
+                "revision": revision,
+                "html": format!("<p>带图</p><img src=\"{img_src}\" alt=\"插图\"/>"),
+            })
+            .to_string(),
+            &admin,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    revision = body_json(resp).await["revision"]
+        .as_u64()
+        .expect("revision");
+
     let resp = app
         .clone()
         .oneshot(authed_post(
@@ -2339,6 +2437,29 @@ async fn admin_book_chapter_editor_routes() {
     revision = reordered["revision"].as_u64().expect("revision");
     assert_eq!(reordered["chapters"][0]["id"], "ch-0002");
 
+    // 重排后：原第 1 章 → 下标 1，书签跟着走；第 2 章 → 下标 0，进度跟着走。
+    let progress: (i64, f64) =
+        sqlx::query_as("SELECT chapter_index, position FROM reading_progress WHERE book_id = ?1")
+            .bind(book_url)
+            .fetch_one(&user_db)
+            .await
+            .unwrap();
+    assert_eq!(progress, (0, 0.5));
+    let bookmark_index: i64 =
+        sqlx::query_scalar("SELECT chapter_index FROM bookmarks WHERE book_id = ?1")
+            .bind(book_url)
+            .fetch_one(&user_db)
+            .await
+            .unwrap();
+    assert_eq!(bookmark_index, 1);
+
+    // 把进度挪到即将被删的章节（此时下标 1），验证删除后夹回合法章并重置章内位置。
+    sqlx::query("UPDATE reading_progress SET chapter_index = 1, position = 0.4 WHERE book_id = ?1")
+        .bind(book_url)
+        .execute(&user_db)
+        .await
+        .unwrap();
+
     let resp = app
         .clone()
         .oneshot(authed_post(
@@ -2357,6 +2478,21 @@ async fn admin_book_chapter_editor_routes() {
     let deleted = body_json(resp).await;
     assert_eq!(deleted["chapters"].as_array().unwrap().len(), 1);
     assert!(!book_dir.join("OEBPS").join(&first.href).is_file());
+
+    // 删章后：指向被删章节的书签清掉，进度夹回合法章号。
+    let bookmarks: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM bookmarks WHERE book_id = ?1")
+        .bind(book_url)
+        .fetch_one(&user_db)
+        .await
+        .unwrap();
+    assert_eq!(bookmarks, 0);
+    let progress: (i64, f64) =
+        sqlx::query_as("SELECT chapter_index, position FROM reading_progress WHERE book_id = ?1")
+            .bind(book_url)
+            .fetch_one(&user_db)
+            .await
+            .unwrap();
+    assert_eq!(progress, (0, 0.0));
 
     let _ = std::fs::remove_dir_all(dir);
 }
