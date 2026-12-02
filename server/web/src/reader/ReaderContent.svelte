@@ -215,6 +215,7 @@
   {/if}
 
   {#if turn}
+    {#key turn.id}
     <div class="rd-turn" aria-hidden="true">
       {#if turn.staticHtml}
         <div class="rd-turn-static" style={`left:${turn.staticLeft || 0}px;width:${turn.staticW}px;`}>
@@ -250,6 +251,7 @@
         </div>
       </div>
     </div>
+    {/key}
   {/if}
   </div>
 

@@ -34,6 +34,8 @@
 
 ## 三、已完成（保留记录，避免重复设计）
 
+- **管理/我的收口 + 排版共用 + 翻页时序**：管理页只保留馆藏、临时缓存、磁盘与搜索任务、系统健康，个人阅读状态移回「我的」并新增书架状态卡（在读 / 未读 / 已读 / 在书架）；「我的」统计卡内直接切换 7/30/90 天，移除「完整统计」入口。阅读排版抽成 `lib/ReadingLayout.svelte`，账户页用滑块、阅读器 Aa 面板用步进按钮，共享字号 / 行距 / 页宽 / 字体族 / 主题的选项与边界。仿真翻页每次递增 `turn.id` 并用 key 重建覆盖层，先挂载翻页层再移动底层滚动，连续快翻不再丢动画，也不会先显示新页再补动画。
+
 - **CBZ 标准元数据 + 翻页/章节导航 + 整站迁移 + 阅读即借阅**：CBZ 按 `ComicInfo.xml` 标准写入 `Title/Writer/Series/Number/Genre/ISBN/Summary/Publisher/LanguageISO/Year-Month-Day/PageCount/Pages`，导入时反向解析 `Number → series_index`、`Genre → subjects`、`ISBN`、`Penciller` 回退；导出 CBZ 时用 `oread.json` 覆盖包内 `ComicInfo.xml`。阅读器仿真翻页补足每页上下留白，单页前进时背面放入下一页快照；章节上一章/下一章合并到标题栏，当前章最后一页继续翻自动进入下一章、第一页向前进入上一章。管理员「数据迁移」页可导出整站 zip（`VACUUM INTO` 快照 + 书目录），新服务器上传后重启时先整体备份再替换。图书馆的「阅读」对未在架书籍改为「加入书架并阅读」。
 
 - **存量数据一次性迁移（演示库）**：升级前整套备份，确认 8 个书目录都已有 `content.opf` / `oread.json`，运行 `doctor --rebuild-index`，再由新二进制应用 `0006_drop_metadata.sql`。迁移后 `library_books` 8 行、索引 8 行，采购单与临时缓存都显示真实书名；服务代码不保留从 DB 反向补文件的迁移补丁。
@@ -94,7 +96,7 @@
   停用/启用、分配/收回书籍。侧栏与「我的」提供「管理视图」开关（localStorage 记忆，默认开启），
   关闭后前端按普通读者渲染，仅保留开关；服务端权限仍按真实角色。
 - 信息架构收尾：「我的」内联阅读统计卡片（KPI 抽到 `lib/StatsKpi.svelte`，格式函数在
-  `lib/statsFormat.js`，与 `#/stats` 共用 7/30/90 天偏好），保留「完整统计」入口；管理页
+  `lib/statsFormat.js`，与 `#/stats` 共用 7/30/90 天偏好并在卡片内直接切换）；管理页
   移除「系统入口 → 用户」卡片，用户入口只保留在 tabs；`#/book`、`#/browse`、`#/acquire`、
   `#/admin`、`#/stats` 统一用 `lib/BackLink.svelte` 返回上一级，修掉入馆页返回按钮无样式
   的问题，移动端按 44px 触控高度显示。

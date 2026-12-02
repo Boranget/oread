@@ -28,7 +28,6 @@
   let errs = {};
 
   let stats = null;
-  let home = null;
   let overviewErr = '';
   let overviewLoading = false;
 
@@ -63,9 +62,7 @@
     overviewLoading = true;
     overviewErr = '';
     try {
-      const [s, h] = await Promise.all([api.libraryStats(), api.libraryHome()]);
-      stats = s;
-      home = h;
+      stats = await api.libraryStats();
     } catch (e) {
       overviewErr = e.message;
     } finally {
@@ -132,20 +129,6 @@
           <span class="stat-note">共 {$searchJobs.jobs.length} 条记录</span>
         </a>
       </div>
-
-      {#if home && home.stats}
-        <div class="card">
-          <div class="section-head">
-            <h3>我的阅读</h3>
-          </div>
-          <div class="stat-grid">
-            <a class="card stat-card compact flat" href={href('/shelf?status=reading')}><b class="stat-num">{home.stats.reading}</b><span class="stat-label">在读</span></a>
-            <a class="card stat-card compact flat" href={href('/shelf?status=none')}><b class="stat-num">{home.stats.unread || 0}</b><span class="stat-label">未读</span></a>
-            <a class="card stat-card compact flat" href={href('/shelf?status=finished')}><b class="stat-num">{home.stats.finished}</b><span class="stat-label">已读</span></a>
-            <a class="card stat-card compact flat" href={href('/shelf')}><b class="stat-num">{home.stats.shelf}</b><span class="stat-label">在书架</span></a>
-          </div>
-        </div>
-      {/if}
 
       {#if stats && stats.disk.download_paused}
         <div class="warn-box">

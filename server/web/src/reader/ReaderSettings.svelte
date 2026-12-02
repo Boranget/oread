@@ -1,6 +1,6 @@
 <script>
   import { createEventDispatcher } from 'svelte';
-  import { FONT_OPTIONS, WIDTH_OPTIONS } from '../lib/readingPrefs.js';
+  import ReadingLayout from '../lib/ReadingLayout.svelte';
   import { zhLabels } from '../lib/zhconvert.js';
 
   export let show = false;
@@ -21,7 +21,6 @@
   const dispatch = createEventDispatcher();
 
   const MODES = ['scroll', 'paged', 'fade'];
-  const themeName = { light: '浅色', dark: '深色', sepia: '护眼', eink: '墨水屏' };
   const modeName = { scroll: '滚动', paged: '翻页', fade: '仿真' };
   const spreadName = { auto: '自动', on: '双页', off: '单页' };
 
@@ -58,45 +57,24 @@
         </div>
       {/if}
 
-      <div class="panel-row">
-        <span>字号</span>
-        <div class="stepper">
-          <button class="rd-btn" on:click={() => dispatch('font-step', -1)} disabled={effFont <= 12}>A−</button>
-          <span class="val">{effFont}</span>
-          <button class="rd-btn" on:click={() => dispatch('font-step', 1)} disabled={effFont >= 30}>A+</button>
-        </div>
-      </div>
-
-      <div class="panel-row">
-        <span>行距</span>
-        <div class="stepper">
-          <button class="rd-btn" on:click={() => dispatch('line-step', -0.1)} disabled={effLine <= 1.2}>−</button>
-          <span class="val">{effLine.toFixed(1)}</span>
-          <button class="rd-btn" on:click={() => dispatch('line-step', 0.1)} disabled={effLine >= 2.6}>+</button>
-        </div>
-      </div>
-
-      <div class="panel-row">
-        <span>字体</span>
-        <div class="seg small">
-          {#each FONT_OPTIONS as f}
-            <button class:on={fontFamily === f.id} on:click={() => dispatch('font-family', f.id)}>{f.label}</button>
-          {/each}
-        </div>
-      </div>
+      <ReadingLayout
+        variant="reader"
+        font={effFont}
+        line={effLine}
+        {fontFamily}
+        {theme}
+        {width}
+        showWidth={!isPaged}
+        on:font-step={(e) => dispatch('font-step', e.detail)}
+        on:line-step={(e) => dispatch('line-step', e.detail)}
+        on:font-family={(e) => dispatch('font-family', e.detail)}
+        on:theme={(e) => dispatch('theme', e.detail)}
+        on:width={(e) => dispatch('width', e.detail)}
+      />
 
       <div class="panel-row">
         <span>定位</span>
         <button class="rd-btn" on:click={() => dispatch('jump')}>跳转章节 / 段</button>
-      </div>
-
-      <div class="panel-row">
-        <span>配色</span>
-        <div class="seg small">
-          {#each ['light', 'dark', 'sepia', 'eink'] as t}
-            <button class:on={theme === t} on:click={() => dispatch('theme', t)}>{themeName[t]}</button>
-          {/each}
-        </div>
       </div>
 
       <div class="panel-row">
@@ -107,17 +85,6 @@
           {/each}
         </div>
       </div>
-
-      {#if !isPaged}
-        <div class="panel-row">
-          <span>页宽</span>
-          <div class="seg small">
-            {#each WIDTH_OPTIONS as w}
-              <button class:on={width === w.id} on:click={() => dispatch('width', w.id)}>{w.label}</button>
-            {/each}
-          </div>
-        </div>
-      {/if}
 
       <div class="panel-row">
         <span>亮度</span>

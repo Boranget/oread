@@ -4,12 +4,11 @@
   import { href } from '../lib/router.js';
   import PageHead from '../lib/PageHead.svelte';
   import StatsKpi from '../lib/StatsKpi.svelte';
+  import ReadingLayout from '../lib/ReadingLayout.svelte';
   import { hasReadingStats } from '../lib/statsFormat.js';
-  import { THEMES, THEME_LABELS, setTheme } from '../lib/theme.js';
+  import { THEMES, setTheme } from '../lib/theme.js';
   import {
-    FONT_OPTIONS,
     PAGE_WIDTH_PX,
-    WIDTH_OPTIONS,
     fontIdFromServer,
     fontServerValue,
     syncLayoutSettings,
@@ -74,7 +73,36 @@
     }
   }
 
-  onMount(loadStats);
+  function pickStatsDays(d) {
+    if (!STATS_DAYS.includes(d) || d === statsDays) return;
+    statsDays = d;
+    try {
+      localStorage.setItem('oread_stats_days', String(d));
+    } catch {
+      /* ignore */
+    }
+    loadStats();
+  }
+
+  // 书架状态是个人数据，属于「我的」；管理端只保留馆藏与系统指标。
+  let shelfStats = null;
+  let shelfStatsErr = '';
+
+  async function loadShelfStats() {
+    shelfStatsErr = '';
+    try {
+      const home = await api.libraryHome();
+      shelfStats = (home && home.stats) || null;
+    } catch (e) {
+      shelfStatsErr = describeFailure(e, '读取书架概览');
+      shelfStats = null;
+    }
+  }
+
+  onMount(() => {
+    loadStats();
+    loadShelfStats();
+  });
 
   function roleText(r) {
     if (r === 'admin') return '管理员';
@@ -137,8 +165,8 @@
   }
 
   function pickWidth(id) {
+    if (!Object.prototype.hasOwnProperty.call(PAGE_WIDTH_PX, id)) return;
     const px = widthPxFromId(id);
-    if (!WIDTH_OPTIONS.some((w) => w.id === id)) return;
     settings = { ...settings, page_width: px };
     // 本机立即生效，同时保留离线兜底
     localStorage.setItem('oread_read_width', id);
@@ -146,7 +174,7 @@
   }
 
   function pickFont(id) {
-    if (!FONT_OPTIONS.some((f) => f.id === id)) return;
+    if (fontServerValue(id) !== id) return;
     fontTouched = true;
     settings = { ...settings, font_family: fontServerValue(id) };
     localStorage.setItem('oread_font_family', id);
@@ -236,7 +264,11 @@
       <h3>阅读统计</h3>
       <span class="page-count">最近 {statsDays} 天 · 按账号统计</span>
       <div class="page-actions">
-        <a class="ghost-link" href={href('/stats')}>完整统计</a>
+        <div class="seg stats-range">
+          {#each STATS_DAYS as d}
+            <button class:on={statsDays === d} on:click={() => pickStatsDays(d)}>{d} 天</button>
+          {/each}
+        </div>
       </div>
     </div>
     {#if statsErr}
@@ -250,6 +282,36 @@
       <p class="stats-note muted">还没有阅读记录，打开一本书读一会儿就会出现在这里。</p>
     {:else}
       <StatsKpi overview={statsOverview} days={statsDays} compact flat />
+    {/if}
+  </div>
+
+  <div class="card">
+    <div class="section-head">
+      <h3>书架状态</h3>
+      <span class="page-count">个人阅读进度</span>
+    </div>
+    {#if shelfStatsErr}
+      <p class="stats-note err-text">
+        {shelfStatsErr}
+        <button class="ghost mini" on:click={loadShelfStats}>重试</button>
+      </p>
+    {:else if !shelfStats}
+      <p class="stats-note muted">读取中…</p>
+    {:else}
+      <div class="stat-grid">
+        <a class="card stat-card compact flat" href={href('/shelf?status=reading')}>
+          <b class="stat-num">{shelfStats.reading || 0}</b><span class="stat-label">在读</span>
+        </a>
+        <a class="card stat-card compact flat" href={href('/shelf?status=none')}>
+          <b class="stat-num">{shelfStats.unread || 0}</b><span class="stat-label">未读</span>
+        </a>
+        <a class="card stat-card compact flat" href={href('/shelf?status=finished')}>
+          <b class="stat-num">{shelfStats.finished || 0}</b><span class="stat-label">已读</span>
+        </a>
+        <a class="card stat-card compact flat" href={href('/shelf')}>
+          <b class="stat-num">{shelfStats.shelf || 0}</b><span class="stat-label">在书架</span>
+        </a>
+      </div>
     {/if}
   </div>
 
@@ -320,58 +382,20 @@
 
   <div class="card">
     <h3>阅读排版</h3>
-    <div class="field">
-      <div class="field-label">
-        字号
-        <span class="val">{settings.font_size}px</span>
-      </div>
-      <input type="range" min="12" max="30" step="1" bind:value={settings.font_size} />
-      <div class="range-scale"><span>12</span><span>30</span></div>
-    </div>
-
-    <div class="field">
-      <div class="field-label">
-        行距
-        <span class="val">{Number(settings.line_height).toFixed(1)}</span>
-      </div>
-      <input type="range" min="1.2" max="2.6" step="0.1" bind:value={settings.line_height} />
-      <div class="range-scale"><span>紧凑 1.2</span><span>宽松 2.6</span></div>
-    </div>
-
-    <div class="field">
-      <div class="field-label">
-        页宽
-        {#if layoutBusy === '页宽'}<span class="val">同步中…</span>{/if}
-      </div>
-      <div class="seg">
-        {#each WIDTH_OPTIONS as w}
-          <button class:on={widthId === w.id} on:click={() => pickWidth(w.id)}>{w.label}</button>
-        {/each}
-      </div>
-      <div class="muted field-hint">保存到账号，换设备登录后同步；本机保留一份用于离线兜底。满屏按后端上限 2000px 保存。</div>
-    </div>
-
-    <div class="field">
-      <div class="field-label">
-        字体族
-        {#if layoutBusy === '字体族'}<span class="val">同步中…</span>{/if}
-      </div>
-      <div class="seg">
-        {#each FONT_OPTIONS as f}
-          <button class:on={fontId === f.id} on:click={() => pickFont(f.id)}>{f.label}</button>
-        {/each}
-      </div>
-      <div class="muted field-hint">保存到账号，换设备登录后同步；本机保留一份用于离线兜底。等宽（mono）已由后端支持。</div>
-    </div>
-
-    <div class="field">
-      <div class="field-label">配色主题</div>
-      <div class="seg">
-        {#each THEMES as t}
-          <button class:on={settings.theme === t} on:click={() => pickTheme(t)}>{THEME_LABELS[t]}</button>
-        {/each}
-      </div>
-    </div>
+    <ReadingLayout
+      font={settings.font_size}
+      line={settings.line_height}
+      width={widthId}
+      fontFamily={fontId}
+      theme={settings.theme}
+      busyField={layoutBusy}
+      showHints
+      on:font={(e) => (settings = { ...settings, font_size: e.detail })}
+      on:line={(e) => (settings = { ...settings, line_height: e.detail })}
+      on:width={(e) => pickWidth(e.detail)}
+      on:font-family={(e) => pickFont(e.detail)}
+      on:theme={(e) => pickTheme(e.detail)}
+    />
 
     <div class="field">
       <div class="field-label">阅读模式</div>
@@ -427,7 +451,7 @@
   .view-switch input { width: auto; margin: 0; accent-color: var(--accent); }
   .account-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
   .account-head b { font-size: 15px; }
-  .field input[type='range'] { width: 100%; accent-color: var(--accent); padding: 0; }
-  .range-scale { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); margin-top: 2px; }
+  .stats-range { padding: 3px; }
+  .stats-range button { min-height: 30px; padding: 4px 9px; font-size: 12px; }
   .form-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0 4px; }
 </style>

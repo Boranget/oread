@@ -21,7 +21,6 @@
   import { clamp, clamp01, clampPos, isReadable, num, sibling } from './readerMath.js';
   import { applyTheme } from '../lib/theme.js';
   import {
-    FONT_OPTIONS,
     FONT_STACKS,
     WIDTH_OPTIONS,
     fontServerValue,
@@ -112,6 +111,9 @@
     ? localStorage.getItem('oread_spread')
     : 'auto';
   let turn = null;
+  // 每次翻页递增，让 ReaderContent 用 key 重建翻页层：
+  // 连续快翻时复用同一个 DOM 不会重新触发 CSS animation，动画会被跳过。
+  let turnSeq = 0;
 
   let scrollEl = null;
 
@@ -757,6 +759,7 @@
     const html = contentHtml();
     if (!html) return;
     clearTurn();
+    const turnId = ++turnSeq;
     const spread = effSpread;
     const pageW = spread ? pagedColW : viewW;
     // 桌面单页栏宽 780px 时会居中，翻页层必须跟着正文栏的左偏移，否则会横移。
@@ -769,6 +772,7 @@
     if (spread) {
       if (dir > 0) {
         turn = {
+          id: turnId,
           mode: 'out',
           spread: true,
           pageW,
@@ -785,6 +789,7 @@
         };
       } else {
         turn = {
+          id: turnId,
           mode: 'in',
           spread: true,
           pageW,
@@ -802,6 +807,7 @@
       }
     } else if (dir > 0) {
       turn = {
+        id: turnId,
         mode: 'out',
         spread: false,
         pageW,
@@ -820,6 +826,7 @@
       };
     } else {
       turn = {
+        id: turnId,
         mode: 'in-single',
         spread: false,
         pageW,
@@ -842,7 +849,7 @@
   }
 
   // ---- 翻页 ----
-  function setPage(idx, smooth = true) {
+  async function setPage(idx, smooth = true) {
     if (!isPaged || !scrollEl || contentLoading) return;
     const target = clamp(idx, 0, pageCount - 1);
     if (target === pageIndex && Math.abs(scrollEl.scrollLeft - target * viewW) < 2) return;
@@ -854,7 +861,13 @@
     const oldLeft = scrollEl.scrollLeft;
     const newLeft = target * viewW;
     // 先抓旧 DOM 再做滚动：仿真层需要旧页内容，滚过去之后就拿不到了。
-    if (isFade) startTurn(dir, oldLeft, newLeft);
+    if (isFade) {
+      startTurn(dir, oldLeft, newLeft);
+      // 等翻页层挂载后再移动底层。否则快速连翻时新页可能先被画出来，
+      // 下一帧才开始动画，看起来像“先跳到新页再补一段动画”。
+      await tick();
+      if (!scrollEl) return;
+    }
     scrollEl.scrollTo({
       left: newLeft,
       behavior: isFade ? 'auto' : smooth ? 'smooth' : 'auto',
