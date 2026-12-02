@@ -87,6 +87,7 @@
   <div
     class="rd-scroll"
     class:mode-paged={isPaged}
+    class:spread-mode={spread && isPaged}
     bind:this={scrollEl}
     on:scroll={onScroll}
     on:click={onReaderClick}

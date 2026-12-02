@@ -119,7 +119,10 @@
   .rd-turn {
     position: absolute;
     top: 0;
-    left: 0;
+    /* 与 .rd-scroll 的水平居中框对齐：桌面分页栏有 max-width，
+       若贴视口左边会让翻页层整体左移，和底层页带并排出现重影。 */
+    left: 50%;
+    transform: translateX(-50%);
     z-index: 6;
     overflow: hidden;
     pointer-events: none;
