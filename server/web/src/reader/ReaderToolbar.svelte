@@ -65,12 +65,14 @@
     background: var(--rd-panel);
     border-bottom: 1px solid var(--rd-border);
     box-shadow: 0 2px 10px rgba(0, 0, 0, 0.14);
-    transition: opacity 0.16s ease;
+    transition: opacity 0.14s ease;
   }
   .rd-bar.hidden {
     opacity: 0;
     visibility: hidden;
     pointer-events: none;
+    /* 收起比展开更快，避免控制栏在正文上停留。 */
+    transition-duration: 0.07s;
   }
   .rd-title {
     flex: 1;

@@ -347,12 +347,14 @@
     box-shadow: 0 2px 10px rgba(0,0,0,0.14);
     font-size: 12px;
     color: var(--rd-muted);
-    transition: opacity 0.16s ease;
+    transition: opacity 0.14s ease;
   }
   .rd-pager.hidden {
     opacity: 0;
     visibility: hidden;
     pointer-events: none;
+    /* 与顶栏一致：收起更快。 */
+    transition-duration: 0.07s;
   }
   .rd-pager .rd-btn { min-height: 32px; padding: 4px 10px; border: none; }
   .pager-num { min-width: 54px; text-align: center; font-variant-numeric: tabular-nums; }

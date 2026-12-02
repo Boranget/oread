@@ -219,7 +219,9 @@
     -webkit-user-select: none;
   }
   .rd-turn-leaf.run .rd-turn-ghost {
-    animation: rdGhost var(--turn-ms) ease-out forwards;
+    /* 用 linear：关键帧百分比对应真实时间，才能和翻页旋转同步。
+       翻页曲线在约 21% 时转过 90°，纸面背对读者后透印自然消失。 */
+    animation: rdGhost var(--turn-ms) linear forwards;
   }
   .rd-turn-face::after {
     content: '';
@@ -263,12 +265,14 @@
     0% { transform: rotateY(-180deg); }
     100% { transform: rotateY(0deg); }
   }
-  /* 透印只在纸张正面朝前的前半程可见，翻到 90° 后自然淡出。 */
+  /* 透印只在纸张正面朝前的前半程可见，翻到 90° 后自然淡出。
+     纸面可见时间很短（约 130ms），峰值要够高才看得出来。 */
   @keyframes rdGhost {
     0% { opacity: 0; }
-    10% { opacity: 0.12; }
-    34% { opacity: 0.1; }
-    50% { opacity: 0; }
+    5% { opacity: 0.34; }
+    15% { opacity: 0.32; }
+    21% { opacity: 0.22; }
+    27% { opacity: 0; }
     100% { opacity: 0; }
   }
   @media (prefers-reduced-motion: reduce) {

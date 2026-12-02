@@ -78,7 +78,8 @@
   let controlsVisible = true;
   let toast = '';
   // 沉浸阅读：控制栏在无操作后自动隐藏，鼠标移到顶部/底部或点击中间区域再唤出。
-  const CHROME_HIDE_MS = 4000;
+  // 停留时间刻意短一些，点完按钮后尽快回到正文。
+  const CHROME_HIDE_MS = 2200;
   let chromeTimer = null;
 
   // 排版偏好：初始来自后端 user_settings，宽度/亮度/字形/速度仅存本机
