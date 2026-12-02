@@ -1256,6 +1256,62 @@ fn pagination_links_carry_viewport_params() {
     assert!(!small.contains("vw=1072"), "不得残留默认尺寸");
 }
 
+/// 相对封面地址按书源/书籍 URL 补成绝对地址，避免浏览器按 `/k` 解析成 404。
+#[test]
+fn resolve_cover_makes_relative_urls_absolute() {
+    // 已经是绝对地址：原样保留
+    assert_eq!(
+        resolve_cover("https://cdn.test/a.jpg", "b", "s"),
+        "https://cdn.test/a.jpg"
+    );
+    assert_eq!(
+        resolve_cover("oread-img://abc/OEBPS/c.jpg?v=1", "b", "s"),
+        "oread-img://abc/OEBPS/c.jpg?v=1"
+    );
+    // 根相对：以书源地址为基准
+    assert_eq!(
+        resolve_cover("/uploads/270/270399.jpg", "http://www.wensang.net/book/1/", "http://www.wensang.net"),
+        "http://www.wensang.net/uploads/270/270399.jpg"
+    );
+    // 协议相对：补成 https
+    assert_eq!(
+        resolve_cover("//cdn.test/x.jpg", "b", "s"),
+        "https://cdn.test/x.jpg"
+    );
+    // 无基准、空串：返回空，走首字占位
+    assert_eq!(resolve_cover("/a.jpg", "b", "s"), "");
+    assert_eq!(resolve_cover("", "b", "s"), "");
+}
+
+/// 章内第一页点「上一页」应落到上一章**最后一页**（PAGE_LAST 哨兵），不是上一章第一页。
+#[test]
+fn prev_page_from_chapter_start_goes_to_prev_chapter_last_page() {
+    let q = ReadQ {
+        book: "b".into(),
+        source: "s".into(),
+        ch: Some(1),
+        p: Some(1),
+        fs: Some(2),
+        vw: None,
+        vh: None,
+    };
+    let (prev, next) = read_nav(&q, 2, 1, 1, 5, 9, "/k/toc", vp());
+    let (prev_url, prev_label) = prev.expect("第二章首页应有上一章入口");
+    assert_eq!(prev_label, "上一章");
+    assert!(
+        prev_url.contains("ch=0&p=0"),
+        "应指向上一章末页哨兵（p=0）：{prev_url}"
+    );
+    // 目标请求把哨兵解析成该章末页
+    assert_eq!(resolve_page(Some(PAGE_LAST), 7), 7);
+    assert_eq!(resolve_page(Some(PAGE_LAST), 1), 1);
+    // 章内非首页仍是普通上一页
+    let (prev2, _) = read_nav(&q, 2, 1, 3, 5, 9, "/k/toc", vp());
+    assert!(prev2.unwrap().0.contains("ch=1&p=2"));
+    // 下一页不受影响
+    assert!(next.unwrap().0.contains("ch=1&p=2"));
+}
+
 /// 测试用配置：切片参数取默认值，开关按用例需要打开/关闭。
 fn test_cfg(slice: bool) -> crate::config::Config {
     let mut cfg = crate::config::Config::from_env();

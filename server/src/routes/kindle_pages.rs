@@ -384,6 +384,40 @@ pub(super) fn shelf_header(username: &str, vp: Vp) -> String {
     )
 }
 
+/// 把书源封面地址补成可代理的绝对 URL。
+///
+/// 书源常返回 `/uploads/x.jpg`、`//cdn/x.jpg` 或相对路径；浏览器按 `/k` 解析会 404。
+/// 这里以书源地址（或书籍 URL）为基准补齐；已经是 `http(s)` / `oread-img://` 的
+/// 原样返回。补不出 http(s) 时返回空串，由首字占位兜底。
+pub(super) fn resolve_cover(cover: &str, book_id: &str, source_id: &str) -> String {
+    let cover = cover.trim();
+    if cover.is_empty() {
+        return String::new();
+    }
+    if cover.starts_with("http://")
+        || cover.starts_with("https://")
+        || cover.starts_with("oread-img://")
+    {
+        return cover.to_string();
+    }
+    // 协议相对 `//cdn/x.jpg` 补成 https（避免 http 混合内容）
+    if let Some(rest) = cover.strip_prefix("//") {
+        return format!("https://{rest}");
+    }
+    let base = [source_id, book_id]
+        .into_iter()
+        .map(str::trim)
+        .find(|s| s.starts_with("http://") || s.starts_with("https://"));
+    if let Some(base) = base {
+        if let Ok(u) = url::Url::parse(base).and_then(|b| b.join(cover)) {
+            if matches!(u.scheme(), "http" | "https") {
+                return u.to_string();
+            }
+        }
+    }
+    String::new()
+}
+
 /// 书架封面网格：每行 `grid.cols` 本，封面 3:4，书名最多两行（超出裁掉）。
 /// 网格块绝对定位在用户区下方、翻页条上方，行高与每页本数都由 `Vp::shelf_grid` 算出。
 pub(super) fn shelf_grid(items: &[BookshelfItem], grid: &ShelfGrid, fs: usize, vp: Vp) -> String {
@@ -407,19 +441,16 @@ pub(super) fn shelf_grid(items: &[BookshelfItem], grid: &ShelfGrid, fs: usize, v
                 vp,
             );
             let first = title.chars().next().unwrap_or('书');
-            let cover = b.cover.as_deref().unwrap_or("");
-            let img = if cover.starts_with("http://")
-                || cover.starts_with("https://")
-                || cover.starts_with("oread-img://")
-            {
+            let cover = resolve_cover(b.cover.as_deref().unwrap_or(""), &b.book_id, &source_id);
+            let img = if cover.is_empty() {
+                String::new()
+            } else {
                 format!(
                     "<img src=\"/api/book/image?source={src}&book_url={book}&url={cover}&eink=1\" alt=\"\" onerror=\"this.style.display='none'\" style=\"position:absolute;top:0;left:0;width:100%;height:100%;display:block\">",
                     src = qenc(&source_id),
                     book = qenc(&b.book_id),
-                    cover = qenc(cover)
+                    cover = qenc(&cover)
                 )
-            } else {
-                String::new()
             };
             rows.push_str(&format!(
                 "<td width=\"{cw}\" height=\"{rh}\" valign=\"top\">\
@@ -582,6 +613,21 @@ pub(super) fn read_only_css(vp: Vp) -> String {
     )
 }
 
+/// 「本章最后一页」页码哨兵：目标请求渲染时按该章实际页数解析成末页。
+///
+/// 用它做「上一章」链接，避免在渲染当前页时预先抓取并分页上一章（只有真正点开
+/// 才加载），同时又能落在上一章最后一页而不是第一页。
+pub(super) const PAGE_LAST: i64 = 0;
+
+/// 把请求页码解析到 `1..=n`：`PAGE_LAST`（0）表示本章最后一页，缺省为第一页。
+pub(super) fn resolve_page(p: Option<i64>, n: i64) -> i64 {
+    match p {
+        Some(PAGE_LAST) => n,
+        Some(v) => v.clamp(1, n),
+        None => 1,
+    }
+}
+
 /// 阅读页内部链接：始终带目标档位的 `fs`，切档后不会被当前档位拼成重复参数。
 pub(super) fn read_link(q: &ReadQ, fs: usize, ch: i64, p: i64, vp: Vp) -> String {
     qlink(
@@ -595,6 +641,11 @@ pub(super) fn read_link(q: &ReadQ, fs: usize, ch: i64, p: i64, vp: Vp) -> String
         fs,
         vp,
     )
+}
+
+/// 「上一章最后一页」链接：目标页用 `PAGE_LAST` 哨兵，渲染时落到该章末页。
+pub(super) fn read_link_last(q: &ReadQ, fs: usize, ch: i64, vp: Vp) -> String {
+    read_link(q, fs, ch, PAGE_LAST, vp)
 }
 
 /// 目录链接（按当前视口的每页章节数定位到当前章所在目录页，并带上当前章用于高亮）
@@ -632,7 +683,8 @@ pub(super) fn read_nav(
     let prev = if p > 1 {
         Some((read_link(q, fs, ch, p - 1, vp), "上一页"))
     } else if ch > 0 {
-        Some((read_link(q, fs, ch - 1, 1, vp), "上一章"))
+        // 回到上一章的**最后一页**，而不是上一章第一页
+        Some((read_link_last(q, fs, ch - 1, vp), "上一章"))
     } else {
         None
     };

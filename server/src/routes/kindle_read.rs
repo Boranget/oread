@@ -101,7 +101,7 @@ pub(super) async fn read(
         K_MAX_TEXT_CHARS,
     );
     let n = pages.len() as i64;
-    let p = q.p.unwrap_or(1).clamp(1, n);
+    let p = resolve_page(q.p, n);
     let page = &pages[(p - 1) as usize];
     let show_title = p == 1;
     let lead = if show_title { lead } else { 0 };

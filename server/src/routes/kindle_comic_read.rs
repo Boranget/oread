@@ -67,7 +67,7 @@ pub(super) async fn comic_read(
         return err_page("本章没有图片", vp);
     }
     let n = pages.len() as i64;
-    let p = q.p.unwrap_or(1).clamp(1, n);
+    let p = resolve_page(q.p, n);
     let pg = &pages[(p - 1) as usize];
 
     let toc_url = toc_link(q, fs, ch, p, vp);
