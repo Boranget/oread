@@ -11,6 +11,9 @@
   export let onImgError = () => {};
   export let retryImage = () => {};
   export let onImgLoad = () => {};
+  // 页面内容区高度：图片用它做 max-height，避免超高插图被 overflow:hidden 裁掉；
+  // 未传（0）时不做限制。
+  export let contentHeight = 0;
 
   let root = null;
 
@@ -24,7 +27,7 @@
   class="rd-probe"
   bind:this={root}
   aria-hidden="true"
-  style={`width:${Math.max(1, contentWidth)}px;font-size:${fontSize}px;line-height:${lineHeight};font-family:${fontStack};`}
+  style={`width:${Math.max(1, contentWidth)}px;${contentHeight > 0 ? `--rd-img-max-h:${Math.max(0, contentHeight - fontSize * 1.8)}px;` : ''}font-size:${fontSize}px;line-height:${lineHeight};font-family:${fontStack};`}
 >
   {#each blocks as block, i}
     <ReaderBlock

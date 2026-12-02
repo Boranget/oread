@@ -18,7 +18,7 @@
 <div
   class="rd-page"
   class:fixed
-  style={`width:${pageW}px;${fixed ? `height:${pageH}px;` : ''}font-size:${fontSize}px;line-height:${lineHeight};font-family:${fontStack};`}
+  style={`width:${pageW}px;${fixed ? `height:${pageH}px;--rd-img-max-h:${Math.max(0, pageH - 36 - fontSize * 1.8)}px;` : ''}font-size:${fontSize}px;line-height:${lineHeight};font-family:${fontStack};`}
 >
   {#each fragments as block}
     <ReaderBlock

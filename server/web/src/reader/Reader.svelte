@@ -1465,6 +1465,7 @@
     <ReaderProbe
       blocks={pageBlocks}
       contentWidth={probeWidth}
+      contentHeight={Math.max(0, viewH - 36)}
       fontSize={effFont}
       lineHeight={effLine}
       fontStack={FONT_STACKS[fontFamily]}
@@ -1478,6 +1479,7 @@
       <ReaderProbe
         blocks={pendingBlocks}
         contentWidth={probeWidth}
+        contentHeight={Math.max(0, viewH - 36)}
         fontSize={effFont}
         lineHeight={effLine}
         fontStack={FONT_STACKS[fontFamily]}

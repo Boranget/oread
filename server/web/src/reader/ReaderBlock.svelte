@@ -222,7 +222,9 @@
     display: block;
     margin: 0 auto;
     max-width: 100%;
+    max-height: var(--rd-img-max-h, none);
     height: auto;
+    object-fit: contain;
     border-radius: 4px;
   }
   .rd-img-ph {
