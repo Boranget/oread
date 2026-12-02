@@ -78,6 +78,18 @@
   });
 
   $: viewSlots = Array.from({ length: Math.max(1, pageCount) }, (_, i) => i);
+  $: pageSlots = Array.from({ length: Math.max(1, pagesPerView) }, (_, i) => i);
+  // 仿真模式的常驻透印：每页背面以镜像、低透明度垫在正文下方。
+  // 只画当前这一屏，避免整章页面都复制一遍拖慢渲染。
+  $: ghostOn = isFade && isPaged;
+  function ghostOf(vi, slot) {
+    // 只给当前屏画透印：整章所有页面都复制会明显拖慢长章节。
+    if (!ghostOn || vi !== pageIndex) return null;
+    const base = vi * pagesPerView + slot;
+    // 单页：背面是下一页；跨页：左页背面是上一页，右页背面是下一页。
+    const idx = pagesPerView === 2 ? (slot === 0 ? base - 1 : base + 1) : base + 1;
+    return idx >= 0 && idx < pages.length ? pages[idx] : null;
+  }
   $: hasPages = Array.isArray(pages) && pages.length > 0;
   $: showInitialLoading = (tocLoading || (contentLoading && !hasPages)) && !tocError;
   $: showError = !!contentError && !hasPages;
@@ -142,32 +154,41 @@
       <div class="rd-strip" style={`width:${Math.max(1, pageCount) * viewW}px;`}>
         {#each viewSlots as vi}
           <div class="rd-view" style={`width:${viewW}px;height:${viewH}px;`}>
-            <ReaderPage
-              page={pages[vi * pagesPerView]}
-              pageW={pageW}
-              pageH={viewH}
-              fixed
-              {fontSize}
-              {lineHeight}
-              {fontStack}
-              {imgState}
-              {onImgError}
-              {retryImage}
-            />
-            {#if pagesPerView === 2}
-              <ReaderPage
-                page={pages[vi * pagesPerView + 1]}
-                pageW={pageW}
-                pageH={viewH}
-                fixed
-                {fontSize}
-                {lineHeight}
-                {fontStack}
-                {imgState}
-                {onImgError}
-                {retryImage}
-              />
-            {/if}
+            {#each pageSlots as slot}
+              {@const ghost = ghostOf(vi, slot)}
+              <div class="rd-page-wrap" style={`width:${pageW}px;height:${viewH}px;`}>
+                {#if ghost}
+                  <div class="rd-page-ghost" aria-hidden="true" inert>
+                    <ReaderPage
+                      page={ghost}
+                      pageW={pageW}
+                      pageH={viewH}
+                      fixed
+                      {fontSize}
+                      {lineHeight}
+                      {fontStack}
+                      {imgState}
+                      {onImgError}
+                      {retryImage}
+                    />
+                  </div>
+                {/if}
+                <div class="rd-page-main">
+                  <ReaderPage
+                    page={pages[vi * pagesPerView + slot]}
+                    pageW={pageW}
+                    pageH={viewH}
+                    fixed
+                    {fontSize}
+                    {lineHeight}
+                    {fontStack}
+                    {imgState}
+                    {onImgError}
+                    {retryImage}
+                  />
+                </div>
+              </div>
+            {/each}
           </div>
         {/each}
       </div>
@@ -276,6 +297,33 @@
     display: flex;
     overflow: hidden;
   }
+  .rd-page-wrap {
+    position: relative;
+    flex: 0 0 auto;
+  }
+  .rd-page-main {
+    position: relative;
+    z-index: 1;
+    height: 100%;
+  }
+  /* 常驻纸背透印：镜像 + 低透明度垫在正文下方，只做视觉，不参与点击和选择。 */
+  .rd-page-ghost {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    overflow: hidden;
+    opacity: 0.08;
+    /* 略糊一点，避免镜像文字和正文一样清晰、抢读。 */
+    filter: blur(0.4px);
+    transform: scaleX(-1);
+    transform-origin: 50% 50%;
+    pointer-events: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  :global(.theme-dark) .rd-page-ghost { opacity: 0.12; }
+  /* 墨水屏：透印会产生残影和灰底，直接关掉。 */
+  :global(.theme-eink) .rd-page-ghost { display: none; }
   .rd-flow {
     display: flex;
     justify-content: center;
