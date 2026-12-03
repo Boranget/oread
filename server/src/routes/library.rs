@@ -525,20 +525,7 @@ async fn load_books_by_urls(
     pool: &sqlx::SqlitePool,
     urls: &[String],
 ) -> AppResult<HashMap<String, LibraryBook>> {
-    if urls.is_empty() {
-        return Ok(HashMap::new());
-    }
-    let placeholders = (1..=urls.len())
-        .map(|i| format!("?{i}"))
-        .collect::<Vec<_>>()
-        .join(",");
-    let sql = format!("SELECT * FROM library_books WHERE book_url IN ({placeholders})");
-    let mut query = sqlx::query_as::<_, LibraryBook>(&sql);
-    for url in urls {
-        query = query.bind(url);
-    }
-    let rows = query.fetch_all(pool).await?;
-    Ok(rows.into_iter().map(|b| (b.book_url.clone(), b)).collect())
+    Ok(crate::library_store::query::load_books_by_urls(pool, urls).await?)
 }
 
 /// 馆藏浏览：排序与分页走 `index.db`（书名/作者，稳定且与访问行为无关），

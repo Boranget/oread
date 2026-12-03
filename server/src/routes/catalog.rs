@@ -222,25 +222,7 @@ fn row_json(row: &CatalogRow, user: &UserState, tags: &[String]) -> serde_json::
 }
 
 async fn tags_for(pool: &SqlitePool, urls: &[String]) -> AppResult<HashMap<String, Vec<String>>> {
-    let mut out: HashMap<String, Vec<String>> = HashMap::new();
-    if urls.is_empty() {
-        return Ok(out);
-    }
-    let placeholders = (1..=urls.len())
-        .map(|i| format!("?{i}"))
-        .collect::<Vec<_>>()
-        .join(",");
-    let sql = format!(
-        "SELECT book_url, tag FROM library_tags WHERE book_url IN ({placeholders}) ORDER BY tag"
-    );
-    let mut q = sqlx::query_as::<_, (String, String)>(&sql);
-    for url in urls {
-        q = q.bind(url);
-    }
-    for (url, tag) in q.fetch_all(pool).await? {
-        out.entry(url).or_default().push(tag);
-    }
-    Ok(out)
+    Ok(crate::library_store::query::load_tags_by_urls(pool, urls).await?)
 }
 
 /// 批量取馆藏状态（来源、占用、时间）；书目字段来自索引。
@@ -248,20 +230,7 @@ async fn load_status_by_urls(
     pool: &SqlitePool,
     urls: &[String],
 ) -> AppResult<HashMap<String, LibraryBook>> {
-    if urls.is_empty() {
-        return Ok(HashMap::new());
-    }
-    let placeholders = (1..=urls.len())
-        .map(|i| format!("?{i}"))
-        .collect::<Vec<_>>()
-        .join(",");
-    let sql = format!("SELECT * FROM library_books WHERE book_url IN ({placeholders})");
-    let mut q = sqlx::query_as::<_, LibraryBook>(&sql);
-    for url in urls {
-        q = q.bind(url);
-    }
-    let rows = q.fetch_all(pool).await?;
-    Ok(rows.into_iter().map(|b| (b.book_url.clone(), b)).collect())
+    Ok(crate::library_store::query::load_books_by_urls(pool, urls).await?)
 }
 
 /// 当前馆藏的全部行：索引提供书目/排序，`library.db` 提供状态。

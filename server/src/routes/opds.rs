@@ -255,20 +255,7 @@ async fn load_status_map(
     pool: &SqlitePool,
     urls: &[String],
 ) -> AppResult<HashMap<String, LibraryBook>> {
-    if urls.is_empty() {
-        return Ok(HashMap::new());
-    }
-    let marks = (1..=urls.len())
-        .map(|i| format!("?{i}"))
-        .collect::<Vec<_>>()
-        .join(",");
-    let sql = format!("SELECT * FROM library_books WHERE book_url IN ({marks})");
-    let mut query = sqlx::query_as::<_, LibraryBook>(&sql);
-    for url in urls {
-        query = query.bind(url);
-    }
-    let rows = query.fetch_all(pool).await?;
-    Ok(rows.into_iter().map(|b| (b.book_url.clone(), b)).collect())
+    Ok(crate::library_store::query::load_books_by_urls(pool, urls).await?)
 }
 
 fn parse_cursor(raw: Option<&str>) -> AppResult<(i64, String)> {
@@ -530,25 +517,7 @@ fn write_entry(x: &mut String, base: &str, b: &OpdsRow, tags: Option<&Vec<String
 }
 
 async fn load_tags(pool: &SqlitePool, urls: &[String]) -> AppResult<HashMap<String, Vec<String>>> {
-    if urls.is_empty() {
-        return Ok(HashMap::new());
-    }
-    let marks = (1..=urls.len())
-        .map(|i| format!("?{i}"))
-        .collect::<Vec<_>>()
-        .join(",");
-    let sql =
-        format!("SELECT book_url, tag FROM library_tags WHERE book_url IN ({marks}) ORDER BY tag");
-    let mut query = sqlx::query_as::<_, (String, String)>(&sql);
-    for url in urls {
-        query = query.bind(url);
-    }
-    let rows = query.fetch_all(pool).await?;
-    let mut out: HashMap<String, Vec<String>> = HashMap::new();
-    for (book_url, tag) in rows {
-        out.entry(book_url).or_default().push(tag);
-    }
-    Ok(out)
+    Ok(crate::library_store::query::load_tags_by_urls(pool, urls).await?)
 }
 
 // ---------------------------------------------------------------------------
