@@ -1,6 +1,15 @@
 //! sources 路由的合集增量对比（move-only 从 sources.rs 拆出）。
 
-use super::*;
+use axum::{extract::State, Json};
+use serde::Serialize;
+use serde_json::{json, Value};
+
+use crate::auth::AuthUser;
+use crate::entities::BookSource;
+use crate::error::AppResult;
+use crate::state::AppState;
+
+use super::{load_sources, normalize_source};
 
 // ---------------- 书源更新检查（只读） ----------------
 

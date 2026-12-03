@@ -3,7 +3,7 @@ use axum::{
     routing::{delete, get, post},
     Json, Router,
 };
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::{Row, SqlitePool};
 use std::time::Instant;
@@ -11,7 +11,6 @@ use std::time::Instant;
 use crate::auth::AuthUser;
 use crate::entities::BookSource;
 use crate::error::{AppError, AppResult};
-use crate::models::BookSourceListItem;
 use crate::state::AppState;
 use crate::source_health;
 use crate::source_ledger::{self, LibraryState};

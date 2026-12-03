@@ -1,6 +1,16 @@
 //! sources 路由的读取、列表与规范化（move-only 从 sources.rs 拆出）。
 
-use super::*;
+use axum::{extract::State, Json};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use sqlx::SqlitePool;
+
+use crate::auth::AuthUser;
+use crate::entities::BookSource;
+use crate::error::{AppError, AppResult};
+use crate::models::BookSourceListItem;
+use crate::state::AppState;
+use crate::source_ledger;
 
 // 读取实现已下沉到 source_store，路由只做 HTTP 呈现；这里保留 re-export，
 // 现有 `crate::routes::sources::load_source` 调用方无需改动。
