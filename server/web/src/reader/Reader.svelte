@@ -19,10 +19,11 @@
   import { createAutoScroll } from './readerAuto.js';
   import { createProgressTracker } from './readerProgress.js';
   import { createToastTimer } from './readerSession.js';
+  import { loadReaderPrefs, saveReaderPref } from './readerPrefs.js';
   import { createGestures } from './readerGestures.js';
   import { packPages, pageForPara } from './readerPaginate.js';
   import { turnDuration, turnStep } from './readerTurn.js';
-  import { clamp, clamp01, clampPos, isReadable, num, sibling } from './readerMath.js';
+  import { clamp, clamp01, clampPos, isReadable, sibling } from './readerMath.js';
   import { setTheme as persistTheme } from '../lib/theme.js';
   import {
     FONT_STACKS,
@@ -100,14 +101,12 @@
 
   // 跳转定位（章节 + 章内比例/页码 + 段落）
   let showJump = false;
-  let readMode = MODES.includes(localStorage.getItem('oread_read_mode'))
-    ? localStorage.getItem('oread_read_mode')
-    : 'scroll';
-  let brightness = clamp(num(localStorage.getItem('oread_brightness'), 100), 0, 100);
-  let zhMode = ['off', 's', 't'].includes(localStorage.getItem('oread_zh_mode'))
-    ? localStorage.getItem('oread_zh_mode')
-    : 'off';
-  let autoSpeed = clamp(num(localStorage.getItem('oread_auto_speed'), 3), 1, 10);
+  // 本机阅读偏好（模式/亮度/字形/速度/跨页）统一从 readerPrefs 读取。
+  const localPrefs = loadReaderPrefs();
+  let readMode = localPrefs.readMode;
+  let brightness = localPrefs.brightness;
+  let zhMode = localPrefs.zhMode;
+  let autoSpeed = localPrefs.autoSpeed;
   let autoOn = false;
 
   // 分页 / 仿真翻页：页模型是显式的 pages[]，不再用 CSS columns 的 scrollLeft
@@ -120,9 +119,7 @@
   let pageIndex = 0;
   let pages = [];
   // 宽屏跨页：auto 在 >=1080px 时自动双页，on 强制双页，off 始终单页。
-  let spreadMode = ['auto', 'on', 'off'].includes(localStorage.getItem('oread_spread'))
-    ? localStorage.getItem('oread_spread')
-    : 'auto';
+  let spreadMode = localPrefs.spread;
   let turn = null;
   // 每次翻页递增，让翻页层重新触发 CSS animation。
   let turnSeq = 0;
@@ -954,7 +951,7 @@
     auto.stop();
     cancelTurnQueue();
     readMode = m;
-    localStorage.setItem('oread_read_mode', m);
+    saveReaderPref('readMode', m);
     if (persist) queueSettingsSave();
     await tick();
     measureViewport();
@@ -1380,19 +1377,19 @@
     if (!['auto', 'on', 'off'].includes(m)) return;
     cancelTurnQueue();
     applyStyle(() => (spreadMode = m));
-    localStorage.setItem('oread_spread', m);
+    saveReaderPref('spread', m);
   }
   function setZh(m) {
     zhMode = m;
-    localStorage.setItem('oread_zh_mode', m);
+    saveReaderPref('zhMode', m);
   }
   function setBrightness(v) {
     brightness = clamp(Number(v), 0, 100);
-    localStorage.setItem('oread_brightness', String(brightness));
+    saveReaderPref('brightness', brightness);
   }
   function setAutoSpeed(v) {
     autoSpeed = clamp(Number(v), 1, 10);
-    localStorage.setItem('oread_auto_speed', String(autoSpeed));
+    saveReaderPref('autoSpeed', autoSpeed);
     if (autoOn && isPaged) auto.schedule();
   }
 

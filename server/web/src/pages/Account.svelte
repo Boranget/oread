@@ -14,6 +14,9 @@
     syncLayoutSettings,
     widthIdFromPx,
     widthPxFromId,
+    writeLocalFont,
+    writeLocalLayout,
+    writeLocalWidth,
   } from '../lib/readingPrefs.js';
 
   export let realRole = 'user';
@@ -169,7 +172,7 @@
     const px = widthPxFromId(id);
     settings = { ...settings, page_width: px };
     // 本机立即生效，同时保留离线兜底
-    localStorage.setItem('oread_read_width', id);
+    writeLocalWidth(id);
     saveLayoutField({ page_width: px }, '页宽');
   }
 
@@ -177,7 +180,7 @@
     if (fontServerValue(id) !== id) return;
     fontTouched = true;
     settings = { ...settings, font_family: fontServerValue(id) };
-    localStorage.setItem('oread_font_family', id);
+    writeLocalFont(id);
     saveLayoutField({ font_family: fontServerValue(id) }, '字体族');
   }
 
@@ -245,8 +248,7 @@
   function resetDefaults() {
     settings = { ...DEFAULTS };
     fontTouched = true;
-    localStorage.setItem('oread_read_width', 'normal');
-    localStorage.setItem('oread_font_family', 'serif');
+    writeLocalLayout('normal', 'serif');
     notice = '已恢复表单默认值，点击「保存设置」生效';
   }
 </script>

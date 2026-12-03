@@ -88,13 +88,25 @@ export function readLocalLayout() {
   };
 }
 
-export function writeLocalLayout(width, fontFamily) {
+export function writeLocalWidth(id) {
   try {
-    localStorage.setItem(WIDTH_KEY, width);
-    localStorage.setItem(FONT_KEY, fontFamily);
+    localStorage.setItem(WIDTH_KEY, id);
   } catch {
     /* 本地存储不可用时忽略 */
   }
+}
+
+export function writeLocalFont(id) {
+  try {
+    localStorage.setItem(FONT_KEY, id);
+  } catch {
+    /* 本地存储不可用时忽略 */
+  }
+}
+
+export function writeLocalLayout(width, fontFamily) {
+  writeLocalWidth(width);
+  writeLocalFont(fontFamily);
 }
 
 function userScope() {
