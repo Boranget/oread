@@ -25,3 +25,44 @@ export function closePanel(active, name) {
 export function anyPanelOpen(active) {
   return PANELS.includes(active);
 }
+
+// 控制栏自动隐藏：面板打开、自动滚动或仍有文本选区时保持可见。
+// 计时器由模块持有，组件只提供当前状态与「设可见」回调。
+export function createChromeAutoHide({
+  isPanelOpen = () => false,
+  isAutoOn = () => false,
+  isVisible = () => true,
+  setVisible = () => {},
+  hasSelection = () => false,
+  delay = 2200,
+  schedule = (fn, ms) => setTimeout(fn, ms),
+  cancel = (id) => clearTimeout(id),
+} = {}) {
+  let timer = null;
+
+  function clear() {
+    if (timer !== null) cancel(timer);
+    timer = null;
+  }
+
+  function scheduleHide() {
+    clear();
+    timer = schedule(() => {
+      timer = null;
+      if (!isVisible() || isPanelOpen() || isAutoOn()) return;
+      // 用户正在选中文字时不要收起控制栏，稍后再试。
+      if (hasSelection()) {
+        scheduleHide();
+        return;
+      }
+      setVisible(false);
+    }, delay);
+  }
+
+  function noteActivity() {
+    if (isVisible() && !isPanelOpen() && !isAutoOn()) scheduleHide();
+  }
+
+  return { schedule: scheduleHide, clear, noteActivity };
+}
+

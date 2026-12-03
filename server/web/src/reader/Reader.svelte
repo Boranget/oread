@@ -20,7 +20,7 @@
   import { createProgressTracker } from './readerProgress.js';
   import { createToastTimer, resolveStartChapter } from './readerSession.js';
   import { loadReaderPrefs, saveReaderPref } from './readerPrefs.js';
-  import { togglePanel as nextPanel, closePanel } from './readerChrome.js';
+  import { togglePanel as nextPanel, closePanel, createChromeAutoHide } from './readerChrome.js';
   import { createGestures } from './readerGestures.js';
   import { packPages, pageForPara } from './readerPaginate.js';
   import { turnDuration, turnStep } from './readerTurn.js';
@@ -90,8 +90,6 @@
   const toastCtl = createToastTimer({ set: (m) => (toast = m), duration: 2200 });
   // 沉浸阅读：控制栏在无操作后自动隐藏，鼠标移到顶部/底部或点击中间区域再唤出。
   // 停留时间刻意短一些，点完按钮后尽快回到正文。
-  const CHROME_HIDE_MS = 2200;
-  let chromeTimer = null;
 
   // 排版偏好：初始来自后端 user_settings，宽度/亮度/字形/速度仅存本机
   let font = 18;
@@ -233,28 +231,24 @@
 
   // 面板/弹窗打开、自动滚动时保持控制栏；其余时间按阅读节奏自动隐藏。
   $: panelsOpen = panel !== '' || showExport || showEditor;
-  $: if (panelsOpen || !controlsVisible || autoOn) {
-    clearTimeout(chromeTimer);
-    chromeTimer = null;
-  } else {
-    scheduleChromeHide();
-  }
 
-  function scheduleChromeHide() {
-    clearTimeout(chromeTimer);
-    chromeTimer = setTimeout(() => {
-      chromeTimer = null;
-      if (!controlsVisible || panelsOpen || autoOn) return;
-      if (window.getSelection && String(window.getSelection()).trim()) {
-        scheduleChromeHide();
-        return;
-      }
-      void setControlsVisible(false);
-    }, CHROME_HIDE_MS);
+  const chromeAuto = createChromeAutoHide({
+    isPanelOpen: () => panelsOpen,
+    isAutoOn: () => autoOn,
+    isVisible: () => controlsVisible,
+    setVisible: (v) => (controlsVisible = v),
+    hasSelection: () =>
+      !!(window.getSelection && String(window.getSelection()).trim()),
+  });
+
+  $: if (panelsOpen || !controlsVisible || autoOn) {
+    chromeAuto.clear();
+  } else {
+    chromeAuto.schedule();
   }
 
   function noteChromeActivity() {
-    if (controlsVisible && !panelsOpen && !autoOn) scheduleChromeHide();
+    chromeAuto.noteActivity();
   }
 
   function onChromePointer(e) {
@@ -300,7 +294,7 @@
     clearTimeout(paginateTimer);
     clearTimeout(resizeTimer);
     toastCtl.clear();
-    clearTimeout(chromeTimer);
+    chromeAuto.clear();
     clearInterval(statsTimer);
     stats.flush(true);
     auto.dispose();
