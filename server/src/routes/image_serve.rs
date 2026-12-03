@@ -1,6 +1,13 @@
 //! 图片代理的 serve 部分（move-only 从 image.rs 拆出）。
 
-use super::*;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use serde_json::json;
+
+use super::{EinkConfig, EINK_ADAPTIVE_ART_Q, EINK_ADAPTIVE_TEXT_Q, EINK_JPEG_ENCODER_TAG};
 
 pub(super) fn error_body(status: StatusCode, code: &str, message: &str) -> Response {
     (

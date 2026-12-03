@@ -1,6 +1,9 @@
 //! 图片代理的 config 部分（move-only 从 image.rs 拆出）。
 
-use super::*;
+use std::time::Duration;
+
+use crate::entities::BookSource;
+use crate::req;
 
 /// 单张图片回源上限（字节）；流式读取按块累计，实际判定用 `CACHE_ITEM_MAX`，本常量仅单测引用。
 #[allow(dead_code)]
