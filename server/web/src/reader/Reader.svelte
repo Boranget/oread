@@ -11,9 +11,9 @@
   import ReaderSettings from './ReaderSettings.svelte';
   import ReaderToc from './ReaderToc.svelte';
   import ReaderToolbar from './ReaderToolbar.svelte';
-  import { convertZh } from '../lib/zhconvert.js';
   import { isEmptyChapter, isVolumeTitle } from './readerContent.js';
-  import { blocksToParas, htmlToParas, plainChars } from './readerHtml.js';
+  import { plainChars } from './readerHtml.js';
+  import { buildBlocks, parasFor, titleFor } from './readerContentModel.js';
   import { createImageLoader } from './readerImages.js';
   import { createReadingStats } from './readerStats.js';
   import { createAutoScroll } from './readerAuto.js';
@@ -403,67 +403,6 @@
   // 正文语义块 → 阅读器段落。分页、滚动、跳转、搜索都共用这一份转换结果。
   // mode/list 显式传入：Svelte 只跟踪语句里直接出现的变量，闭包里的
   // zhMode/chapters 不会触发重算，繁简切换就会停在旧文本上。
-  function parasFor(data, pos, mode, list) {
-    if (!data) return [];
-    const base = data.url || (list[pos] && list[pos].url) || '';
-    const raw = Array.isArray(data.blocks)
-      ? blocksToParas(data.blocks, base)
-      : data.content
-        ? htmlToParas(data.content, base)
-        : [];
-    return raw.map((p) => {
-      if (p.type === 'text' || p.type === 'heading' || p.type === 'li') {
-        return { ...p, text: convertZh(p.text, mode) };
-      }
-      if (p.type === 'table') {
-        return {
-          ...p,
-          caption: p.caption ? convertZh(p.caption, mode) : '',
-          rows: p.rows.map((row) => ({
-            ...row,
-            cells: row.cells.map((cell) => ({ ...cell, text: convertZh(cell.text, mode) })),
-          })),
-        };
-      }
-      if (p.type === 'math') {
-        return { ...p, text: convertZh(p.text || '', mode) };
-      }
-      return p;
-    });
-  }
-
-  function titleFor(data, pos, mode, meta, list) {
-    return convertZh(
-      (data && data.title) ||
-        (list[pos] && list[pos].title) ||
-        (meta && meta.name) ||
-        book.name ||
-        '',
-      mode
-    );
-  }
-
-  // 每章开头固定插入元信息与章节标题；它们也参与分页，但 paraIndex=-1，
-  // 不会被书签/搜索/跳转误认成正文段落。
-  function buildBlocks(data, pos, paras, meta, mode, chapterList) {
-    if (!data) return [];
-    const out = [
-      {
-        type: 'meta',
-        paraIndex: -1,
-        author: (meta && meta.author) || '',
-        origin: (meta && meta.origin_name) || '',
-        chapter: pos + 1,
-        total: chapterList.length,
-        stale: !!data.stale,
-      },
-    ];
-    const title = titleFor(data, pos, mode, meta, chapterList);
-    if (title) out.push({ type: 'title', paraIndex: -1, text: title });
-    for (let i = 0; i < paras.length; i += 1) out.push({ ...paras[i], paraIndex: i });
-    return out;
-  }
-
   $: paras = current ? parasFor(current, currentPos, zhMode, chapters) : [];
   $: imageParas = paras.filter((p) => p.type === 'image');
   $: if (current && imageParas.length) imageLoader.queue(imageParas, current.url);
@@ -477,7 +416,7 @@
     (spreadMode === 'on' || (spreadMode === 'auto' && winW >= 1080));
   $: effFont = font;
   $: effLine = lineHeight;
-  $: displayTitle = titleFor(current, currentPos, zhMode, info, chapters);
+  $: displayTitle = titleFor(current, currentPos, zhMode, info, chapters, book.name);
   // 空正文不再渲染成“只有标题的空白页”：给出明确原因与可操作入口（重试/下一章/目录）。
   $: chapterEmpty =
     !!current && !contentError && !contentLoading && paras.length === 0 && isEmptyChapter(current);
@@ -502,7 +441,7 @@
       );
   $: probeWidth = Math.max(1, pageW - 36);
   $: pageCount = isPaged ? Math.max(1, Math.ceil(pages.length / pagesPerView)) : 1;
-  $: pageBlocks = buildBlocks(current, currentPos, paras, info, zhMode, chapters);
+  $: pageBlocks = buildBlocks(current, currentPos, paras, info, zhMode, chapters, book.name);
   // 滚动模式没有分页：整章就是一页连续流。图片尺寸/繁简切换后要同步刷新，
   // 否则 pages[0] 会停留在旧文本上。加载中/加载失败时保持空页，让加载态和
   // 错误态优先显示，而不是只渲染一个章节标题。
@@ -511,7 +450,7 @@
   }
   $: pendingParas = pendingData ? parasFor(pendingData, pendingPos, zhMode, chapters) : [];
   $: pendingBlocks = pendingData
-    ? buildBlocks(pendingData, pendingPos, pendingParas, info, zhMode, chapters)
+    ? buildBlocks(pendingData, pendingPos, pendingParas, info, zhMode, chapters, book.name)
     : [];
   $: layoutSig = `${viewW}|${viewH}|${effFont}|${effLine}|${fontFamily}|${effSpread}|${zhMode}|${width}|${readMode}|${chapters.length}|${info?.name || ''}|${info?.author || ''}|${info?.origin_name || ''}`;
   $: imgSig = Object.values($imgState)
