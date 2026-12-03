@@ -97,6 +97,8 @@ impl SearchScope {
     }
 }
 
+// 进程级单例：`main` 启动时 `init` 一次，之后所有请求共享同一份预算与并发槽。
+// 同一进程内无法用不同预算跑两套实例；测试/基准若要隔离，需要改成按实例注入。
 pub(super) static CONF: OnceCell<HttpConf> = OnceCell::new();
 pub(super) static CLIENT: OnceCell<Client> = OnceCell::new();
 pub(super) static SEM: OnceCell<Arc<Semaphore>> = OnceCell::new();
@@ -110,6 +112,7 @@ pub(super) static SEARCH_COMIC: OnceCell<Arc<Semaphore>> = OnceCell::new();
 pub(super) static SEARCH_COMIC_ALL: OnceCell<Arc<Semaphore>> = OnceCell::new();
 
 /// 由 main 在启动时调用一次；未初始化时使用默认预算（单测/工具函数场景）。
+/// 重复调用会被忽略（`OnceCell` 只接受第一次），这是刻意的进程单例约束。
 pub fn init(cfg: &Config) {
     let _ = CONF.set(HttpConf {
         concurrency: cfg.http_concurrency,
