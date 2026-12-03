@@ -34,6 +34,7 @@ pub mod source_health;
 pub mod source_ledger;
 pub mod source_quality;
 pub mod source_query_stats;
+pub mod source_store;
 pub mod state;
 pub mod web_book;
 

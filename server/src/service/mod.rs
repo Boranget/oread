@@ -5,4 +5,5 @@
 
 pub mod chapter;
 pub mod comic;
+pub mod ingest;
 pub mod toc;

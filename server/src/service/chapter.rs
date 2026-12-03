@@ -10,7 +10,7 @@ use sqlx::SqlitePool;
 use crate::entities::{BookChapter, BookContent, BookSource};
 use crate::error::AppResult;
 use crate::library_store::scope::BookScope;
-use crate::routes::books::save_text_prefer_dir;
+use crate::service::ingest::save_text_prefer_dir;
 use crate::state::AppState;
 use crate::web_book::{self, Fetcher};
 

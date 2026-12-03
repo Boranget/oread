@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::auth::{AuthUser, UserDb};
-use crate::entities::{Book, BookChapter, BookContent, SearchBook};
+use crate::entities::{Book, BookChapter, SearchBook};
 use crate::error::{AppError, AppResult};
 use crate::routes::replace;
 use crate::routes::sources::{load_source, load_sources};
@@ -201,8 +201,8 @@ pub(crate) use books_search_source::{
     is_searchable_source, order_by_health, resolve_search_sources, CuratedMissingFallback,
 };
 pub(crate) use books_store::{
-    book_name_of, content_is_empty, load_any_chapters, load_book_meta, load_cached_chapters,
-    save_book_meta, save_chapters, save_text_prefer_dir, sync_total_chapter_num,
+    book_name_of, load_any_chapters, load_book_meta, load_cached_chapters, save_book_meta,
+    save_chapters, sync_total_chapter_num,
 };
 
 /// 启动时把上次进程遗留的 running 搜索任务标为 interrupted。

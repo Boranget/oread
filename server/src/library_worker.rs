@@ -215,7 +215,7 @@ async fn wait_for_disk(state: &AppState, job_id: &str) -> bool {
 
 /// 执行一张采购单，返回最终状态（`done` / `partial` / `cancelled`）。
 async fn run_job(state: &AppState, job: &JobRow) -> anyhow::Result<&'static str> {
-    let source = crate::routes::sources::load_source(&state.shared, &job.source)
+    let source = crate::source_store::load_source(&state.shared, &job.source)
         .await
         .map_err(|e| anyhow::anyhow!("书源不可用：{e}"))?;
     // 入馆时可能只带了 source：把来源字段补进馆藏书目，列表与后续读取才有源可用。
@@ -492,11 +492,11 @@ async fn fetch_and_store(
     }
     c.origin = source.book_source_url.clone();
     c.chapter_index = chapter.index;
-    if crate::routes::books::content_is_empty(&c) {
+    if crate::service::ingest::content_is_empty(&c) {
         anyhow::bail!("正文为空");
     }
     // 目录优先：正文写进书目录成功后不再往 `library_content` 写同一份。
-    crate::routes::books::save_text_prefer_dir(&state.store(), &state.library, &c, Some(source))
+    crate::service::ingest::save_text_prefer_dir(&state.store(), &state.library, &c, Some(source))
         .await?;
     Ok(())
 }

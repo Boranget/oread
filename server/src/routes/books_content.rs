@@ -4,6 +4,7 @@ use super::*;
 
 use crate::library;
 use crate::library_store::read as store_read;
+use crate::service::ingest::{content_is_empty, decode_cached_images, save_text_prefer_dir};
 
 /// 正文：命中缓存（TTL 内）直接返回；否则抓取、落库、按总量上限淘汰最久未读的章节，
 /// 最后统一应用用户替换规则（标题/正文分别受 scope_title / scope_content 控制）。
@@ -241,20 +242,6 @@ fn blocks_json(html: &str) -> serde_json::Value {
         })
         .collect();
     json!(items)
-}
-
-/// 解析图片缓存 JSON；兼容旧的裸数组形态，缺失/损坏时返回空列表。
-pub(super) fn decode_cached_images(raw: Option<&str>) -> (Vec<crate::entities::BookImage>, bool) {
-    let Some(raw) = raw else {
-        return (Vec::new(), false);
-    };
-    if let Ok(v) = serde_json::from_str::<web_book::ChapterImages>(raw) {
-        return (v.images, v.truncated);
-    }
-    if let Ok(list) = serde_json::from_str::<Vec<crate::entities::BookImage>>(raw) {
-        return (list, false);
-    }
-    (Vec::new(), false)
 }
 
 // ---------------- 书内全文搜索（仅已缓存章节） ----------------
