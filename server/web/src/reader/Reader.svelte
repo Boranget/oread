@@ -537,12 +537,17 @@
     return Math.max(1, viewH - 36);
   }
 
+  // 页数的唯一来源：当前 pages + 跨页模式。任何测量先更新 pages，
+  // pageCount 只由上面的响应式语句派生，不再命令式覆盖。
+  function countForPages(list) {
+    return Math.max(1, Math.ceil(list.length / pagesPerView));
+  }
+
   // 重新测量当前章并生成 pages[]。滚动模式只生成一整页连续流。
   async function paginateNow() {
     const seq = ++paginateSeq;
     if (!isPaged) {
       pages = pageBlocks.length ? [{ fragments: pageBlocks }] : [];
-      pageCount = 1;
       return pages;
     }
     await tick();
@@ -552,8 +557,7 @@
     const packed = packPages({ metrics, pageHeight: pageContentHeight() });
     if (seq !== paginateSeq) return pages;
     pages = packed;
-    pageCount = Math.max(1, Math.ceil(packed.length / pagesPerView));
-    pageIndex = clamp(pageIndex, 0, pageCount - 1);
+    pageIndex = clamp(pageIndex, 0, countForPages(packed) - 1);
     return pages;
   }
 
@@ -574,18 +578,12 @@
           continue;
         }
         const packed = packPages({ metrics, pageHeight: pageContentHeight() });
-        return {
-          pages: packed,
-          pageCount: Math.max(1, Math.ceil(packed.length / pagesPerView)),
-        };
+        return { pages: packed };
       }
       // 图片持续变化：用最后一轮测量结果兜底，至少不会卡住翻页。
       const metrics = pendingProbe ? pendingProbe.measure() : [];
       const packed = packPages({ metrics, pageHeight: pageContentHeight() });
-      return {
-        pages: packed,
-        pageCount: Math.max(1, Math.ceil(packed.length / pagesPerView)),
-      };
+      return { pages: packed };
     } finally {
       pendingData = null;
       pendingPos = -1;
@@ -1039,7 +1037,6 @@
       const result = {
         data: cached.data,
         pages: reloaded.pages,
-        pageCount: reloaded.pageCount,
         imgSig,
       };
       chapterCache.set(key, result);
@@ -1060,7 +1057,7 @@
       );
       const loaded = await paginateData(data, pos);
       if (!loaded) return null;
-      const result = { data, pages: loaded.pages, pageCount: loaded.pageCount, imgSig };
+      const result = { data, pages: loaded.pages, imgSig };
       chapterCache.set(key, result);
       while (chapterCache.size > 3) {
         chapterCache.delete(chapterCache.keys().next().value);
@@ -1085,8 +1082,8 @@
       stats.addChapter(target.chapterIndex, plainChars(target.data && target.data.content));
     }
     pages = target.pages;
-    pageCount = target.pageCount;
-    pageIndex = clamp(target.pageIndex, 0, Math.max(0, target.pageCount - 1));
+    const count = countForPages(target.pages);
+    pageIndex = clamp(target.pageIndex, 0, Math.max(0, count - 1));
     await tick();
     if (scrollEl) {
       suppressScroll = true;
@@ -1095,7 +1092,7 @@
     if (isFade) await nextPaint();
     if (!id || (turn && turn.id === id)) turn = null;
     suppressScroll = false;
-    const ratio = pageCount > 1 ? pageIndex / (pageCount - 1) : 0;
+    const ratio = count > 1 ? pageIndex / (count - 1) : 0;
     progress.recordRatio(ratio);
     if (cross) progress.saveNow(ratio);
   }
@@ -1165,7 +1162,6 @@
             chapterIndex: currentPos,
             pageIndex: pageIndex + dir * want,
             pages,
-            pageCount,
             data: current,
           };
           consumed = dir * want;
@@ -1187,9 +1183,8 @@
           }
           target = {
             chapterIndex: pos,
-            pageIndex: dir > 0 ? 0 : Math.max(0, loaded.pageCount - 1),
+            pageIndex: dir > 0 ? 0 : Math.max(0, countForPages(loaded.pages) - 1),
             pages: loaded.pages,
-            pageCount: loaded.pageCount,
             data: loaded.data,
           };
           consumed = dir;
