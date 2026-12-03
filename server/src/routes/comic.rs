@@ -14,9 +14,8 @@ use serde_json::json;
 use sqlx::SqlitePool;
 
 use crate::auth::{AuthUser, UserDb};
-use crate::entities::{BookChapter, BookImage, BookSource};
+use crate::entities::{BookChapter, BookSource};
 use crate::error::{AppError, AppResult};
-use crate::library_store::{comic, Store};
 use crate::routes::books::load_book_meta;
 use crate::routes::image;
 use crate::routes::sources::load_source;
@@ -277,77 +276,14 @@ async fn comic_chapter_from_dir(
     chapter_url: Option<&str>,
     index: Option<i64>,
 ) -> AppResult<Option<serde_json::Value>> {
-    let opened = match s.store().open_comic(book_url).await {
-        Ok(Some(v)) => v,
-        Ok(None) => return Ok(None),
-        Err(err) => {
-            tracing::warn!(book_url, error = %err, "open comic dir failed; falling back");
-            return Ok(None);
-        }
-    };
-    let pos = match clean(chapter_url) {
-        Some(cu) => {
-            if cu.starts_with("volume:") {
-                return Err(AppError::BadRequest(
-                    "该条为分卷标题，请从目录选择章节".into(),
-                ));
-            }
-            let Some(pos) = opened.meta.chapters.iter().position(|c| {
-                c.url.as_deref().map(str::trim) == Some(cu)
-                    || crate::ebook_source::local_chapter_id(book_url, cu)
-                        .map(|id| id == c.id)
-                        .unwrap_or(false)
-            }) else {
-                return Ok(None);
-            };
-            pos
-        }
-        None => {
-            let idx = index.unwrap_or(1).max(1) - 1;
-            let Ok(idx) = usize::try_from(idx) else {
-                return Ok(None);
-            };
-            if idx >= opened.meta.chapters.len() {
-                return Ok(None);
-            }
-            idx
-        }
-    };
-    let chapter = &opened.meta.chapters[pos];
-    if chapter.is_volume {
-        return Err(AppError::BadRequest(
-            "该序号是分卷标题，请从目录选择章节".into(),
-        ));
-    }
-    // 本地页表为空 = 这一章还没缓存到目录：回源，而不是返回空图片列表。
-    if chapter.pages.is_empty() {
+    let Some(local) =
+        crate::service::comic::load_local_chapter(s, book_url, chapter_url, index).await?
+    else {
         return Ok(None);
-    }
-
-    let book_id = Store::book_id(book_url);
-    let mut images = Vec::with_capacity(chapter.pages.len());
-    for (i, page) in chapter.pages.iter().enumerate() {
-        let mut width = page.width.filter(|v| *v > 0);
-        let mut height = page.height.filter(|v| *v > 0);
-        // 边车缺尺寸时只读本地图片头补齐，切片预判与 KPW3 一屏一页都依赖它。
-        if width.is_none() || height.is_none() {
-            if let Some((w, h)) = comic::page_dims_async(opened.dir.join(&page.href)).await {
-                width = Some(w);
-                height = Some(h);
-            }
-        }
-        images.push(BookImage {
-            index: i as i64 + 1,
-            url: comic::local_image_url_v(&book_id, &page.href, opened.meta.revision),
-            width,
-            height,
-            bytes: page.bytes,
-            priority: Some(if i < 3 { "high" } else { "normal" }.into()),
-        });
-    }
-
+    };
     let slice_params = image::SliceParams::from_config(&s.cfg, None, None, None);
-    let images_out: Vec<serde_json::Value> = images
+    let images_out: Vec<serde_json::Value> = local
+        .images
         .iter()
         .map(|im| {
             let n = match (im.width, im.height) {
@@ -361,22 +297,18 @@ async fn comic_chapter_from_dir(
             v
         })
         .collect();
-    let chapter_ref = chapter
-        .url
-        .clone()
-        .unwrap_or_else(|| crate::ebook_source::local_chapter_url(book_url, &chapter.id));
     Ok(Some(json!({
         "book_url": book_url,
         "source": "",
         "source_name": "馆藏漫画",
         "source_type": 2,
-        "chapter_url": chapter_ref,
-        "chapter_title": chapter.title,
-        "chapter_index": pos + 1,
-        "chapter_count": opened.meta.chapters.len(),
+        "chapter_url": local.chapter_url,
+        "chapter_title": local.chapter_title,
+        "chapter_index": local.chapter_index,
+        "chapter_count": local.chapter_count,
         "content_type": "image",
         "images": images_out,
-        "count": images.len(),
+        "count": local.images.len(),
         "truncated": false,
         "cached": true,
         "local": true,

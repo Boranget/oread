@@ -158,30 +158,11 @@ pub(super) async fn load_comic_images(
     chapter: &BookChapter,
     book_url: &str,
 ) -> Result<Vec<BookImage>, String> {
-    // 目录即书：漫画目录命中后，图片地址全部指向本地文件。
-    if let Ok(Some(opened)) = s.store().open_comic(book_url).await {
-        if let Some(ch) = opened.chapter_by_ref(book_url, &chapter.url) {
-            if !ch.pages.is_empty() {
-                let book_id = crate::library_store::Store::book_id(book_url);
-                return Ok(ch
-                    .pages
-                    .iter()
-                    .enumerate()
-                    .map(|(i, page)| BookImage {
-                        index: i as i64 + 1,
-                        url: crate::library_store::comic::local_image_url_v(
-                            &book_id,
-                            &page.href,
-                            opened.meta.revision,
-                        ),
-                        width: page.width,
-                        height: page.height,
-                        bytes: page.bytes,
-                        priority: Some(if i < 3 { "high" } else { "normal" }.into()),
-                    })
-                    .collect());
-            }
-        }
+    // 目录即书：与 SPA 共用同一份「打开目录 -> 定位章节 -> 生成本地图片 URL」。
+    if let Ok(Some(local)) =
+        crate::service::comic::load_local_chapter(s, book_url, Some(&chapter.url), None).await
+    {
+        return Ok(local.images);
     }
     // 新馆藏只读本地：页表还没落盘时不再回源抓图。
     if crate::library::is_local_only(&s.library, book_url).await {

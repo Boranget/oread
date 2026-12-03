@@ -4,4 +4,5 @@
 //! 避免 SPA、`/k` 与后台 worker 各复制一份后逐渐漂移。
 
 pub mod chapter;
+pub mod comic;
 pub mod toc;
