@@ -25,7 +25,7 @@ use crate::error::{AppError, AppResult};
 use crate::image_fetch;
 use crate::library::{self, LibraryBook};
 use crate::library_store::index::{self, IndexRow, Sort};
-use crate::library_store::{comic as store_comic, meta, Store};
+use crate::library_store::{comic as store_comic, import, meta, Store};
 use crate::routes::AppState;
 
 pub fn routes() -> Router<AppState> {
@@ -36,6 +36,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/library/comic/estimate", post(comic_estimate))
         .route("/api/library/status", post(book_statuses))
         .route("/api/library/collect", post(collect))
+        .route("/api/library/collect/check", post(check_collect))
         .route("/api/library/release", post(release))
         .route("/api/library/delete", post(delete))
         .route("/api/library/temp/clean", post(clean_temp))
@@ -632,6 +633,9 @@ pub struct BookReq {
     pub book_source_type: Option<i64>,
     #[serde(default)]
     pub kind: Option<String>,
+    /// 已确认「同名同作者仍要入馆」时置 true，跳过重复提示。
+    #[serde(default)]
+    pub allow_duplicate: bool,
 }
 
 /// 体积预检结果缓存：30 分钟，键含 uid（登录态书源预检用的凭证按账号不同）。
@@ -923,6 +927,84 @@ async fn book_statuses(
     Ok(Json(json!({ "ok": true, "items": items })))
 }
 
+/// 搜索结果/馆藏行里取书名作者；搜索入馆通常两者都有，缺省时再查库。
+async fn resolve_title_author(
+    s: &AppState,
+    book_url: &str,
+    name: Option<&str>,
+    author: Option<&str>,
+) -> (Option<String>, Option<String>) {
+    let name = name
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(str::to_string);
+    let author = author
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(str::to_string);
+    if name.is_some() {
+        return (name, author);
+    }
+    let row: Option<(Option<String>, Option<String>)> =
+        sqlx::query_as("SELECT name, author FROM library_books WHERE book_url = ?1")
+            .bind(book_url)
+            .fetch_optional(&s.library)
+            .await
+            .ok()
+            .flatten();
+    match row {
+        Some((n, a)) => {
+            let n = n.map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+            let a = author.or_else(|| a.map(|v| v.trim().to_string()).filter(|v| !v.is_empty()));
+            (n, a)
+        }
+        None => (None, author),
+    }
+}
+
+async fn duplicate_hits(
+    s: &AppState,
+    book_url: &str,
+    name: Option<&str>,
+    author: Option<&str>,
+) -> Vec<import::DuplicateHit> {
+    let (name, author) = resolve_title_author(s, book_url, name, author).await;
+    let Some(name) = name else {
+        return Vec::new();
+    };
+    import::find_title_author_duplicates(
+        &s.store(),
+        &s.library,
+        &name,
+        author.as_deref(),
+        Some(book_url),
+    )
+    .await
+}
+
+#[derive(Deserialize)]
+struct CollectCheckReq {
+    #[serde(alias = "book_id")]
+    book_url: String,
+    name: Option<String>,
+    author: Option<String>,
+}
+
+/// 入馆前查重：只返回候选，不产生任何写入。
+async fn check_collect(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Json(q): Json<CollectCheckReq>,
+) -> AppResult<Json<serde_json::Value>> {
+    ensure_admin(&u)?;
+    let book_url = q.book_url.trim();
+    if book_url.is_empty() {
+        return Err(AppError::BadRequest("book_url 不能为空".into()));
+    }
+    let duplicates = duplicate_hits(&s, book_url, q.name.as_deref(), q.author.as_deref()).await;
+    Ok(Json(json!({ "ok": true, "duplicates": duplicates })))
+}
+
 /// 入馆：置为永久保存，并排一张后台整本下载任务。仅管理员。
 async fn collect(
     State(s): State<AppState>,
@@ -933,6 +1015,21 @@ async fn collect(
     let book_url = q.book_url.trim().to_string();
     if book_url.is_empty() {
         return Err(AppError::BadRequest("book_url 不能为空".into()));
+    }
+    if !q.allow_duplicate {
+        let duplicates =
+            duplicate_hits(&s, &book_url, q.name.as_deref(), q.author.as_deref()).await;
+        if !duplicates.is_empty() {
+            let names = duplicates
+                .iter()
+                .take(3)
+                .filter_map(|hit| hit.name.clone().or_else(|| Some(hit.book_url.clone())))
+                .collect::<Vec<_>>()
+                .join("、");
+            return Err(AppError::Conflict(format!(
+                "疑似已入馆：{names}。如仍要入馆，请在确认后带 allow_duplicate=true 重试"
+            )));
+        }
     }
     let created = library::collect(&s.library, &book_url).await?;
     // 在线搜索直接入馆时，书目行还是空的；先把搜索结果里的元数据落成书目录骨架，
@@ -948,6 +1045,19 @@ async fn collect(
         is_comic,
     )
     .await?;
+    // 记下书源封面地址：后台任务据此下载并在成功后清掉；失败时保留以便重试。
+    if let Some(cover) = q
+        .cover_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let _ = sqlx::query("UPDATE library_books SET cover_url = ?2 WHERE book_url = ?1")
+            .bind(&book_url)
+            .bind(cover)
+            .execute(&s.library)
+            .await;
+    }
     // 目录即书：整目录搬进 collection/。搬不动（Windows 占用等）就留标记，
     // 后台维护循环重试；DB 已是 collection，读路径不受影响。
     if let Err(e) = s.store().promote(&book_url).await {

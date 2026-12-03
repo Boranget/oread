@@ -155,19 +155,45 @@
     if (!isAdmin || !r || collectingUrl) return;
     if (!r.book_url) return;
     const name = r.name || r.book_url;
-    if (
-      !(await confirmDialog({
-        title: '入馆',
-        message: `将《${name}》加入馆藏，并排队下载整本？`,
-        confirmText: '入馆',
-      }))
-    ) {
-      return;
-    }
     collectingUrl = r.book_url;
     error = '';
     notice = '';
     try {
+      // 先查「同名同作者」：命中不硬拦，只让管理员确认是否多挂一个来源。
+      // 查重失败不阻塞入馆，服务端 collect 仍有兜底校验。
+      let duplicates = [];
+      try {
+        const check = await api.libraryCollectCheck(r.book_url, {
+          name: r.name,
+          author: r.author,
+        });
+        duplicates = (check && check.duplicates) || [];
+      } catch {
+        // ignore
+      }
+      let allowDuplicate = false;
+      if (duplicates.length) {
+        const ok = await confirmDialog({
+          title: '疑似已入馆',
+          message: `馆藏里已经有《${name}》的同名同作者版本。仍然入馆会多保留一个来源。`,
+          details: duplicates.map((item) => ({
+            label: item.name || item.book_url,
+            meta: `${item.author || '未知作者'} · ${item.tier === 'temp' ? '临时缓存' : '馆藏'}`,
+          })),
+          confirmText: '仍然入馆',
+          cancelText: '取消',
+        });
+        if (!ok) return;
+        allowDuplicate = true;
+      } else if (
+        !(await confirmDialog({
+          title: '入馆',
+          message: `将《${name}》加入馆藏，并排队下载整本？`,
+          confirmText: '入馆',
+        }))
+      ) {
+        return;
+      }
       const res = await api.libraryCollect(r.book_url, r.origin || '', {
         name: r.name,
         author: r.author,
@@ -176,6 +202,7 @@
         bookSourceType:
           r.type === 'image' || r.kind === 'comic' ? 2 : undefined,
         kind: r.kind || (r.type === 'image' ? 'comic' : undefined),
+        allowDuplicate,
       });
       collectedIds = new Set([...collectedIds, r.book_url]);
       notice = res && res.queued

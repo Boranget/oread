@@ -23,6 +23,7 @@ function open(options) {
         confirmText: options.confirmText || (options.kind === 'alert' ? '知道了' : '确定'),
         cancelText: options.cancelText || '取消',
         danger: !!options.danger,
+        details: Array.isArray(options.details) ? options.details : [],
         resolve,
       };
     });

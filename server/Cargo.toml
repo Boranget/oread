@@ -40,6 +40,7 @@ sxd-document = "0.3"        # sxd-xpath 的 XML 文档模型
 reqwest = { version = "0.12", default-features = false, features = ["json", "cookies", "gzip", "rustls-tls", "stream"] }
 boa_engine = "0.19"         # JS 引擎（Rhino 等价，纯 Rust 便于交叉编译）
 regex = "1"
+unicode-normalization = "0.1"  # 书名/作者查重：全角/兼容字符归一化
 url = "2"
 percent-encoding = "2"      # OPF href ↔ 文件路径（%20 等百分号编码）
 encoding_rs = "0.8"         # 响应体解码：UTF-8 / GBK / GB18030 / Big5

@@ -25,6 +25,7 @@ use regex::Regex;
 use scraper::{Html, Selector};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use unicode_normalization::UnicodeNormalization;
 
 use super::{files, index, opf, usage, Store, CONTAINER_XML, STYLE_CSS};
 use crate::library;
@@ -1235,6 +1236,9 @@ pub struct DuplicateHit {
     pub book_url: String,
     pub name: Option<String>,
     pub author: Option<String>,
+    /// 命中书当前的层：`collection` / `temp`。本地导入查重时不填。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tier: Option<String>,
 }
 
 /// 从书目录补齐一条查重命中记录。
@@ -1248,7 +1252,145 @@ async fn dup_hit(store: &Store, kind: &'static str, book_url: String) -> Duplica
             .and_then(|f| f.real_title())
             .map(str::to_string),
         author: file.and_then(|f| f.author),
+        tier: None,
     }
+}
+
+/// 书名/作者归一化：NFKC、大小写、空白与常见标点。
+///
+/// 只用于「疑似重复」提示，不参与任何主键/索引；误判的代价是多一次确认。
+fn normalize_common(raw: &str) -> String {
+    raw.nfkc()
+        .flat_map(char::to_lowercase)
+        .filter(|c| {
+            !c.is_whitespace()
+                && !matches!(
+                    c,
+                    '《' | '》'
+                        | '〈'
+                        | '〉'
+                        | '「'
+                        | '」'
+                        | '『'
+                        | '』'
+                        | '“'
+                        | '”'
+                        | '‘'
+                        | '’'
+                        | '（'
+                        | '）'
+                        | '('
+                        | ')'
+                        | '【'
+                        | '】'
+                        | '['
+                        | ']'
+                        | '：'
+                        | ':'
+                        | '·'
+                        | '・'
+                        | '-'
+                        | '_'
+                        | '—'
+                        | '–'
+                        | '、'
+                        | ','
+                        | '，'
+                        | '.'
+                        | '。'
+                        | '!'
+                        | '！'
+                        | '?'
+                        | '？'
+                        | '/'
+                        | '\\'
+                        | '|'
+                        | '~'
+                        | '～'
+                )
+        })
+        .collect()
+}
+
+/// 书名归一化（去空白、标点、全角兼容字符）。
+pub fn normalize_title(raw: &str) -> String {
+    normalize_common(raw)
+}
+
+/// 作者归一化：在通用规则上再去掉「著 / 编著 / 主编 / 译」等后缀。
+pub fn normalize_author(raw: &str) -> String {
+    let mut out = normalize_common(raw);
+    // 长后缀优先，避免「编著」被「著」先截断。
+    for suffix in ["作者", "编著", "主编", "翻译", "译者", "著", "编", "译"] {
+        if let Some(stripped) = out.strip_suffix(suffix) {
+            out = stripped.to_string();
+            break;
+        }
+    }
+    out
+}
+
+async fn book_tier(pool: &sqlx::SqlitePool, book_url: &str) -> Option<String> {
+    sqlx::query_scalar::<_, String>("SELECT tier FROM library_books WHERE book_url = ?1")
+        .bind(book_url)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten()
+}
+
+/// 按归一化书名 + 作者扫派生索引，返回疑似已有的书。
+async fn title_author_hits(
+    store: &Store,
+    pool: &sqlx::SqlitePool,
+    title: &str,
+    author: Option<&str>,
+    exclude_book_url: Option<&str>,
+) -> Vec<DuplicateHit> {
+    let title = normalize_title(title);
+    if title.is_empty() {
+        return Vec::new();
+    }
+    let author = normalize_author(author.unwrap_or(""));
+    let Ok(index) = index::shared(store.root()).await else {
+        return Vec::new();
+    };
+    let Ok(rows) = index.rows().await else {
+        return Vec::new();
+    };
+    let mut out: Vec<DuplicateHit> = Vec::new();
+    for row in rows {
+        if exclude_book_url == Some(row.book_url.as_str()) {
+            continue;
+        }
+        if normalize_title(&row.title) != title {
+            continue;
+        }
+        if normalize_author(row.author.as_deref().unwrap_or("")) != author {
+            continue;
+        }
+        if out.iter().any(|hit| hit.book_url == row.book_url) {
+            continue;
+        }
+        let mut hit = dup_hit(store, "title_author", row.book_url.clone()).await;
+        hit.tier = book_tier(pool, &row.book_url).await;
+        out.push(hit);
+        if out.len() >= 10 {
+            break;
+        }
+    }
+    out
+}
+
+/// 在线入馆查重：只按「书名 + 作者」比较，返回疑似已在馆/临时层的书。
+pub async fn find_title_author_duplicates(
+    store: &Store,
+    pool: &sqlx::SqlitePool,
+    title: &str,
+    author: Option<&str>,
+    exclude_book_url: Option<&str>,
+) -> Vec<DuplicateHit> {
+    title_author_hits(store, pool, title, author, exclude_book_url).await
 }
 
 /// 三层查重：文件 SHA-256 → 正文指纹 → 书名 + 作者。
@@ -1283,26 +1425,9 @@ pub async fn find_duplicates(
             }
         }
     }
-    let title = info.title.trim().to_lowercase();
-    if !title.is_empty() {
-        let author = info
-            .author
-            .as_deref()
-            .map(|a| a.trim().to_lowercase())
-            .unwrap_or_default();
-        if let Ok(index) = index::shared(store.root()).await {
-            if let Ok(rows) = index.rows().await {
-                for row in rows {
-                    let row_title = row.title.trim().to_lowercase();
-                    let row_author = row.author.as_deref().unwrap_or("").trim().to_lowercase();
-                    if row_title == title && row_author == author {
-                        if !out.iter().any(|h| h.book_url == row.book_url) {
-                            out.push(dup_hit(store, "title_author", row.book_url).await);
-                        }
-                        break;
-                    }
-                }
-            }
+    for hit in title_author_hits(store, pool, &info.title, info.author.as_deref(), None).await {
+        if !out.iter().any(|h| h.book_url == hit.book_url) {
+            out.push(hit);
         }
     }
     Ok(out)
@@ -1487,14 +1612,15 @@ async fn upsert_library_book(
 
     sqlx::query(
         "INSERT INTO library_books (
-            book_url, book_source_type, total_chapter_num, tier,
+            book_url, book_source_type, total_chapter_num, tier, local_only,
             collected_at, last_accessed_at, checked_at, file_sha256, content_fingerprint,
             import_filename, origin_name
-         ) VALUES (?1,1,?2,'collection',?3,?3,?3,?4,?5,?6,?7)
+         ) VALUES (?1,1,?2,'collection',1,?3,?3,?3,?4,?5,?6,?7)
          ON CONFLICT(book_url) DO UPDATE SET
             book_source_type = excluded.book_source_type,
             total_chapter_num = excluded.total_chapter_num,
             tier = 'collection',
+            local_only = 1,
             collected_at = COALESCE(library_books.collected_at, excluded.collected_at),
             last_accessed_at = excluded.last_accessed_at,
             checked_at = excluded.checked_at,
@@ -1522,6 +1648,16 @@ async fn upsert_library_book(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn normalizes_title_and_author_for_dedup() {
+        assert_eq!(normalize_title(" 《十日终焉》 "), "十日终焉");
+        assert_eq!(normalize_title("ｔｅｎ　ｄａｙｓ"), "tendays");
+        assert_eq!(normalize_author("风千雪 著"), "风千雪");
+        assert_eq!(normalize_author("风千雪（编著）"), "风千雪");
+        assert_eq!(normalize_author("风千雪, 某某"), "风千雪某某");
+        assert_eq!(normalize_title("A-B_C"), "abc");
+    }
 
     #[test]
     fn sanitizer_removes_active_content() {

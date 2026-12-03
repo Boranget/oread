@@ -67,6 +67,7 @@
     if (isLocal(b)) return isComic(b) ? '本地 CBZ' : '本地 EPUB';
     if (b.origin_name) return b.origin_name;
     if (b.origin) return '在线书源';
+    if (b.tier === 'collection') return '本地';
     return '未知来源';
   }
 
@@ -170,9 +171,35 @@
         estimatingUrl = '';
       }
     }
+    let allowDuplicate = false;
+    try {
+      const check = await api.libraryCollectCheck(b.book_url, {
+        name: b.name,
+        author: b.author,
+      });
+      const duplicates = (check && check.duplicates) || [];
+      if (duplicates.length) {
+        const ok = await confirmDialog({
+          title: '疑似已入馆',
+          message: `馆藏里已经有《${b.name || b.book_url}》的同名同作者版本。仍然入馆会多保留一个来源。`,
+          details: duplicates.map((item) => ({
+            label: item.name || item.book_url,
+            meta: `${item.author || '未知作者'} · ${item.tier === 'temp' ? '临时缓存' : '馆藏'}`,
+          })),
+          confirmText: '仍然入馆',
+          cancelText: '取消',
+        });
+        if (!ok) return;
+        allowDuplicate = true;
+      }
+    } catch {
+      // 查重是提示性能力：失败不阻塞入馆，服务端 collect 仍有兜底校验。
+    }
     busyUrl = b.book_url;
     try {
-      const res = await api.libraryCollect(b.book_url, b.origin || '');
+      const res = await api.libraryCollect(b.book_url, b.origin || '', {
+        allowDuplicate,
+      });
       notice = res.queued
         ? '已入馆，后台整本下载已排队'
         : '已入馆；这本书缺少书源记录，未能排队下载，可在书架打开一次后再入馆';

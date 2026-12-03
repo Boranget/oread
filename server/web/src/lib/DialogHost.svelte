@@ -39,6 +39,16 @@
       {#if current.message}
         <p class="dl-msg">{current.message}</p>
       {/if}
+      {#if current.details.length}
+        <ul class="dl-list">
+          {#each current.details as item}
+            <li>
+              <b>{item.label}</b>
+              {#if item.meta}<span class="muted">{item.meta}</span>{/if}
+            </li>
+          {/each}
+        </ul>
+      {/if}
       <div class="dl-actions">
         {#if current.kind !== 'alert'}
           <button class="ghost" on:click={() => settleDialog(current.id, false)}>
@@ -67,6 +77,17 @@
     color: var(--fg);
     overflow-wrap: anywhere;
   }
+  .dl-list {
+    margin: 12px 0 0;
+    padding: 10px 12px 10px 28px;
+    max-height: 220px;
+    overflow: auto;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    line-height: 1.6;
+  }
+  .dl-list li { overflow-wrap: anywhere; }
+  .dl-list .muted { margin-left: 6px; }
   .dl-actions {
     display: flex;
     justify-content: flex-end;
