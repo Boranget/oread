@@ -7,56 +7,113 @@
 
   const dispatch = createEventDispatcher();
 
-  export let tocLoading = true;
-  export let tocError = '';
-  export let current = null;
-  export let currentPos = -1;
-  export let chapters = [];
-  export let info = null;
-  export let isPaged = false;
-  export let isFade = false;
-  export let pages = [];
-  export let pageIndex = 0;
-  export let pageCount = 1;
-  export let viewW = 0;
-  export let viewH = 0;
-  export let pageW = 0;
-  export let pagesPerView = 1;
-  export let spread = false;
-  export let fontSize = 18;
-  export let lineHeight = 1.75;
-  export let fontStack = 'serif';
-  export let turn = null;
-  export let contentLoading = false;
-  export let contentError = '';
-  export let chapterEmpty = false;
-  export let emptyTitle = '';
-  export let emptyHint = '';
-  export let imgState = {};
-  export let nextPos = -1;
-  export let controlsVisible = true;
-  export let dimOpacity = 0;
-  export let autoOn = false;
-  export let autoSpeed = 3;
-  export let toast = '';
-
+  // 会话（数据 + 加载动作）与视图（排版 + 交互动作）两组 prop，
+  // 避免 49 个平铺字段继续膨胀；scrollEl 仍需双向绑定，单独保留。
+  export let session = {};
+  export let view = {};
   export let scrollEl = null;
-  export let onScroll = () => {};
-  export let onReaderClick = () => {};
-  export let onTouchStart = () => {};
-  export let onTouchEnd = () => {};
-  export let onTouchCancel = () => {};
-  export let onWheel = () => {};
-  export let loadAll = () => {};
-  export let retryChapter = () => {};
-  export let openChapter = () => {};
-  export let currentRatio = () => 0;
-  export let retryImage = () => {};
-  export let onImgError = () => {};
-  export let toggleToc = () => {};
-  export let stopAuto = () => {};
-  export let prevPage = () => {};
-  export let nextPage = () => {};
+
+  let tocLoading,
+    tocError,
+    current,
+    currentPos,
+    chapters,
+    info,
+    contentLoading,
+    contentError,
+    chapterEmpty,
+    emptyTitle,
+    emptyHint,
+    nextPos,
+    currentRatio,
+    loadAll,
+    retryChapter,
+    openChapter,
+    isPaged,
+    isFade,
+    pages,
+    pageIndex,
+    pageCount,
+    viewW,
+    viewH,
+    pageW,
+    pagesPerView,
+    spread,
+    fontSize,
+    lineHeight,
+    fontStack,
+    turn,
+    imgState,
+    controlsVisible,
+    dimOpacity,
+    autoOn,
+    autoSpeed,
+    toast,
+    onScroll,
+    onReaderClick,
+    onTouchStart,
+    onTouchEnd,
+    onTouchCancel,
+    onWheel,
+    retryImage,
+    onImgError,
+    toggleToc,
+    stopAuto,
+    prevPage,
+    nextPage;
+
+  $: ({
+    tocLoading = true,
+    tocError = '',
+    current = null,
+    currentPos = -1,
+    chapters = [],
+    info = null,
+    contentLoading = false,
+    contentError = '',
+    chapterEmpty = false,
+    emptyTitle = '',
+    emptyHint = '',
+    nextPos = -1,
+    currentRatio = () => 0,
+    loadAll = () => {},
+    retryChapter = () => {},
+    openChapter = () => {},
+  } = session);
+  $: ({
+    isPaged = false,
+    isFade = false,
+    pages = [],
+    pageIndex = 0,
+    pageCount = 1,
+    viewW = 0,
+    viewH = 0,
+    pageW = 0,
+    pagesPerView = 1,
+    spread = false,
+    fontSize = 18,
+    lineHeight = 1.75,
+    fontStack = 'serif',
+    turn = null,
+    imgState = {},
+    controlsVisible = true,
+    dimOpacity = 0,
+    autoOn = false,
+    autoSpeed = 3,
+    toast = '',
+    onScroll = () => {},
+    onReaderClick = () => {},
+    onTouchStart = () => {},
+    onTouchEnd = () => {},
+    onTouchCancel = () => {},
+    onWheel = () => {},
+    retryImage = () => {},
+    onImgError = () => {},
+    toggleToc = () => {},
+    stopAuto = () => {},
+    prevPage = () => {},
+    nextPage = () => {},
+  } = view);
 
   // 慢链路提示：加载超过 8s 仍未完成时明确告诉用户“还在等”。
   let slow = false;

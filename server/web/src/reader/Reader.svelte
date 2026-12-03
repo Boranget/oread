@@ -1459,55 +1459,59 @@
   />
 
   <ReaderContent
-    {tocLoading}
-    {tocError}
-    {current}
-    {currentPos}
-    {chapters}
-    {info}
-    {isPaged}
-    {isFade}
-    {pages}
-    {pageIndex}
-    {pageCount}
-    {viewW}
-    {viewH}
-    {pageW}
-    {pagesPerView}
-    fontSize={effFont}
-    lineHeight={effLine}
-    fontStack={FONT_STACKS[fontFamily]}
-    spread={effSpread}
-    {turn}
-    {contentLoading}
-    {contentError}
-    {chapterEmpty}
-    {emptyTitle}
-    {emptyHint}
-    imgState={$imgState}
-    {nextPos}
-    {controlsVisible}
-    {dimOpacity}
-    {autoOn}
-    {autoSpeed}
-    {toast}
+    session={{
+      tocLoading,
+      tocError,
+      current,
+      currentPos,
+      chapters,
+      info,
+      contentLoading,
+      contentError,
+      chapterEmpty,
+      emptyTitle,
+      emptyHint,
+      nextPos,
+      currentRatio: progress.currentRatio,
+      loadAll,
+      retryChapter,
+      openChapter,
+    }}
+    view={{
+      isPaged,
+      isFade,
+      pages,
+      pageIndex,
+      pageCount,
+      viewW,
+      viewH,
+      pageW,
+      pagesPerView,
+      fontSize: effFont,
+      lineHeight: effLine,
+      fontStack: FONT_STACKS[fontFamily],
+      spread: effSpread,
+      turn,
+      imgState: $imgState,
+      controlsVisible,
+      dimOpacity,
+      autoOn,
+      autoSpeed,
+      toast,
+      onScroll: progress.onScroll,
+      onReaderClick: gestures.onClick,
+      onTouchStart: gestures.onTouchStart,
+      onTouchEnd: gestures.onTouchEnd,
+      onTouchCancel: gestures.onTouchCancel,
+      onWheel: gestures.onWheel,
+      retryImage: imageLoader.retry,
+      onImgError: imageLoader.markError,
+      toggleToc,
+      stopAuto: auto.stop,
+      prevPage,
+      nextPage,
+    }}
     bind:scrollEl
-    onScroll={progress.onScroll}
-    onReaderClick={gestures.onClick}
-    onTouchStart={gestures.onTouchStart}
-    onTouchEnd={gestures.onTouchEnd}
-    onTouchCancel={gestures.onTouchCancel}
-    onWheel={gestures.onWheel}
-    {loadAll}
-    {retryChapter}
-    {openChapter}
-    currentRatio={progress.currentRatio}
-    retryImage={imageLoader.retry}
-    onImgError={imageLoader.markError}
-    {toggleToc}
-    stopAuto={auto.stop}
-    {prevPage}
-    {nextPage}
     on:turnend={onTurnEnd}
   />
 
