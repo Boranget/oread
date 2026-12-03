@@ -14,6 +14,7 @@ pub use boranlib_ebook as ebook;
 pub mod error;
 pub mod image_cache;
 pub mod image_fetch;
+pub mod inflight;
 pub mod k_metrics;
 pub mod library;
 pub mod library_store;

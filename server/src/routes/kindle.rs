@@ -41,7 +41,7 @@ use crate::auth::{self, AuthUser, UserDb};
 use crate::entities::{BookChapter, BookContent, BookImage, BookSource};
 use crate::error::{AppError, AppResult};
 use crate::models::BookshelfItem;
-use crate::routes::books::{load_book_meta, save_text_prefer_dir};
+use crate::routes::books::load_book_meta;
 use crate::routes::bookshelf::{dedup_shelf, record_progress, SHELF_LIST_SQL};
 use crate::routes::image;
 use crate::state::AppState;

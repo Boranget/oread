@@ -6,7 +6,7 @@ use super::*;
 
 pub(super) async fn read(
     State(s): State<AppState>,
-    _u: AuthUser,
+    u: AuthUser,
     db: UserDb,
     headers: HeaderMap,
     Query(q): Query<ReadQ>,
@@ -31,60 +31,35 @@ pub(super) async fn read(
         return comic_read(&s, &db.0, &source, &chapters, ch, &q, fs, explicit, vp).await;
     }
 
-    // 目录即书：书目录里已有这一章就直接读磁盘，管理员编辑与离线阅读都生效。
-    let dir_content =
-        match crate::ebook_source::load_dir_content(&s.store(), &s.library, &q.book, &chapter.url)
-            .await
-        {
-            Ok(v) => v,
-            Err(err) => {
-                tracing::warn!(
-                    book = %q.book,
-                    url = %chapter.url,
-                    error = %err,
-                    "read /k chapter from dir failed"
-                );
-                None
-            }
-        };
-    let mut c: BookContent = match dir_content {
-        Some(c) => c,
-        None => {
-            // 新馆藏只读本地：缺章显示下载中并自动刷新，绝不回源抓正文。
-            if crate::library::is_local_only(&s.library, &q.book).await {
-                let body = notice_page(
-                    "尚未完成",
-                    "本章还在下载中，页面会自动刷新；也可以先返回书架。",
-                    &qlink("/k", fs, vp),
-                    "返回书架",
-                    vp,
-                );
-                return page_refresh("下载中", fs, &body, vp, 5);
-            }
-            let mut fetched = match web_book::chapter_content(&source, chapter).await {
-                Ok(c) => c,
-                Err(e) => return err_page(&format!("正文抓取失败: {e}"), vp),
-            };
-            fetched.origin = source.book_source_url.clone();
-            if fetched.book_url.trim().is_empty() {
-                fetched.book_url = q.book.clone();
-            }
-            if fetched.url.trim().is_empty() {
-                fetched.url = chapter.url.clone();
-            }
-            // 书目录是正文唯一副本；目录里还没有这一章时只渲染本次结果。
-            if let Err(err) =
-                save_text_prefer_dir(&s.store(), &s.library, &fetched, Some(&source)).await
-            {
-                tracing::warn!(
-                    book = %q.book,
-                    url = %chapter.url,
-                    error = %err,
-                    "save /k chapter failed"
-                );
-            }
-            fetched
+    // 与 SPA 共用正文加载用例：书目录优先、local-only 拦截、同键并发合并，
+    // 回源时带上书籍作用域状态与可注入 fetcher。
+    let mut c: BookContent = match crate::service::chapter::load_chapter(
+        &s,
+        &db.0,
+        s.fetcher.as_ref(),
+        crate::service::chapter::ChapterRequest {
+            source_url: &q.source,
+            source: Some(&source),
+            chapter,
+            book_url: Some(&q.book),
+            chapter_url: &chapter.url,
+            inflight_key: Some(format!("{}|{}|{}", u.id, q.source, chapter.url)),
+        },
+    )
+    .await
+    {
+        Ok(crate::service::chapter::ChapterLoad::Loaded(c)) => c,
+        Ok(crate::service::chapter::ChapterLoad::LocalOnly) => {
+            let body = notice_page(
+                "尚未完成",
+                "本章还在下载中，页面会自动刷新；也可以先返回书架。",
+                &qlink("/k", fs, vp),
+                "返回书架",
+                vp,
+            );
+            return page_refresh("下载中", fs, &body, vp, 5);
         }
+        Err(e) => return err_page(&format!("正文抓取失败: {e}"), vp),
     };
     if c.book_url.trim().is_empty() {
         c.book_url = q.book.clone();

@@ -12,7 +12,6 @@ pub mod health;
 pub mod image;
 pub mod import_epub;
 pub mod import_url;
-mod inflight;
 pub mod kindle;
 pub mod library;
 pub mod opds;

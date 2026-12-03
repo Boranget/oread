@@ -57,77 +57,33 @@ pub(super) async fn content(
             return Err(AppError::Forbidden);
         }
     }
-    let dir_content = match book_hint.as_deref() {
-        Some(book_url) => match crate::ebook_source::load_dir_content(
-            &s.store(),
-            &s.library,
-            book_url,
-            &q.chapter_url,
-        )
-        .await
-        {
-            Ok(v) => v,
-            Err(err) => {
-                tracing::warn!(
-                    book_url,
-                    url = %q.chapter_url,
-                    error = %err,
-                    "read chapter from dir failed; falling back to cache"
-                );
-                None
-            }
-        },
-        None => None,
+    let chapter = BookChapter {
+        url: q.chapter_url.clone(),
+        // 书籍地址用于按 book_key 预载跨请求变量/cache（老客户端可能不传）
+        book_url: book_hint.clone(),
+        ..Default::default()
     };
-    let mut c = match dir_content {
-        Some(c) => c,
-        None => {
-            // 新馆藏只读本地：缺章直接返回「尚未完成」，不回源抓正文。
-            if let Some(book_url) = book_hint.as_deref() {
-                if crate::library::is_local_only(&s.library, book_url).await {
-                    return Err(AppError::Conflict(
-                        "本章尚未下载完成，请稍后重试".into(),
-                    ));
-                }
-            }
-            // 同用户同章节并发未命中只抓取一次：等待者拿到闸门后先重查目录。
-            let _flight = crate::routes::inflight::acquire(format!(
-                "{}|{}|{}",
-                u.id, q.source, q.chapter_url
-            ))
-            .await;
-            let retry = match book_hint.as_deref() {
-                Some(book_url) => crate::ebook_source::load_dir_content(
-                    &s.store(),
-                    &s.library,
-                    book_url,
-                    &q.chapter_url,
-                )
-                .await
-                .unwrap_or(None),
-                None => None,
-            };
-            match retry {
-                Some(c) => c,
-                None => {
-                    // 真正触发抓取时才记一次 miss；并发等待者只记 hit，命中率不被稀释。
-                    crate::cache_metrics::record_miss();
-                    let mut c = fetch_content(&s, &db, &q).await?;
-                    if c.book_url.trim().is_empty() {
-                        if let Some(bu) = book_hint.clone().filter(|v| !v.trim().is_empty()) {
-                            c.book_url = bu;
-                        }
-                    }
-                    if c.url.trim().is_empty() {
-                        c.url = q.chapter_url.clone();
-                    }
-                    // 书目录是正文唯一副本；目录里还没有这一章时只返回本次结果，不落盘。
-                    let img_source = load_source(&s.shared, &q.source).await.ok();
-                    save_text_prefer_dir(&s.store(), &s.library, &c, img_source.as_ref()).await?;
-                    c
-                }
-            }
+    let mut c = match crate::service::chapter::load_chapter(
+        &s,
+        &db.0,
+        s.fetcher.as_ref(),
+        crate::service::chapter::ChapterRequest {
+            source_url: &q.source,
+            source: None,
+            chapter: &chapter,
+            book_url: book_hint.as_deref(),
+            chapter_url: &q.chapter_url,
+            inflight_key: Some(format!("{}|{}|{}", u.id, q.source, q.chapter_url)),
+        },
+    )
+    .await?
+    {
+        crate::service::chapter::ChapterLoad::LocalOnly => {
+            return Err(AppError::Conflict(
+                "本章尚未下载完成，请稍后重试".into(),
+            ));
         }
+        crate::service::chapter::ChapterLoad::Loaded(c) => c,
     };
     if c.content_type.trim().is_empty() {
         c.content_type = "text".into();
@@ -285,48 +241,6 @@ fn blocks_json(html: &str) -> serde_json::Value {
         })
         .collect();
     json!(items)
-}
-
-/// 回源抓取一章正文（文本或图片列表），不负责落库。
-async fn fetch_content(s: &AppState, db: &UserDb, q: &ContentQ) -> AppResult<BookContent> {
-    let source = load_source(&s.shared, &q.source).await?;
-    let chapter = BookChapter {
-        url: q.chapter_url.clone(),
-        // 书籍地址用于按 book_key 预载跨请求变量/cache（老客户端可能不传）
-        book_url: q.book_url.clone().filter(|s| !s.trim().is_empty()),
-        ..Default::default()
-    };
-    let store = match chapter.book_url.as_deref() {
-        Some(bu) if !bu.trim().is_empty() => {
-            let key = web_book::book_key(&source, bu);
-            Some(book_store_for(&db.0, &key).await)
-        }
-        _ => None,
-    };
-    let mut c = if source.book_source_type == 2 {
-        // 漫画源：只抽图片列表，content 置空以保持字段类型不变
-        let imgs =
-            web_book::chapter_images_book(s.fetcher.as_ref(), &source, &chapter, store.as_ref())
-                .await?;
-        BookContent {
-            book_url: chapter.book_url.clone().unwrap_or_default(),
-            url: chapter.url.clone(),
-            title: chapter.title.clone(),
-            content: Some(String::new()),
-            chapter_index: chapter.index,
-            content_type: "image".into(),
-            images_json: Some(serde_json::to_string(&imgs)?),
-            ..Default::default()
-        }
-    } else {
-        web_book::chapter_content_book(s.fetcher.as_ref(), &source, &chapter, store.as_ref())
-            .await?
-    };
-    c.origin = source.book_source_url.clone();
-    if let Some(st) = &store {
-        persist_book_changes(&db.0, st.take_changes()).await;
-    }
-    Ok(c)
 }
 
 /// 解析图片缓存 JSON；兼容旧的裸数组形态，缺失/损坏时返回空列表。
