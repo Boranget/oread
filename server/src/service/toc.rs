@@ -117,7 +117,7 @@ pub async fn load_toc(
     };
     let chapters = match cached {
         Some(chapters) => {
-            sync_book_toc(state, book_url, &chapters).await;
+            sync_book_toc(&state.library, &state.store(), book_url, &chapters).await;
             let _ =
                 sync_total_chapter_num(&state.library, pool, book_url, chapters.len() as i64).await;
             chapters
@@ -209,20 +209,38 @@ async fn fetch_and_store(
         }
     };
 
-    save_chapters(&state.library, book_url, &chapters).await?;
-    sync_book_toc(state, book_url, &chapters).await;
-    let _ = sync_total_chapter_num(&state.library, pool, book_url, chapters.len() as i64).await;
+    save_toc(&state.library, &state.store(), pool, book_url, &chapters).await?;
     Ok(chapters)
 }
 
+/// 目录写入口：DB 目录 + 书目录（OPF/oread.json）+ 总章节数。
+///
+/// 所有入口（SPA、`/k`、后台 worker、批量刷新、入馆预估）都走这里，
+/// 避免「DB 有目录、目录书没有」或 `total_chapter_num` 漂移的半状态。
+pub async fn save_toc(
+    library: &SqlitePool,
+    store: &crate::library_store::Store,
+    pool: &SqlitePool,
+    book_url: &str,
+    chapters: &[BookChapter],
+) -> AppResult<()> {
+    save_chapters(library, book_url, chapters).await?;
+    sync_book_toc(library, store, book_url, chapters).await;
+    let _ = sync_total_chapter_num(library, pool, book_url, chapters.len() as i64).await;
+    Ok(())
+}
+
 /// 把目录同步进书目录；失败只记日志，读路径仍可回退 DB。
-async fn sync_book_toc(state: &AppState, book_url: &str, chapters: &[BookChapter]) {
+async fn sync_book_toc(
+    library: &SqlitePool,
+    store: &crate::library_store::Store,
+    book_url: &str,
+    chapters: &[BookChapter],
+) {
     if chapters.is_empty() {
         return;
     }
-    if let Err(err) =
-        crate::library_store::write::sync_toc(&state.library, &state.store(), book_url, chapters)
-            .await
+    if let Err(err) = crate::library_store::write::sync_toc(library, store, book_url, chapters).await
     {
         tracing::warn!(book = %book_url, error = %err, "sync toc to book dir failed");
     }

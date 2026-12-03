@@ -869,12 +869,12 @@ async fn estimate_chapters(
     }
     let non_volume: Vec<crate::entities::BookChapter> =
         chapters.iter().filter(|c| !c.is_volume).cloned().collect();
-    let _ = crate::routes::books::save_chapters(&s.library, book_url, &chapters).await;
-    let _ = crate::routes::books::sync_total_chapter_num(
+    let _ = crate::service::toc::save_toc(
         &s.library,
+        &s.store(),
         user_pool,
         book_url,
-        chapters.len() as i64,
+        &chapters,
     )
     .await;
     Ok(non_volume)

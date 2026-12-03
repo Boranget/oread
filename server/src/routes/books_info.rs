@@ -321,7 +321,9 @@ pub(super) async fn toc_batch(
                     .unwrap_or_default()
                     .into_iter()
                     .collect();
-            if let Err(e) = save_chapters(&lib, &book_url, &chapters).await {
+            if let Err(e) =
+                crate::service::toc::save_toc(&lib, &store, &pool, &book_url, &chapters).await
+            {
                 return TocBatchOutcome {
                     book_url,
                     status: "failed",
@@ -331,12 +333,6 @@ pub(super) async fn toc_batch(
                     ..Default::default()
                 };
             }
-            if let Err(e) =
-                crate::library_store::write::sync_toc(&lib, &store, &book_url, &chapters).await
-            {
-                tracing::warn!(book = %book_url, error = %e, "sync toc to book dir failed");
-            }
-            let _ = sync_total_chapter_num(&lib, &pool, &book_url, chapters.len() as i64).await;
             let after_total = chapters.len() as i64;
             let new_urls: HashSet<&str> = chapters.iter().map(|c| c.url.as_str()).collect();
             let added = new_urls.iter().filter(|u| !old_urls.contains(**u)).count() as i64;
