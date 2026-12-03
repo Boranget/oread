@@ -695,13 +695,7 @@ pub(crate) async fn clear_content_cache(
                 tracing::warn!(book = %book_url, error = %e, "move cleared book dir to trash failed")
             }
         }
-        sqlx::query(
-            "UPDATE library_books SET cached_chapters = 0, content_bytes = 0, image_bytes = 0 \
-             WHERE book_url = ?1",
-        )
-        .bind(&book_url)
-        .execute(lib)
-        .await?;
+        crate::library_store::usage::clear_rollup(lib, &book_url).await?;
         chapters += cached.max(0) as u64;
         freed += content + images;
     }

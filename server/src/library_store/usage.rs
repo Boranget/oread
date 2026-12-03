@@ -7,6 +7,13 @@ use sqlx::SqlitePool;
 
 use super::{read, Store};
 
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
 /// 一本书的目录占用。`cached_chapters` 只数真正有内容的章节（占位章不算）。
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Usage {
@@ -127,6 +134,21 @@ pub async fn refresh_rollup(
     Ok(true)
 }
 
+/// 正文被清理后把冗余统计归零。
+///
+/// 目录已移走时 [`refresh_rollup`] 无法感知（目录不存在会保留旧值），
+/// 因此清理路径显式走这里，避免列表继续显示已释放的缓存。
+pub async fn clear_rollup(pool: &SqlitePool, book_url: &str) -> anyhow::Result<()> {
+    sqlx::query(
+        "UPDATE library_books SET cached_chapters = 0, content_bytes = 0, image_bytes = 0 \
+         WHERE book_url = ?1",
+    )
+    .bind(book_url.trim())
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 /// 单章正文落盘后的增量统计：避免每次阅读都全量扫描整本书目录。
 ///
 /// `was_cached` 表示写入前这一章是否已有可读正文；`size_delta` 是章节文件字节差。
@@ -147,7 +169,7 @@ pub async fn note_text_chapter(
            last_accessed_at = ?2",
     )
     .bind(book_url.trim())
-    .bind(crate::library::now_ms())
+    .bind(now_ms())
     .bind(add_chapters)
     .bind(size_delta)
     .execute(pool)
