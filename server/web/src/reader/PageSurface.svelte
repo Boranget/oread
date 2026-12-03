@@ -59,6 +59,9 @@
     --rd-ghost-blur: 0.4px;
     --rd-paper-noise: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='0.05'/%3E%3C/svg%3E");
     position: relative;
+    /* 一张纸就是一层独立的层叠上下文：纸内的 ghost/main 层级只在这张纸内部
+       生效，不会外泄到父容器（静态页带、翻页底板、翻动纸片共用同一约束）。 */
+    isolation: isolate;
     flex: 0 0 auto;
     overflow: hidden;
     background-color: var(--rd-bg);
@@ -68,6 +71,7 @@
       linear-gradient(90deg, rgba(0, 0, 0, 0.035), transparent 7%, transparent 93%, rgba(0, 0, 0, 0.045));
     background-size: 140px 140px, 100% 100%, 100% 100%;
   }
+  /* 纸内层级只表达“正文在透印之上”，作用范围由 .rd-page-wrap 的层叠上下文封闭。 */
   .rd-page-main {
     position: relative;
     z-index: 1;

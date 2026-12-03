@@ -96,16 +96,20 @@
     perspective: 2400px;
     perspective-origin: 50% 50%;
   }
+  /* 翻页层内的次序显式声明：底板（新页）在下，翻动纸片在上。
+     两层都用 z-index 自建层叠上下文，纸片内部的层级不会反过来盖住底板。 */
   .rd-turn-panel {
     position: absolute;
     top: 0;
     bottom: 0;
+    z-index: 0;
     overflow: hidden;
     background-color: var(--rd-bg);
   }
   .rd-turn-leaf {
     position: absolute;
     top: 0;
+    z-index: 1;
     background: var(--rd-bg);
     transform-style: preserve-3d;
     will-change: transform;
