@@ -1,0 +1,101 @@
+<script>
+  import ReaderPage from './ReaderPage.svelte';
+
+  // 一面纸：正文 + 同一张纸另一面的透印。底层页带和翻页层共用这个组件，
+  // 透印只由 face.ghost 决定，不再由翻页阶段决定。
+  export let face = null;
+  export let pageW = 0;
+  export let pageH = 0;
+  export let fontSize = 18;
+  export let lineHeight = 1.75;
+  export let fontStack = 'serif';
+  export let imgState = {};
+  export let onImgError = () => {};
+  export let retryImage = () => {};
+  // 底层页带只为当前屏画透印，避免整章复制一遍拖慢渲染。
+  export let showGhost = true;
+
+  $: page = face ? face.page : null;
+  $: ghost = showGhost && face ? face.ghost : null;
+</script>
+
+<div class="rd-page-wrap" style={`width:${pageW}px;height:${pageH}px;`}>
+  {#if ghost}
+    <div class="rd-page-ghost" aria-hidden="true" inert>
+      <ReaderPage
+        page={ghost}
+        {pageW}
+        pageH={pageH}
+        fixed
+        {fontSize}
+        {lineHeight}
+        {fontStack}
+        {imgState}
+        {onImgError}
+        {retryImage}
+      />
+    </div>
+  {/if}
+  <div class="rd-page-main">
+    <ReaderPage
+      page={page}
+      {pageW}
+      pageH={pageH}
+      fixed
+      {fontSize}
+      {lineHeight}
+      {fontStack}
+      {imgState}
+      {onImgError}
+      {retryImage}
+    />
+  </div>
+</div>
+
+<style>
+  .rd-page-wrap {
+    /* 纸底、透印强度都收在这里，静态页带和翻页层因此保持一致。 */
+    --rd-ghost-opacity: 0.12;
+    --rd-ghost-blur: 0.4px;
+    --rd-paper-noise: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='0.05'/%3E%3C/svg%3E");
+    position: relative;
+    flex: 0 0 auto;
+    overflow: hidden;
+    background-color: var(--rd-bg);
+    background-image:
+      var(--rd-paper-noise),
+      radial-gradient(120% 90% at 50% 0%, rgba(255, 255, 255, 0.2), transparent 62%),
+      linear-gradient(90deg, rgba(0, 0, 0, 0.035), transparent 7%, transparent 93%, rgba(0, 0, 0, 0.045));
+    background-size: 140px 140px, 100% 100%, 100% 100%;
+  }
+  .rd-page-main {
+    position: relative;
+    z-index: 1;
+    height: 100%;
+  }
+  /* 透印：镜像 + 低透明度垫在正文下方，只做视觉，不参与点击和选择。 */
+  .rd-page-ghost {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    overflow: hidden;
+    opacity: var(--rd-ghost-opacity);
+    filter: blur(var(--rd-ghost-blur));
+    transform: scaleX(-1);
+    transform-origin: 50% 50%;
+    pointer-events: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  /* 深色主题：噪点保留，纸面高光压低，透印稍微提亮。 */
+  :global(.theme-dark) .rd-page-wrap {
+    --rd-ghost-opacity: 0.16;
+    background-image:
+      var(--rd-paper-noise),
+      radial-gradient(120% 90% at 50% 0%, rgba(255, 255, 255, 0.05), transparent 62%),
+      linear-gradient(90deg, rgba(0, 0, 0, 0.1), transparent 7%, transparent 93%, rgba(0, 0, 0, 0.12));
+  }
+  /* 墨水屏：去掉噪点与透印，避免残影和灰底。 */
+  :global(.theme-eink) .rd-page-wrap { background-image: none; }
+  :global(.theme-eink) .rd-page-ghost { display: none; }
+</style>
