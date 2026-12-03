@@ -1,14 +1,9 @@
 use axum::{
-    extract::{Query, State},
     routing::{get, post},
-    Json, Router,
+    Router,
 };
 use serde::Deserialize;
-use serde_json::json;
-use sqlx::SqlitePool;
 
-use crate::auth::{AuthUser, UserDb};
-use crate::error::{AppError, AppResult};
 use crate::models::BookshelfItem;
 use crate::state::AppState;
 

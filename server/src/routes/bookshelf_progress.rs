@@ -1,6 +1,17 @@
 //! 书架路由的阅读进度（move-only 从 bookshelf.rs 拆出）。
 
-use super::*;
+use axum::{
+    extract::{Query, State},
+    Json,
+};
+use serde_json::json;
+use sqlx::SqlitePool;
+
+use crate::auth::{AuthUser, UserDb};
+use crate::error::{AppError, AppResult};
+use crate::state::AppState;
+
+use super::{BookIdQ, ProgressQ};
 
 /// 统一进度百分比：`(chapter_index + clamp(position,0,1)) / total * 100`。
 /// 两个接口（书架列表 `reading_progress`、`GET /api/bookshelf/progress`）必须同口径。
