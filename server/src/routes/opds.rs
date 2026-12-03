@@ -255,7 +255,7 @@ async fn load_status_map(
     pool: &SqlitePool,
     urls: &[String],
 ) -> AppResult<HashMap<String, LibraryBook>> {
-    Ok(crate::library_store::query::load_books_by_urls(pool, urls).await?)
+    Ok(crate::library_query::load_books_by_urls(pool, urls).await?)
 }
 
 fn parse_cursor(raw: Option<&str>) -> AppResult<(i64, String)> {
@@ -517,7 +517,7 @@ fn write_entry(x: &mut String, base: &str, b: &OpdsRow, tags: Option<&Vec<String
 }
 
 async fn load_tags(pool: &SqlitePool, urls: &[String]) -> AppResult<HashMap<String, Vec<String>>> {
-    Ok(crate::library_store::query::load_tags_by_urls(pool, urls).await?)
+    Ok(crate::library_query::load_tags_by_urls(pool, urls).await?)
 }
 
 // ---------------------------------------------------------------------------

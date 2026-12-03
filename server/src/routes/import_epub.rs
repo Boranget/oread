@@ -202,9 +202,29 @@ async fn commit(
     ensure_admin(&u)?;
     let mode = CommitMode::parse(&req.mode).map_err(import_error)?;
     let token = req.token.trim();
+    // 覆盖导入需要现有馆藏快照；存储层不再直接查询 library.db。
+    let existing = if mode == CommitMode::Overwrite {
+        match req
+            .target_book_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Some(target) => crate::library::load_book(&s.library, target)
+                .await
+                .map_err(|e| import_error(ImportError::Internal(e.to_string())))?
+                .map(|b| import::ExistingBook {
+                    tier: b.tier,
+                    book_source_type: b.book_source_type,
+                }),
+            None => None,
+        }
+    } else {
+        None
+    };
     // 取消只清理暂存，即使暂存已过期也应成功；其余模式先看 sidecar 判断书类型。
     let result = if mode == CommitMode::Cancel {
-        import::commit(&s.store(), &s.library, token, mode, None).await
+        import::commit(&s.store(), &s.library, token, mode, None, None).await
     } else {
         let info = import::read_stage_info(&s.store(), token)
             .await
@@ -216,6 +236,7 @@ async fn commit(
                 token,
                 mode,
                 req.target_book_url.as_deref(),
+                existing.as_ref(),
             )
             .await
         } else {
@@ -225,6 +246,7 @@ async fn commit(
                 token,
                 mode,
                 req.target_book_url.as_deref(),
+                existing.as_ref(),
             )
             .await
         }

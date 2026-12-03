@@ -27,7 +27,6 @@ pub mod index;
 pub mod meta;
 pub mod opf;
 pub mod pack;
-pub mod query;
 pub mod read;
 pub mod usage;
 pub mod write;

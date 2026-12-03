@@ -222,7 +222,7 @@ fn row_json(row: &CatalogRow, user: &UserState, tags: &[String]) -> serde_json::
 }
 
 async fn tags_for(pool: &SqlitePool, urls: &[String]) -> AppResult<HashMap<String, Vec<String>>> {
-    Ok(crate::library_store::query::load_tags_by_urls(pool, urls).await?)
+    Ok(crate::library_query::load_tags_by_urls(pool, urls).await?)
 }
 
 /// 批量取馆藏状态（来源、占用、时间）；书目字段来自索引。
@@ -230,7 +230,7 @@ async fn load_status_by_urls(
     pool: &SqlitePool,
     urls: &[String],
 ) -> AppResult<HashMap<String, LibraryBook>> {
-    Ok(crate::library_store::query::load_books_by_urls(pool, urls).await?)
+    Ok(crate::library_query::load_books_by_urls(pool, urls).await?)
 }
 
 /// 当前馆藏的全部行：索引提供书目/排序，`library.db` 提供状态。

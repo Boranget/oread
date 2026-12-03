@@ -525,7 +525,7 @@ async fn load_books_by_urls(
     pool: &sqlx::SqlitePool,
     urls: &[String],
 ) -> AppResult<HashMap<String, LibraryBook>> {
-    Ok(crate::library_store::query::load_books_by_urls(pool, urls).await?)
+    Ok(crate::library_query::load_books_by_urls(pool, urls).await?)
 }
 
 /// 馆藏浏览：排序与分页走 `index.db`（书名/作者，稳定且与访问行为无关），

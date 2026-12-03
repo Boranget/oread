@@ -17,6 +17,7 @@ pub mod image_fetch;
 pub mod inflight;
 pub mod k_metrics;
 pub mod library;
+pub mod library_query;
 pub mod library_store;
 pub mod library_worker;
 pub mod models;

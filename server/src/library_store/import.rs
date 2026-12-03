@@ -28,7 +28,6 @@ use sha2::{Digest, Sha256};
 use unicode_normalization::UnicodeNormalization;
 
 use super::{files, index, opf, usage, Store, CONTAINER_XML, STYLE_CSS};
-use crate::library;
 
 /// 上传包上限（EPUB / CBZ 压缩包本身）。
 pub const MAX_UPLOAD_BYTES: u64 = 256 * 1024 * 1024;
@@ -1460,12 +1459,22 @@ pub struct CommitResult {
     pub check: Option<files::CheckReport>,
 }
 
+/// 覆盖导入时由调用方传入的现有馆藏快照。
+///
+/// `library_store` 只认文件与 OPF，不直接查询 `library.db`；馆藏状态由上层读取后
+/// 以最小快照传入，避免存储层反向依赖馆藏领域。
+pub struct ExistingBook {
+    pub tier: String,
+    pub book_source_type: i64,
+}
+
 pub async fn commit(
     store: &Store,
     pool: &sqlx::SqlitePool,
     token: &str,
     mode: CommitMode,
     target_book_url: Option<&str>,
+    existing: Option<&ExistingBook>,
 ) -> Result<CommitResult, ImportError> {
     validate_token(token)?;
     if mode == CommitMode::Cancel {
@@ -1498,7 +1507,7 @@ pub async fn commit(
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| bad("覆盖导入需要指定 target_book_url"))?;
-            let Some(existing) = library::load_book(pool, target).await? else {
+            let Some(existing) = existing else {
                 return Err(bad("要覆盖的书不存在"));
             };
             if existing.tier != super::Tier::Collection.as_str() {

@@ -20,7 +20,6 @@ use super::import::{
     MAX_RATIO, MAX_RATIO_MIN_BYTES, MAX_TOTAL_BYTES,
 };
 use super::{comic, index, usage, Store, Tier};
-use crate::library;
 
 fn bad(msg: impl Into<String>) -> ImportError {
     ImportError::BadRequest(msg.into())
@@ -96,6 +95,7 @@ pub async fn commit(
     token: &str,
     mode: CommitMode,
     target_book_url: Option<&str>,
+    existing: Option<&import::ExistingBook>,
 ) -> Result<CommitResult, ImportError> {
     import::validate_token(token)?;
     if mode == CommitMode::Cancel {
@@ -129,7 +129,7 @@ pub async fn commit(
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| bad("覆盖导入需要指定 target_book_url"))?;
-            let Some(existing) = library::load_book(pool, target).await? else {
+            let Some(existing) = existing else {
                 return Err(bad("要覆盖的书不存在"));
             };
             if existing.tier != Tier::Collection.as_str() {
