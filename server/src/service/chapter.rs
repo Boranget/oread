@@ -180,3 +180,36 @@ async fn fetch_content(
     }
     Ok(c)
 }
+
+/// 章节 URL 反查书籍 URL（`library_chapters.url` 是章节地址，`book_url` 是书籍地址）。
+/// 老客户端只传 `chapter_url` 时，路由用它补齐书籍作用域。
+pub async fn book_url_for_chapter(pool: &SqlitePool, chapter_url: &str) -> Option<String> {
+    sqlx::query_scalar("SELECT book_url FROM library_chapters WHERE url = ?1 AND book_url <> '' LIMIT 1")
+        .bind(chapter_url)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten()
+}
+
+/// 从目录缓存取章节标题；缺失或空串返回 `None`。
+pub async fn chapter_title(pool: &SqlitePool, chapter_url: &str) -> Option<String> {
+    sqlx::query_scalar("SELECT title FROM library_chapters WHERE url = ?1 LIMIT 1")
+        .bind(chapter_url)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten()
+        .filter(|s: &String| !s.trim().is_empty())
+}
+
+/// 付费/会员标记；章节不存在时按 `(false, false)` 处理。
+pub async fn chapter_flags(pool: &SqlitePool, chapter_url: &str) -> (bool, bool) {
+    sqlx::query_as("SELECT is_pay, is_vip FROM library_chapters WHERE url = ?1 LIMIT 1")
+        .bind(chapter_url)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or((false, false))
+}

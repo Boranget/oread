@@ -33,14 +33,9 @@ pub(super) async fn content(
         .filter(|s| !s.is_empty())
     {
         Some(v) => Some(v.to_string()),
-        None => sqlx::query_scalar(
-            "SELECT book_url FROM library_chapters WHERE url = ?1 AND book_url <> '' LIMIT 1",
-        )
-        .bind(&q.chapter_url)
-        .fetch_optional(&s.library)
-        .await
-        .ok()
-        .flatten(),
+        None => {
+            crate::service::chapter::book_url_for_chapter(&s.library, &q.chapter_url).await
+        }
     };
     // 只读账号只能读管理员分配到书架的书；即使直接拼 chapter_url 也不放行。
     if u.role == "readonly" {
@@ -99,15 +94,9 @@ pub(super) async fn content(
     }
     // 缓存书可能没存 book_url：用章节 URL 反查 library_chapters（其主键就是书籍 URL）。
     if c.book_url.trim().is_empty() {
-        let found: Option<String> = sqlx::query_scalar(
-            "SELECT book_url FROM library_chapters WHERE url = ?1 AND book_url <> '' LIMIT 1",
-        )
-        .bind(&q.chapter_url)
-        .fetch_optional(&s.library)
-        .await
-        .ok()
-        .flatten();
-        if let Some(bu) = found {
+        if let Some(bu) =
+            crate::service::chapter::book_url_for_chapter(&s.library, &q.chapter_url).await
+        {
             c.book_url = bu;
         }
     }
@@ -115,13 +104,7 @@ pub(super) async fn content(
         c.title = q.title.clone().filter(|s| !s.trim().is_empty());
     }
     if c.title.is_none() {
-        c.title = sqlx::query_scalar("SELECT title FROM library_chapters WHERE url = ?1 LIMIT 1")
-            .bind(&q.chapter_url)
-            .fetch_optional(&s.library)
-            .await
-            .ok()
-            .flatten()
-            .filter(|s: &String| !s.trim().is_empty());
+        c.title = crate::service::chapter::chapter_title(&s.library, &q.chapter_url).await;
     }
     // 仍拿不到书籍地址时给明确错误码，而不是让前端猜。
     if c.book_url.trim().is_empty() {
@@ -135,14 +118,8 @@ pub(super) async fn content(
     if is_image {
         // 图片章节不做正文净化/图片样式注入，避免把 <img> 列表当富文本改写
         let (images, truncated) = decode_cached_images(c.images_json.as_deref());
-        let (is_pay, is_vip): (bool, bool) =
-            sqlx::query_as("SELECT is_pay, is_vip FROM library_chapters WHERE url = ?1 LIMIT 1")
-                .bind(&q.chapter_url)
-                .fetch_optional(&s.library)
-                .await
-                .ok()
-                .flatten()
-                .unwrap_or((false, false));
+        let (is_pay, is_vip) =
+            crate::service::chapter::chapter_flags(&s.library, &q.chapter_url).await;
         let placeholder_suspected = !images.is_empty() && (is_pay || is_vip);
         let prefetch = images.len().min(3);
         return Ok(Json(json!({
