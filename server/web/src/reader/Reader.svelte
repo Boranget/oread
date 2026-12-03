@@ -25,7 +25,7 @@
   import { packPages, pageForPara } from './readerPaginate.js';
   import { turnDuration, turnStep } from './readerTurn.js';
   import { clamp, clamp01, isReadable, sibling } from './readerMath.js';
-  import { setTheme as persistTheme } from '../lib/theme.js';
+  import { applyTheme, currentTheme, THEMES, setTheme as persistTheme } from '../lib/theme.js';
   import {
     FONT_STACKS,
     WIDTH_OPTIONS,
@@ -96,7 +96,7 @@
   // 排版偏好：初始来自后端 user_settings，宽度/亮度/字形/速度仅存本机
   let font = 18;
   let lineHeight = 1.75;
-  let theme = 'light';
+  let theme = currentTheme();
   // 页宽/字体族以服务端 user_settings 为准，本机 key 仅作离线兜底
   const initialLayout = readLocalLayout();
   let width = initialLayout.width;
@@ -327,7 +327,7 @@
       if (!s) return;
       if (s.font_size) font = s.font_size;
       if (s.line_height) lineHeight = s.line_height;
-      if (['light', 'dark', 'sepia', 'eink'].includes(s.theme)) theme = s.theme;
+      if (THEMES.includes(s.theme)) theme = applyTheme(s.theme);
       if (MODES.includes(s.read_mode) && s.read_mode !== readMode) {
         changeMode(s.read_mode, false);
       }
@@ -1328,8 +1328,8 @@
     applyStyle(() => (lineHeight = clamp(Math.round((effLine + delta) * 10) / 10, 1.2, 2.6)));
   }
   function setTheme(t) {
-    applyStyle(() => (theme = t));
-    // 与设置页共用全局主题（html[data-theme]）并持久化到账号设置
+    // 与设置页共用全局主题（html[data-theme]）；写入口只有 theme.setTheme。
+    theme = applyTheme(t);
     void persistTheme(t);
   }
   function setWidth(w) {
@@ -1370,7 +1370,6 @@
         .saveSettings({
           font_size: font,
           line_height: lineHeight,
-          theme,
           read_mode: readMode,
           page_width: widthPxFromId(width),
           font_family: fontServerValue(fontFamily),
