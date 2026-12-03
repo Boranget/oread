@@ -55,7 +55,7 @@
 <style>
   .rd-page-wrap {
     /* 纸底、透印强度都收在这里，静态页带和翻页层因此保持一致。 */
-    --rd-ghost-opacity: 0.12;
+    --rd-ghost-opacity: 0.08;
     --rd-ghost-blur: 0.4px;
     --rd-paper-noise: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='0.05'/%3E%3C/svg%3E");
     position: relative;
@@ -89,7 +89,7 @@
   }
   /* 深色主题：噪点保留，纸面高光压低，透印稍微提亮。 */
   :global(.theme-dark) .rd-page-wrap {
-    --rd-ghost-opacity: 0.16;
+    --rd-ghost-opacity: 0.12;
     background-image:
       var(--rd-paper-noise),
       radial-gradient(120% 90% at 50% 0%, rgba(255, 255, 255, 0.05), transparent 62%),

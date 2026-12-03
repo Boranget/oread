@@ -121,6 +121,22 @@
     -webkit-backface-visibility: hidden;
   }
   .rd-turn-face.back { transform: rotateY(180deg); }
+  /* 翻动时纸背透印随纸面转向淡出/淡入：起始和落地都保持静态页的
+     透印强度，中间纸面接近侧对读者时淡掉，避免整段动画像一张透明纸。 */
+  .rd-turn-leaf.out.run .rd-turn-face.front :global(.rd-page-ghost),
+  .rd-turn-leaf.in.run .rd-turn-face.front :global(.rd-page-ghost) {
+    animation: rdTurnGhostOut var(--turn-ms) linear forwards;
+  }
+  .rd-turn-leaf.out.run .rd-turn-face.back :global(.rd-page-ghost),
+  .rd-turn-leaf.in.run .rd-turn-face.back :global(.rd-page-ghost) {
+    animation: rdTurnGhostIn var(--turn-ms) linear forwards;
+  }
+  .rd-turn-leaf.in-single.run .rd-turn-face.back :global(.rd-page-ghost) {
+    animation: rdTurnGhostOut var(--turn-ms) linear forwards;
+  }
+  .rd-turn-leaf.in-single.run .rd-turn-face.front :global(.rd-page-ghost) {
+    animation: rdTurnGhostIn var(--turn-ms) linear forwards;
+  }
   .rd-turn-face::after {
     content: '';
     position: absolute;
@@ -162,6 +178,18 @@
   @keyframes rdTurnInSingle {
     0% { transform: rotateY(-180deg); }
     100% { transform: rotateY(0deg); }
+  }
+  /* 正/反向翻页约 20%~28% 时纸面已接近侧对读者；透印在此之前淡掉，
+     背面透印等纸面快转回来时再淡入，最后一帧回到静态强度。 */
+  @keyframes rdTurnGhostOut {
+    0%, 8% { opacity: var(--rd-ghost-opacity); }
+    20% { opacity: calc(var(--rd-ghost-opacity) * 0.45); }
+    28%, 100% { opacity: 0; }
+  }
+  @keyframes rdTurnGhostIn {
+    0%, 64% { opacity: 0; }
+    78% { opacity: calc(var(--rd-ghost-opacity) * 0.5); }
+    100% { opacity: var(--rd-ghost-opacity); }
   }
   @media (prefers-reduced-motion: reduce) {
     .rd-turn-leaf { --turn-ms: 1ms !important; }
