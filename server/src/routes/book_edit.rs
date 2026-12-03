@@ -36,6 +36,10 @@ pub fn routes() -> Router<AppState> {
             get(load_chapter).post(save_chapter),
         )
         .route("/api/library/book/edit/cover", post(save_cover))
+        .route(
+            "/api/library/book/edit/comic/cover",
+            post(save_comic_cover),
+        )
         .route("/api/library/book/edit/page", post(save_page))
         .route(
             "/api/library/book/edit/chapter/create",
@@ -95,6 +99,33 @@ fn comic_meta(meta: &comic::ComicMeta) -> Value {
         "series": meta.series,
         "series_index": meta.series_index,
         "isbn": meta.isbn,
+        "cover": meta.cover,
+    })
+}
+
+/// 漫画封面视图：文件就在书根目录，MIME 由扩展名推导。
+async fn comic_cover_view(dir: &Path, cover: Option<&str>) -> Value {
+    let Some(href) = cover.map(str::trim).filter(|href| !href.is_empty()) else {
+        return Value::Null;
+    };
+    let Ok(path) = safe_join(dir, href) else {
+        return Value::Null;
+    };
+    let data_url = async {
+        let data = tokio::fs::read(path).await.ok()?;
+        (data.len() <= 4 * 1024 * 1024).then(|| {
+            format!(
+                "data:{};base64,{}",
+                comic::page_mime(href),
+                base64::engine::general_purpose::STANDARD.encode(data)
+            )
+        })
+    }
+    .await;
+    json!({
+        "href": href,
+        "media_type": comic::page_mime(href),
+        "data_url": data_url,
     })
 }
 
@@ -200,7 +231,7 @@ async fn edit_view(
             "tier": opened.tier.as_str(),
             "revision": opened.meta.revision,
             "meta": comic_meta(&opened.meta),
-            "cover": Value::Null,
+            "cover": comic_cover_view(&opened.dir, opened.meta.cover.as_deref()).await,
             "chapters": chapters,
         })));
     }
@@ -751,6 +782,40 @@ async fn save_cover(
         "cover": {
             "href": cover.href,
             "media_type": cover.media_type,
+            "url": local,
+        },
+    })))
+}
+
+#[derive(Deserialize)]
+struct ComicCoverBody {
+    #[serde(alias = "book_id")]
+    book_url: String,
+    revision: u64,
+    href: String,
+}
+
+/// 选漫画封面：只能是章节里的真实页，或根目录的独立封面页。
+async fn save_comic_cover(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Json(q): Json<ComicCoverBody>,
+) -> AppResult<Json<Value>> {
+    ensure_admin(&u)?;
+    let book_url = q.book_url.trim();
+    if book_url.is_empty() {
+        return Err(AppError::BadRequest("book_url 不能为空".into()));
+    }
+    let (meta, href) = edit::set_comic_cover(&s.store(), book_url, q.revision, &q.href)
+        .await
+        .map_err(edit_error)?;
+    let local = comic::local_image_url_v(&Store::book_id(book_url), &href, meta.revision);
+    Ok(Json(json!({
+        "ok": true,
+        "revision": meta.revision,
+        "cover": {
+            "href": href,
+            "media_type": comic::page_mime(&href),
             "url": local,
         },
     })))

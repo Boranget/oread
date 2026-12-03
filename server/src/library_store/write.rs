@@ -181,24 +181,114 @@ pub async fn ingest_cover(
     if !matches!(parsed.scheme(), "http" | "https") {
         return Ok(false);
     }
+
+    // 漫画目录优先：`oread.json` 的 cover 指向根目录图片，不走 EPUB 的 OPF。
+    if store.open_comic(book_url).await?.is_some() {
+        let img =
+            crate::image_fetch::fetch(source, parsed.as_str(), Some(book_url), MAX_COVER_BYTES)
+                .await?;
+        let ext = match cover_format(&img.data) {
+            Ok((ext, _)) => ext,
+            Err(e) => {
+                // 格式不受墨水屏链路支持时重试也没用：用第一页兜底，任务继续完成。
+                tracing::warn!(book = %book_url, error = %e, "comic cover not JPEG/WebP; use first page");
+                fallback_first_page_cover(store, book_url).await;
+                return Ok(true);
+            }
+        };
+        // 下载完成后再进写锁并重读：章节任务可能刚写过页表，不能用旧快照。
+        let _guard = lock_book(book_url).await;
+        let Some(opened) = store.open_comic(book_url).await? else {
+            return Ok(false);
+        };
+        if let Some(cover) = opened.meta.cover.as_deref() {
+            if super::safe_join(&opened.dir, cover)
+                .map(|path| path.is_file())
+                .unwrap_or(false)
+            {
+                return Ok(false);
+            }
+        }
+        // 书源封面常常就是第一页：内容相同就直接复用那一页，不再多存一份。
+        let mut matched = None;
+        for page in opened.meta.chapters.iter().flat_map(|c| c.pages.iter()) {
+            let Ok(path) = super::safe_join(&opened.dir, &page.href) else {
+                continue;
+            };
+            if tokio::fs::read(&path).await.ok().as_deref() == Some(img.data.as_slice()) {
+                matched = Some(page.href.clone());
+                break;
+            }
+        }
+        let href = match matched {
+            Some(href) => href,
+            None => {
+                let href = format!("{}001.{ext}", comic::COVER_PREFIX);
+                super::atomic_write(&opened.dir.join(&href), &img.data).await?;
+                href
+            }
+        };
+        let mut meta = opened.meta;
+        meta.cover = Some(href);
+        meta.bump();
+        comic::write_meta(&opened.dir, &meta).await?;
+        comic::write_comic_info(&opened.dir, &meta).await?;
+        super::index::sync_book(store, book_url).await;
+        return Ok(true);
+    }
+
     let Some(opened) = store.open_book(book_url).await? else {
         return Ok(false);
     };
     if opened.meta.cover.is_some() {
         return Ok(false);
     }
-    let img = crate::image_fetch::fetch(source, parsed.as_str(), Some(book_url), MAX_COVER_BYTES).await?;
-    let ok = matches!(
-        image::guess_format(&img.data),
-        Ok(image::ImageFormat::Jpeg) | Ok(image::ImageFormat::WebP)
-    );
-    if !ok {
-        anyhow::bail!("封面不是 JPEG/WebP，跳过入目录");
+    let img =
+        crate::image_fetch::fetch(source, parsed.as_str(), Some(book_url), MAX_COVER_BYTES).await?;
+    if let Err(e) = cover_format(&img.data) {
+        // 文字书封面格式不支持：跳过而不是让整本下载永远 partial。
+        tracing::warn!(book = %book_url, error = %e, "text cover not JPEG/WebP; skipped");
+        return Ok(false);
     }
     super::edit::replace_cover(store, book_url, opened.meta.revision, &img.mime, &img.data)
         .await
         .map_err(|e| anyhow::anyhow!("{e}"))?;
     Ok(true)
+}
+
+/// 封面格式不受支持时，用第一卷第一页当封面（已在本地的 JPEG/WebP）。
+async fn fallback_first_page_cover(store: &Store, book_url: &str) {
+    let _guard = lock_book(book_url).await;
+    let Ok(Some(opened)) = store.open_comic(book_url).await else {
+        return;
+    };
+    if opened.meta.cover.is_some() {
+        return;
+    }
+    let Some(first) = opened
+        .meta
+        .chapters
+        .iter()
+        .find_map(|c| c.pages.first().cloned())
+    else {
+        return;
+    };
+    let mut meta = opened.meta;
+    meta.cover = Some(first.href);
+    meta.bump();
+    if comic::write_meta(&opened.dir, &meta).await.is_ok() {
+        let _ = comic::write_comic_info(&opened.dir, &meta).await;
+        super::index::sync_book(store, book_url).await;
+    }
+}
+
+/// 封面格式白名单：墨水屏链路只解码 JPEG/WebP，其他格式直接拒绝。
+fn cover_format(data: &[u8]) -> anyhow::Result<(&'static str, &'static str)> {
+    match image::guess_format(data) {
+        Ok(image::ImageFormat::Jpeg) => Ok(("jpg", "image/jpeg")),
+        Ok(image::ImageFormat::WebP) => Ok(("webp", "image/webp")),
+        _ => anyhow::bail!("封面不是 JPEG/WebP，跳过入目录"),
+    }
 }
 
 fn chapter_id(is_volume: bool, seq: u32) -> String {

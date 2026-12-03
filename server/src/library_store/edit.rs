@@ -826,6 +826,67 @@ pub async fn replace_page(
     Ok((meta, page))
 }
 
+/// 把漫画的某一页设为封面。
+///
+/// 只允许选书目录里真实存在的页：已有章节页，或根目录下的独立封面页。
+/// `oread.json` 是权威，`ComicInfo.xml` 同步重写，保证导出 CBZ 时封面一致。
+pub async fn set_comic_cover(
+    store: &Store,
+    book_url: &str,
+    revision: u64,
+    href: &str,
+) -> Result<(ComicMeta, String), EditError> {
+    let href = href.trim();
+    if href.is_empty() {
+        return Err(EditError::BadRequest("封面页不能为空".into()));
+    }
+    let _guard = lock_book(book_url).await;
+    let opened = store
+        .open_comic(book_url)
+        .await?
+        .ok_or_else(|| EditError::NotFound("漫画目录尚未建立".into()))?;
+    require_revision(opened.meta.revision, revision)?;
+    let in_pages = opened
+        .meta
+        .chapters
+        .iter()
+        .flat_map(|c| c.pages.iter())
+        .any(|page| page.href == href);
+    let exists = safe_join(&opened.dir, href)
+        .map(|path| path.is_file())
+        .unwrap_or(false);
+    if !exists {
+        return Err(EditError::NotFound("书目录里没有这一页".into()));
+    }
+    if !in_pages
+        && !(comic::is_standalone_cover(href)
+            && comic::page_mime(href) != "application/octet-stream")
+    {
+        return Err(EditError::BadRequest(
+            "只能选择章节页或独立封面页".into(),
+        ));
+    }
+    // 选章节页做封面时删掉旧的独立封面页：CBZ 阅读器会把根目录图片按文件名
+    // 全部展示，留着 `0000-*` 会盖掉新选中的封面。
+    if !comic::is_standalone_cover(href) {
+        if let Ok(mut rd) = tokio::fs::read_dir(&opened.dir).await {
+            while let Ok(Some(entry)) = rd.next_entry().await {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if comic::is_standalone_cover(&name) {
+                    let _ = tokio::fs::remove_file(entry.path()).await;
+                }
+            }
+        }
+    }
+    let mut meta = opened.meta;
+    meta.cover = Some(href.to_string());
+    meta.bump();
+    comic::write_meta(&opened.dir, &meta).await?;
+    comic::write_comic_info(&opened.dir, &meta).await?;
+    super::index::sync_book(store, book_url).await;
+    Ok((meta, href.to_string()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1154,6 +1215,65 @@ mod tests {
         assert!(!dir.join("0001-001.webp").exists(), "旧扩展名文件应删除");
         assert!(dir.join("0001-001.jpg").is_file());
         assert_eq!(after.chapters[0].pages[0].href, "0001-001.jpg");
+
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[tokio::test]
+    async fn comic_cover_can_be_chosen_from_existing_pages() {
+        let root = temp_root("comic-cover");
+        let store = Store::at(root.join("library"));
+        store.create_layout().unwrap();
+        let book_url = "https://example.com/comic/cover";
+        let dir = store.ensure_dirs(Tier::Temp, book_url).await.unwrap();
+        let jpeg = jpeg_1x1();
+        for name in ["0000-001.jpg", "0001-001.jpg", "0001-002.jpg"] {
+            tokio::fs::write(dir.join(name), &jpeg).await.unwrap();
+        }
+        let mut meta = comic::ComicMeta::new(book_url, "漫画");
+        meta.chapters.push(comic::ComicChapter {
+            id: "ch-0001".into(),
+            title: "第一话".into(),
+            url: Some("https://example.com/comic/cover/1".into()),
+            is_volume: false,
+            pages: ["0001-001.jpg", "0001-002.jpg"]
+                .into_iter()
+                .map(|href| comic::ComicPage {
+                    href: href.into(),
+                    mime: "image/jpeg".into(),
+                    width: None,
+                    height: None,
+                    bytes: None,
+                    source_url: None,
+                })
+                .collect(),
+        });
+        meta.cover = Some("0000-001.jpg".into());
+        comic::write_meta(&dir, &meta).await.unwrap();
+        comic::write_comic_info(&dir, &meta).await.unwrap();
+        let revision = meta.revision;
+
+        let (after, href) = set_comic_cover(&store, book_url, revision, "0001-002.jpg")
+            .await
+            .unwrap();
+        assert_eq!(href, "0001-002.jpg");
+        assert_eq!(after.cover.as_deref(), Some("0001-002.jpg"));
+        assert!(!dir.join("0000-001.jpg").exists(), "旧独立封面应删除");
+        let info = tokio::fs::read_to_string(dir.join(comic::COMIC_INFO_FILE))
+            .await
+            .unwrap();
+        assert!(info.contains("<PageCount>2</PageCount>"));
+        assert!(info.contains(r#"<Page Image="1" Type="FrontCover"/>"#));
+
+        // 不存在的页必须拒绝，且不能改掉现有封面。
+        let err = set_comic_cover(&store, book_url, after.revision, "0001-009.jpg")
+            .await
+            .unwrap_err();
+        assert!(matches!(err, EditError::NotFound(_)));
+        assert_eq!(
+            comic::read_meta(&dir, book_url).await.unwrap().cover.as_deref(),
+            Some("0001-002.jpg")
+        );
 
         std::fs::remove_dir_all(root).ok();
     }

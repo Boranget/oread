@@ -635,6 +635,31 @@
     }
   }
 
+  async function pickComicCover(page) {
+    if (!page || !page.href || busy === 'comic-cover') return;
+    err = '';
+    notice = '';
+    busy = 'comic-cover';
+    try {
+      const res = await api.saveComicCover({
+        book_url: bookUrl,
+        revision,
+        href: page.href,
+      });
+      revision = Number(res.revision) || revision;
+      coverHref = page.href;
+      coverPreview = thumbUrls[page.href] || '';
+      coverMime = page.mime || 'image/jpeg';
+      notice = '封面已更新';
+      dispatch('saved');
+      await load();
+    } catch (e) {
+      err = describeFailure(e, '选择封面');
+    } finally {
+      busy = '';
+    }
+  }
+
   async function onPageFile(e, page) {
     const file = e.currentTarget.files && e.currentTarget.files[0];
     e.currentTarget.value = '';
@@ -685,8 +710,8 @@
         <button class:on={tab === 'content'} on:click={() => switchTab('content')}>
           {kind === 'comic' ? '页面' : '正文'}
         </button>
+        <button class:on={tab === 'cover'} on:click={() => switchTab('cover')}>封面</button>
         {#if kind === 'text'}
-          <button class:on={tab === 'cover'} on:click={() => switchTab('cover')}>封面</button>
           <button class:on={tab === 'files'} on:click={() => switchTab('files')}>高级文件</button>
         {/if}
       </div>
@@ -896,32 +921,77 @@
         {:else}
           <p class="muted tiny-note">当前没有封面。</p>
         {/if}
-        {#if coverHref}<p class="muted tiny-note">文件：OEBPS/{coverHref}</p>{/if}
-        <div class="be-row">
-          <input type="file" accept="image/jpeg,image/webp" on:change={onCoverFile} />
-        </div>
-        <div class="be-actions">
-          <button on:click={saveCover} disabled={!coverPreview || busy === 'cover'}>
-            {busy === 'cover' ? '保存中…' : '保存封面'}
-          </button>
-        </div>
-        <div class="be-row">
-          <input
-            type="url"
-            placeholder="https://example.com/cover.jpg"
-            bind:value={coverUrl}
-            disabled={busy === 'cover-url'}
-          />
-          <button
-            on:click={saveCoverFromUrl}
-            disabled={!coverUrl.trim() || busy === 'cover-url'}
-          >
-            {busy === 'cover-url' ? '下载中…' : '从网络地址保存'}
-          </button>
-        </div>
-        <p class="muted tiny-note">
-          只接受 JPEG / WebP；也可以填图片直链，由服务端下载后写入书目录的 content.opf，馆藏列表会立即使用新封面。
-        </p>
+        {#if kind === 'text'}
+          {#if coverHref}<p class="muted tiny-note">文件：OEBPS/{coverHref}</p>{/if}
+          <div class="be-row">
+            <input type="file" accept="image/jpeg,image/webp" on:change={onCoverFile} />
+          </div>
+          <div class="be-actions">
+            <button on:click={saveCover} disabled={!coverPreview || busy === 'cover'}>
+              {busy === 'cover' ? '保存中…' : '保存封面'}
+            </button>
+          </div>
+          <div class="be-row">
+            <input
+              type="url"
+              placeholder="https://example.com/cover.jpg"
+              bind:value={coverUrl}
+              disabled={busy === 'cover-url'}
+            />
+            <button
+              on:click={saveCoverFromUrl}
+              disabled={!coverUrl.trim() || busy === 'cover-url'}
+            >
+              {busy === 'cover-url' ? '下载中…' : '从网络地址保存'}
+            </button>
+          </div>
+          <p class="muted tiny-note">
+            只接受 JPEG / WebP；也可以填图片直链，由服务端下载后写入书目录的 content.opf，馆藏列表会立即使用新封面。
+          </p>
+        {:else}
+          <p class="muted tiny-note">
+            {coverHref ? `文件：${coverHref}（书根目录）` : '当前没有封面；可以从章节页里选一页。'}
+          </p>
+          <div class="be-row">
+            <select bind:value={chapterRef} on:change={selectChapter}>
+              <option value="">选择章节…</option>
+              {#each chapters.filter((c) => !c.is_volume) as c}
+                <option value={refOf(c)}>{c.title}{c.cached ? '' : '（未缓存）'}</option>
+              {/each}
+            </select>
+          </div>
+          {#if selectedChapter}
+            <div class="be-pages">
+              {#each selectedChapter.pages as page, i}
+                <div class="be-page" class:be-page-current={coverHref === page.href}>
+                  {#if thumbUrls[page.href]}
+                    <img src={thumbUrls[page.href]} alt={`第 ${i + 1} 页`} />
+                  {:else}
+                    <div class="be-page-ph">第 {i + 1} 页</div>
+                  {/if}
+                  <div class="be-actions">
+                    <button
+                      class="ghost"
+                      disabled={busy === 'comic-cover' || coverHref === page.href}
+                      on:click={() => pickComicCover(page)}
+                    >
+                      {coverHref === page.href
+                        ? '当前封面'
+                        : busy === 'comic-cover'
+                          ? '设置中…'
+                          : '设为封面'}
+                    </button>
+                  </div>
+                </div>
+              {/each}
+            </div>
+          {:else}
+            <p class="muted tiny-note">先选择一话，再从页里选封面。</p>
+          {/if}
+          <p class="muted tiny-note">
+            漫画封面只记录在 oread.json，并同步写入 ComicInfo.xml 的 FrontCover；导出 CBZ 时作为第一页。
+          </p>
+        {/if}
       {:else if tab === 'files'}
         <p class="muted tiny-note">
           源码 / 文件编辑只保留给高级场景：改 CSS、修 OPF、跨文件替换与 Check book。日常改正文请用「正文」。

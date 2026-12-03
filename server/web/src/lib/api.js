@@ -659,6 +659,14 @@ export const api = {
       intro: seed.intro,
       book_source_type: seed.bookSourceType,
       kind: seed.kind,
+      ...(seed.allowDuplicate ? { allow_duplicate: true } : {}),
+    }),
+  // 入馆前查重：只返回疑似已有的书，不落库、不排队。
+  libraryCollectCheck: (bookUrl, seed = {}) =>
+    request('POST', '/library/collect/check', {
+      book_url: bookUrl,
+      name: seed.name,
+      author: seed.author,
     }),
   // 移出馆藏（管理员）：降级为临时缓存
   libraryRelease: (bookUrl) => request('POST', '/library/release', { book_url: bookUrl }),
@@ -706,6 +714,9 @@ export const api = {
   // 换封面 / 换漫画单页：data 为 base64（可带 data URL 前缀）
   saveBookCover: (body) =>
     request('POST', '/library/book/edit/cover', body, { timeout: 60000 }),
+  // 漫画封面：从已有页 / 独立封面页里选，href 必须是书目录里真实存在的文件
+  saveComicCover: (body) =>
+    request('POST', '/library/book/edit/comic/cover', body, { timeout: 60000 }),
   replaceComicPage: (body) =>
     request('POST', '/library/book/edit/page', body, { timeout: 60000 }),
 

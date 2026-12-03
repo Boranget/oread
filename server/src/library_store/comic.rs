@@ -24,6 +24,21 @@ pub const COMIC_INFO_FILE: &str = "ComicInfo.xml";
 /// 本地图片 URL 的 scheme。图片代理见到它就直接读书目录，不发起任何网络请求。
 pub const LOCAL_IMAGE_SCHEME: &str = "oread-img://";
 
+/// 独立封面页的文件名前缀：`0000-001.jpg`。
+///
+/// 书源封面不是正文页，但 CBZ 阅读器会把目录里的图片全部按文件名顺序展示；
+/// 用 `0000-` 前缀可以保证它排在 `0001-...` 之前，同时不占用任何章节序号。
+pub const COVER_PREFIX: &str = "0000-";
+
+/// 是否是独立封面页（不是章节页）。
+pub fn is_standalone_cover(href: &str) -> bool {
+    Path::new(href)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .map(|name| name.starts_with(COVER_PREFIX))
+        .unwrap_or(false)
+}
+
 /// 漫画书目录的语义投影（`oread.json`）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ComicMeta {
@@ -240,14 +255,25 @@ pub fn to_comic_info(meta: &ComicMeta) -> String {
         }
     }
     let pages: Vec<&ComicPage> = meta.chapters.iter().flat_map(|c| c.pages.iter()).collect();
-    let cover_index = meta
-        .cover
-        .as_deref()
-        .and_then(|cover| pages.iter().position(|page| page.href == cover));
-    let _ = writeln!(s, "  <PageCount>{}</PageCount>", pages.len());
-    if !pages.is_empty() {
+    let cover = meta.cover.as_deref().map(str::trim).filter(|c| !c.is_empty());
+    // 封面可以是章节里的一页，也可以是根目录下的独立封面页（`0000-001.jpg`）。
+    // 后者不在章节页表里，导出时必须补成第 0 页，否则标准阅读器找不到封面。
+    let standalone = cover
+        .filter(|cover| !pages.iter().any(|page| page.href == *cover))
+        .map(str::to_string);
+    let offset = usize::from(standalone.is_some());
+    let cover_index = cover
+        .and_then(|cover| pages.iter().position(|page| page.href == cover))
+        .map(|index| index + offset);
+    let total = pages.len() + offset;
+    let _ = writeln!(s, "  <PageCount>{total}</PageCount>");
+    if total > 0 {
         s.push_str("  <Pages>\n");
+        if standalone.is_some() {
+            s.push_str("    <Page Image=\"0\" Type=\"FrontCover\"/>\n");
+        }
         for (index, page) in pages.iter().enumerate() {
+            let index = index + offset;
             let kind = if cover_index == Some(index) {
                 "FrontCover"
             } else {
@@ -320,7 +346,15 @@ async fn synth_meta(dir: &Path, book_url: &str) -> io::Result<ComicMeta> {
 
     let mut files = list_image_files(dir).await?;
     files.sort();
+    // 独立封面页 `0000-*` 不属于任何章节：否则会被反推成「第 0 章」，
+    // 阅读时多出一章只有封面的内容。
+    let standalone_cover = files
+        .iter()
+        .find(|file| is_standalone_cover(file))
+        .cloned();
+    files.retain(|file| !is_standalone_cover(file));
     if files.is_empty() {
+        meta.cover = standalone_cover;
         return Ok(meta);
     }
 
@@ -351,15 +385,20 @@ async fn synth_meta(dir: &Path, book_url: &str) -> io::Result<ComicMeta> {
             pages: files.into_iter().map(page_of).collect(),
         });
     }
-    // 与导入路径保持一致：ComicInfo 指定 FrontCover 时优先，否则第一页。
-    let front_cover = info.front_cover;
-    meta.cover = front_cover
-        .and_then(|idx| {
-            meta.chapters
-                .iter()
-                .flat_map(|c| c.pages.iter())
-                .nth(idx)
-                .map(|p| p.href.clone())
+    // 与导入路径保持一致：独立封面页优先，其次 ComicInfo 指定的 FrontCover，
+    // 最后回退到第一页。独立封面占第 0 页，映射 FrontCover 时要减去这个偏移。
+    let offset = usize::from(standalone_cover.is_some());
+    meta.cover = standalone_cover
+        .or_else(|| {
+            info.front_cover.and_then(|idx| {
+                idx.checked_sub(offset).and_then(|idx| {
+                    meta.chapters
+                        .iter()
+                        .flat_map(|c| c.pages.iter())
+                        .nth(idx)
+                        .map(|p| p.href.clone())
+                })
+            })
         })
         .or_else(|| {
             meta.chapters
@@ -763,6 +802,31 @@ mod tests {
         assert_eq!(chapter_key("cover.jpg"), None);
     }
 
+    #[test]
+    fn standalone_cover_is_page_zero_in_comic_info() {
+        assert!(is_standalone_cover("0000-001.jpg"));
+        assert!(!is_standalone_cover("0001-001.jpg"));
+
+        let mut meta = ComicMeta::new("https://x/book", "漫画");
+        meta.chapters.push(ComicChapter {
+            id: "ch-0001".into(),
+            title: "第一章".into(),
+            url: None,
+            is_volume: false,
+            pages: ["0001-001.jpg", "0001-002.jpg"]
+                .into_iter()
+                .map(|href| page_of(href.to_string()))
+                .collect(),
+        });
+        meta.cover = Some("0000-001.jpg".into());
+        let out = to_comic_info(&meta);
+        assert!(out.contains("<PageCount>3</PageCount>"));
+        assert!(out.contains(r#"<Page Image="0" Type="FrontCover"/>"#));
+        assert!(out.contains(r#"<Page Image="1" Type="Story"/>"#));
+        assert!(out.contains(r#"<Page Image="2" Type="Story"/>"#));
+        assert_eq!(parse_comic_info(&out).front_cover, Some(0));
+    }
+
     #[tokio::test]
     async fn synthesizes_toc_for_plain_cbz_dir() {
         let dir = std::env::temp_dir().join(format!(
@@ -792,6 +856,34 @@ mod tests {
         assert_eq!(meta.chapters[0].pages.len(), 2);
         assert_eq!(meta.chapters[1].pages[0].href, "0002-001.webp");
         assert_eq!(meta.chapters[1].pages[0].mime, "image/webp");
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn synth_skips_standalone_cover_chapter() {
+        let dir = std::env::temp_dir().join(format!(
+            "oread-comic-cover-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(COMIC_INFO_FILE),
+            "<ComicInfo><Title>带封面</Title><Pages><Page Image=\"0\" Type=\"FrontCover\"/></Pages></ComicInfo>",
+        )
+        .unwrap();
+        for name in ["0000-001.jpg", "0001-001.jpg", "0001-002.jpg"] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+
+        let meta = read_meta(&dir, "https://x/book").await.unwrap();
+        assert_eq!(meta.chapters.len(), 1, "独立封面不能变成第 0 章");
+        assert_eq!(meta.chapters[0].pages.len(), 2);
+        assert_eq!(meta.cover.as_deref(), Some("0000-001.jpg"));
 
         let _ = std::fs::remove_dir_all(dir);
     }
