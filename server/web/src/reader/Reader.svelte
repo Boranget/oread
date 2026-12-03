@@ -20,6 +20,7 @@
   import { createProgressTracker } from './readerProgress.js';
   import { createToastTimer } from './readerSession.js';
   import { loadReaderPrefs, saveReaderPref } from './readerPrefs.js';
+  import { togglePanel as nextPanel, closePanel } from './readerChrome.js';
   import { createGestures } from './readerGestures.js';
   import { packPages, pageForPara } from './readerPaginate.js';
   import { turnDuration, turnStep } from './readerTurn.js';
@@ -73,8 +74,14 @@
   });
   const imgState = imageLoader.state;
 
-  let showToc = false;
-  let showPanel = false;
+  // 侧栏/弹层：同一时间只打开一个，用单个 active 名称代替 5 个布尔，
+  // 避免「开 A 忘关 B」导致多个面板叠在一起。
+  let panel = '';
+  $: showToc = panel === 'toc';
+  $: showPanel = panel === 'panel';
+  $: showBookmarks = panel === 'bookmarks';
+  $: showSearch = panel === 'search';
+  $: showJump = panel === 'jump';
   let showExport = false;
   let showEditor = false;
   let editorSaved = false;
@@ -95,12 +102,6 @@
   let width = initialLayout.width;
   let fontFamily = initialLayout.fontFamily;
 
-  // 书签 / 书内搜索
-  let showBookmarks = false;
-  let showSearch = false;
-
-  // 跳转定位（章节 + 章内比例/页码 + 段落）
-  let showJump = false;
   // 本机阅读偏好（模式/亮度/字形/速度/跨页）统一从 readerPrefs 读取。
   const localPrefs = loadReaderPrefs();
   let readMode = localPrefs.readMode;
@@ -183,7 +184,7 @@
     getPageCount: () => pageCount,
     getSpeed: () => autoSpeed,
     setOn: (v) => (autoOn = v),
-    onStart: () => (showPanel = false),
+    onStart: () => (panel = ''),
     toast: showToast,
   });
 
@@ -210,9 +211,8 @@
   const gestures = createGestures({
     getScrollEl: () => scrollEl,
     isPaged: () => isPaged,
-    isBlocked: () =>
-      !current || contentLoading || showToc || showPanel || showBookmarks || showSearch || showJump,
-    panelsOpen: () => showToc || showPanel || showBookmarks || showSearch || showJump,
+    isBlocked: () => !current || contentLoading || panel !== '',
+    panelsOpen: () => panel !== '',
     prevPage,
     nextPage,
     toggleControls,
@@ -227,17 +227,12 @@
     isExportOpen: () => showExport,
     onEscape: () => {
       if (showExport) showExport = false;
-      else if (showSearch) showSearch = false;
-      else if (showBookmarks) showBookmarks = false;
-      else if (showJump) showJump = false;
-      else if (showPanel) showPanel = false;
-      else if (showToc) showToc = false;
+      else if (panel) panel = '';
     },
   });
 
   // 面板/弹窗打开、自动滚动时保持控制栏；其余时间按阅读节奏自动隐藏。
-  $: panelsOpen =
-    showToc || showPanel || showBookmarks || showSearch || showJump || showExport || showEditor;
+  $: panelsOpen = panel !== '' || showExport || showEditor;
   $: if (panelsOpen || !controlsVisible || autoOn) {
     clearTimeout(chromeTimer);
     chromeTimer = null;
@@ -752,7 +747,7 @@
     };
     contentLoading = true;
     contentError = '';
-    showToc = false;
+    panel = '';
     suppressScroll = true;
     restored = false;
     // book_url 三级回填（缓存 → 请求参数 → library_chapters 反查）由后端负责，
@@ -812,30 +807,20 @@
 
   function chooseChapter(pos) {
     if (pos === currentPos) {
-      showToc = false;
+      panel = '';
       return;
     }
     openChapter(pos, { ratio: 0 });
   }
 
   function toggleToc() {
-    if (!showToc) {
-      showPanel = false;
-      showBookmarks = false;
-      showSearch = false;
-      showJump = false;
-    }
-    showToc = !showToc;
+    panel = nextPanel(panel, 'toc');
   }
 
   // ---- 跳转定位：章节 + 章内比例/页码 + 段落 ----
   function openJump() {
     if (currentPos < 0) return;
-    showPanel = false;
-    showToc = false;
-    showBookmarks = false;
-    showSearch = false;
-    showJump = true;
+    panel = 'jump';
   }
 
   async function gotoJump({ idx, ratio, para }) {
@@ -882,27 +867,17 @@
 
   // ---- 书签：位置沿用阅读进度同一套 0..1 章内比例 ----
   function togglePanel() {
-    if (!showPanel) {
-      showToc = false;
-      showBookmarks = false;
-      showSearch = false;
-      showJump = false;
-    }
-    showPanel = !showPanel;
+    panel = nextPanel(panel, 'panel');
   }
 
   function toggleBookmarks() {
-    showSearch = false;
-    showPanel = false;
-    showToc = false;
-    showJump = false;
-    showBookmarks = !showBookmarks;
+    panel = nextPanel(panel, 'bookmarks');
   }
 
   async function gotoBookmark(bm) {
     const idx = clamp(Number(bm.chapter_index) || 0, 0, Math.max(0, chapters.length - 1));
     const ratio = clamp01(bm.position);
-    showBookmarks = false;
+    panel = '';
     if (idx === currentPos && current) {
       // 同章直接复用已有比例定位，不重新请求正文
       cancelTurnQueue();
@@ -916,17 +891,13 @@
 
   // ---- 书内搜索：后端只检索已缓存正文，complete=false 要如实提示 ----
   function toggleBookSearch() {
-    showBookmarks = false;
-    showPanel = false;
-    showToc = false;
-    showJump = false;
-    showSearch = !showSearch;
+    panel = nextPanel(panel, 'search');
   }
 
   async function gotoSearchHit(hit) {
     const idx = clamp(Number(hit.chapter_index) || 0, 0, Math.max(0, chapters.length - 1));
     const q = String(hit.query || '').trim().toLowerCase();
-    showSearch = false;
+    panel = '';
     await openChapter(idx, { ratio: 0 });
     // 复用段落定位：找到第一个含关键词的段落再滚过去
     if (!q) return;
@@ -1546,7 +1517,7 @@
     show={showToc}
     chapters={chapters}
     currentPos={currentPos}
-    on:close={() => (showToc = false)}
+    on:close={() => (panel = closePanel(panel, 'toc'))}
     on:choose={(e) => chooseChapter(e.detail)}
   />
 
@@ -1565,7 +1536,7 @@
     autoOn={autoOn}
     autoSpeed={autoSpeed}
     canEdit={isAdmin}
-    on:close={() => (showPanel = false)}
+    on:close={() => (panel = closePanel(panel, 'panel'))}
     on:mode={(e) => changeMode(e.detail)}
     on:spread={(e) => setSpread(e.detail)}
     on:font-step={(e) => stepFont(e.detail)}
@@ -1581,7 +1552,7 @@
     on:bookmarks={toggleBookmarks}
     on:search={toggleBookSearch}
     on:edit={() => {
-      showPanel = false;
+      panel = '';
       editorSaved = false;
       showEditor = true;
     }}
@@ -1594,7 +1565,7 @@
     chapterTitle={chapters[currentPos]?.title || ''}
     hasContent={!!current}
     getRatio={() => progress.currentRatio()}
-    on:close={() => (showBookmarks = false)}
+    on:close={() => (panel = closePanel(panel, 'bookmarks'))}
     on:goto={(e) => gotoBookmark(e.detail)}
     on:toast={(e) => showToast(e.detail)}
   />
@@ -1602,7 +1573,7 @@
   <ReaderSearch
     bookUrl={book.bookUrl}
     show={showSearch}
-    on:close={() => (showSearch = false)}
+    on:close={() => (panel = closePanel(panel, 'search'))}
     on:goto={(e) => gotoSearchHit(e.detail)}
   />
 
@@ -1615,7 +1586,7 @@
     pageCount={pageCount}
     isPaged={isPaged}
     parasCount={paras.length}
-    on:close={() => (showJump = false)}
+    on:close={() => (panel = closePanel(panel, 'jump'))}
     on:jump={(e) => gotoJump(e.detail)}
   />
 
