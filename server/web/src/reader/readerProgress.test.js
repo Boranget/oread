@@ -34,9 +34,6 @@ function makeTracker(overrides = {}) {
     isPaged: () => st.paged,
     getViewW: () => st.viewW,
     getPageCount: () => st.pageCount,
-    setPageCount: (n) => {
-      st.pageCount = n;
-    },
     getPageIndex: () => st.pageIndex,
     setPageIndex: (i) => {
       st.pageIndex = i;

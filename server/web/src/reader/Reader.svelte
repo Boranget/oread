@@ -22,7 +22,7 @@
   import { packPages, pageForPara } from './readerPaginate.js';
   import { turnDuration, turnStep } from './readerTurn.js';
   import { clamp, clamp01, clampPos, isReadable, num, sibling } from './readerMath.js';
-  import { applyTheme } from '../lib/theme.js';
+  import { setTheme as persistTheme } from '../lib/theme.js';
   import {
     FONT_STACKS,
     WIDTH_OPTIONS,
@@ -30,6 +30,7 @@
     readLocalLayout,
     syncLayoutSettings,
     widthPxFromId,
+    writeLocalLayout,
   } from '../lib/readingPrefs.js';
 
   export let book; // { bookUrl, sourceId, name, author, coverUrl, intro }
@@ -197,7 +198,6 @@
     isPaged: () => isPaged,
     getViewW: () => viewW,
     getPageCount: () => pageCount,
-    setPageCount: (n) => (pageCount = n),
     getPageIndex: () => pageIndex,
     setPageIndex: (i) => (pageIndex = i),
     getSuppress: () => suppressScroll,
@@ -1362,17 +1362,17 @@
   }
   function setTheme(t) {
     applyStyle(() => (theme = t));
-    // 与设置页共用全局主题（html[data-theme]），阅读器内选择也会同步整站配色
-    applyTheme(t);
+    // 与设置页共用全局主题（html[data-theme]）并持久化到账号设置
+    void persistTheme(t);
   }
   function setWidth(w) {
     if (!WIDTH_OPTIONS.some((x) => x.id === w)) return;
-    localStorage.setItem('oread_read_width', w);
+    writeLocalLayout(w, fontFamily);
     applyStyle(() => (width = w));
   }
   function setFontFamily(f) {
     if (!FONT_STACKS[f]) return;
-    localStorage.setItem('oread_font_family', f);
+    writeLocalLayout(width, f);
     applyStyle(() => (fontFamily = f));
   }
   function setSpread(m) {
@@ -1543,14 +1543,15 @@
   {/if}
 
   <ReaderToc
-    bind:show={showToc}
+    show={showToc}
     chapters={chapters}
     currentPos={currentPos}
+    on:close={() => (showToc = false)}
     on:choose={(e) => chooseChapter(e.detail)}
   />
 
   <ReaderSettings
-    bind:show={showPanel}
+    show={showPanel}
     readMode={readMode}
     spreadMode={spreadMode}
     effFont={effFont}
@@ -1564,6 +1565,7 @@
     autoOn={autoOn}
     autoSpeed={autoSpeed}
     canEdit={isAdmin}
+    on:close={() => (showPanel = false)}
     on:mode={(e) => changeMode(e.detail)}
     on:spread={(e) => setSpread(e.detail)}
     on:font-step={(e) => stepFont(e.detail)}
@@ -1587,23 +1589,25 @@
 
   <ReaderBookmarks
     bookUrl={book.bookUrl}
-    bind:show={showBookmarks}
+    show={showBookmarks}
     currentPos={currentPos}
     chapterTitle={chapters[currentPos]?.title || ''}
     hasContent={!!current}
     getRatio={() => progress.currentRatio()}
+    on:close={() => (showBookmarks = false)}
     on:goto={(e) => gotoBookmark(e.detail)}
     on:toast={(e) => showToast(e.detail)}
   />
 
   <ReaderSearch
     bookUrl={book.bookUrl}
-    bind:show={showSearch}
+    show={showSearch}
+    on:close={() => (showSearch = false)}
     on:goto={(e) => gotoSearchHit(e.detail)}
   />
 
   <ReaderJump
-    bind:show={showJump}
+    show={showJump}
     chapters={chapters}
     currentPos={currentPos}
     getRatio={() => progress.currentRatio()}
@@ -1611,6 +1615,7 @@
     pageCount={pageCount}
     isPaged={isPaged}
     parasCount={paras.length}
+    on:close={() => (showJump = false)}
     on:jump={(e) => gotoJump(e.detail)}
   />
 

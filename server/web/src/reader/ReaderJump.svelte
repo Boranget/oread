@@ -65,12 +65,12 @@
       ratio = (clamp(Math.round(num(jumpPage, pageIndex + 1)), 1, pageCount) - 1) / (pageCount - 1);
     }
     const para = Math.round(num(jumpPara, 0));
-    show = false;
+    dispatch('close');
     dispatch('jump', { idx, ratio, para });
   }
 
   function close() {
-    show = false;
+    dispatch('close');
   }
 </script>
 

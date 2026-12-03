@@ -1,4 +1,4 @@
-// 阅读器正文解析：从后端返回的 HTML 片段里保留 <img>，切成文本段/图片段。
+// 阅读器正文解析：优先使用后端语义块（blocks），旧服务端只有 HTML 时才回退。
 // 抽成纯函数便于 node --test 回归（相对地址、懒加载属性与 HTML 实体）。
 
 const IMG_TAG_RE = /<img\b[^>]*>/gi;
@@ -42,6 +42,8 @@ export function absImg(raw, base) {
   }
 }
 
+// LEGACY：HTML→纯文本段落，仅供旧服务端 / 缺少 blocks 的兼容路径使用。
+// 新语义（heading/list/code/table/math 等）只走 blocksToParas，不要再扩展这里的解析。
 export function textToParas(html) {
   const text = String(html || '')
     .replace(/<\s*(br|\/p|\/div|\/h[1-6]|\/li|\/tr|\/blockquote)\s*\/?\s*>/gi, '\n')
@@ -127,7 +129,9 @@ export function blocksToParas(blocks, base) {
   return out;
 }
 
-// 正文解析：保留 <img>，按页面顺序切成文本段 / 图片段，图片随后走代理加载
+// LEGACY：HTML→段落回退路径。仅用于旧服务端 / 响应缺少 blocks 的兼容场景；
+// 保留 <img>，按页面顺序切成文本段 / 图片段，图片随后走代理加载。
+// 新代码只需调用 blocksToParas，不要在该回退路径上增加新语义。
 export function htmlToParas(html, base) {
   const src = String(html || '');
   const out = [];

@@ -93,7 +93,7 @@
   }
 
   function close() {
-    show = false;
+    dispatch('close');
   }
 </script>
 

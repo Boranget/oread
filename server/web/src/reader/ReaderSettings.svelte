@@ -25,7 +25,7 @@
   const spreadName = { auto: '自动', on: '双页', off: '单页' };
 
   function close() {
-    show = false;
+    dispatch('close');
   }
 </script>
 

@@ -10,7 +10,6 @@ export function createProgressTracker({
   isPaged,
   getViewW,
   getPageCount,
-  setPageCount,
   getPageIndex,
   setPageIndex,
   getSuppress,
