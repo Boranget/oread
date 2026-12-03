@@ -20,8 +20,6 @@ use crate::routes::AppState;
 
 /// 单章内图片下载并发。与章节并发相乘后仍远低于交互阅读的优先级。
 const IMAGE_PARALLEL: usize = 3;
-/// 落盘图片的单张上限：超过只保留清单，不写进书目录（与进程内 LRU 一致）。
-const IMAGE_KEEP_MAX: usize = 2 * 1024 * 1024;
 /// 单章漫画下载到内存的上限；超过则整章失败，避免一次任务把内存吃光。
 const IMAGE_CHAPTER_MAX_BYTES: usize = 256 * 1024 * 1024;
 
@@ -346,6 +344,8 @@ async fn run_job(state: &AppState, job: &JobRow) -> anyhow::Result<&'static str>
         .iter()
         .filter(|o| matches!(o, ChapterOutcome::Failed))
         .count();
+    // 封面也是「入馆即本地」的一部分：章节全下完但封面没落盘，任务仍是 partial。
+    let cover_ok = ensure_cover(state, job, &source).await;
     // 目录是权威：按书目录重算占用。
     if let Err(e) =
         crate::library_store::usage::refresh_rollup(&state.library, &state.store(), &job.book_url)
@@ -353,11 +353,95 @@ async fn run_job(state: &AppState, job: &JobRow) -> anyhow::Result<&'static str>
     {
         tracing::warn!(book = %job.book_url, error = %e, "refresh usage failed");
     }
-    Ok(if failed_n == 0 {
-        library::JOB_DONE
+    if failed_n == 0 && cover_ok {
+        // 全部本地化后才清来源：失败时保留，重试任务还要用。
+        clear_source_info(state, &job.book_url).await;
+        Ok(library::JOB_DONE)
     } else {
-        library::JOB_PARTIAL
-    })
+        Ok(library::JOB_PARTIAL)
+    }
+}
+
+/// 确保书源封面已落进书目录。返回 false 表示有封面 URL 但没下载成功。
+///
+/// 管理员换过的封面是权威：目录里已有封面就直接跳过，不覆盖。
+async fn ensure_cover(
+    state: &AppState,
+    job: &JobRow,
+    source: &crate::entities::BookSource,
+) -> bool {
+    let cover: Option<String> =
+        sqlx::query_scalar("SELECT cover_url FROM library_books WHERE book_url = ?1")
+            .bind(&job.book_url)
+            .fetch_optional(&state.library)
+            .await
+            .ok()
+            .flatten()
+            .flatten();
+    let Some(cover) = cover.map(|c| c.trim().to_string()).filter(|c| !c.is_empty()) else {
+        return true;
+    };
+    if has_local_cover(state, &job.book_url).await {
+        return true;
+    }
+    match crate::library_store::write::ingest_cover(
+        &state.store(),
+        &job.book_url,
+        Some(&cover),
+        source,
+    )
+    .await
+    {
+        Ok(_) => true,
+        Err(e) => {
+            tracing::warn!(
+                book = %job.book_url,
+                cover = %cover,
+                error = %e,
+                "ingest cover failed; job stays partial"
+            );
+            false
+        }
+    }
+}
+
+async fn has_local_cover(state: &AppState, book_url: &str) -> bool {
+    if let Ok(Some(opened)) = state.store().open_book(book_url).await {
+        if let Some(cover) = &opened.meta.cover {
+            if crate::library_store::safe_join(&opened.dir.join("OEBPS"), &cover.href)
+                .map(|path| path.is_file())
+                .unwrap_or(false)
+            {
+                return true;
+            }
+        }
+    }
+    if let Ok(Some(opened)) = state.store().open_comic(book_url).await {
+        if let Some(href) = opened.meta.cover.as_deref() {
+            if crate::library_store::safe_join(&opened.dir, href)
+                .map(|path| path.is_file())
+                .unwrap_or(false)
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// 严格本地化完成后清掉来源字段；`book_url` 作为稳定主键保留。
+async fn clear_source_info(state: &AppState, book_url: &str) {
+    let result = sqlx::query(
+        "UPDATE library_books SET cover_url = NULL, toc_url = NULL, \
+            origin = NULL, origin_name = NULL \
+         WHERE book_url = ?1 AND tier = 'collection' AND local_only = 1",
+    )
+    .bind(book_url)
+    .execute(&state.library)
+    .await;
+    if let Err(e) = result {
+        tracing::warn!(book = %book_url, error = %e, "clear source info failed");
+    }
 }
 
 enum ChapterOutcome {
@@ -463,8 +547,8 @@ async fn fetch_and_store(
 /// 漫画章节：抓图片清单 + 下载整章图片，直接写进书目录（`oread.json` 页表）。
 ///
 /// 书目录是唯一副本：图片下载完整后交给 `save_comic_pages`，不写任何旧缓存表。
-/// 单张超过 `IMAGE_KEEP_MAX` 的图只保留清单、不落盘（在线仍可经代理读到）。
-/// 任何一张图抓取失败/缺页时不写页表，下次任务会再试。
+/// 任何一张图抓取失败/超限/缺页时整章失败，不写页表，下次任务会再试；
+/// 不再保留「只留清单、在线兜底」的半本地状态。
 async fn fetch_comic(
     state: &AppState,
     source: &crate::entities::BookSource,
@@ -489,7 +573,7 @@ async fn fetch_comic(
                     return (i, Ok(None));
                 }
                 match crate::image_fetch::fetch(source, &img.url, Some(&referer), max_body).await {
-                    Ok(f) if f.data.len() <= IMAGE_KEEP_MAX => (
+                    Ok(f) => (
                         i,
                         Ok(Some(FetchedImage {
                             data: f.data,
@@ -498,8 +582,6 @@ async fn fetch_comic(
                             height: f.height,
                         })),
                     ),
-                    // 超大图：跳过落盘，但清单里的 URL 仍保留（在线仍可经代理读到）。
-                    Ok(_) => (i, Ok(None)),
                     Err(e) => (i, Err(e)),
                 }
             }
@@ -511,7 +593,6 @@ async fn fetch_comic(
     // 按清单顺序回填，`buffer_unordered` 的完成顺序不可靠。
     let mut fetched: Vec<Option<FetchedImage>> = (0..imgs.images.len()).map(|_| None).collect();
     let mut failed = 0usize;
-    let mut missing = 0usize;
     let mut total_bytes = 0usize;
     for (i, outcome) in outcomes {
         match outcome {
@@ -527,12 +608,8 @@ async fn fetch_comic(
                 }
                 fetched[i] = Some(img);
             }
-            Ok(None) => {
-                // 超大图只留清单；空 URL 是源页本身没有这一页。
-                if !imgs.images[i].url.trim().is_empty() {
-                    missing += 1;
-                }
-            }
+            // 只有空 URL 会走到这里：源页本身没有这一页，跳过即可。
+            Ok(None) => {}
             Err(e) => {
                 failed += 1;
                 tracing::warn!(
@@ -555,12 +632,6 @@ async fn fetch_comic(
             IMAGE_CHAPTER_MAX_BYTES / 1024 / 1024
         );
     }
-    // 缺页（超大图/空页）时不写不完整的页表，避免离线阅读缺页；下次任务会再试
-    // （超大图由在线代理兜底）。
-    if missing > 0 {
-        return Ok(());
-    }
-
     let mut pages = Vec::with_capacity(imgs.images.len());
     for (img, fetched) in imgs.images.iter().zip(fetched) {
         if img.url.trim().is_empty() {
@@ -575,7 +646,8 @@ async fn fetch_comic(
             mime: fetched.mime,
             width: fetched.width.or(img.width),
             height: fetched.height.or(img.height),
-            source_url: Some(img.url.clone()),
+            // 入馆即本地：页表不再保留书源 URL。
+            source_url: None,
         });
     }
     match crate::library_store::write::save_comic_pages(

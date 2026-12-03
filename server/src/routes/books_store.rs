@@ -566,6 +566,13 @@ pub(crate) async fn save_text_prefer_dir(
         (Some(src), Some((_, dir))) => ingest_images(src, &dir, &c.url, &mut blocks).await,
         _ => Vec::new(),
     };
+    // 新馆藏严格本地：只要还有图片指向书源，整章失败、不落盘，交给任务重试。
+    if crate::library::is_local_only(lib, book_url).await {
+        let remote = remote_image_count(&blocks);
+        if remote > 0 {
+            anyhow::bail!("本章有 {remote} 张插图未能本地化");
+        }
+    }
     match crate::library_store::write::save_text_chapter_tracked(
         store, book_url, &c.url, &blocks, &images,
     )
@@ -593,6 +600,22 @@ pub(crate) async fn save_text_prefer_dir(
         Ok(None) => Ok(false),
         Err(e) => Err(e.into()),
     }
+}
+
+/// 统计正文块里仍指向远端的图片。严格本地模式下 > 0 就整章失败。
+fn remote_image_count(blocks: &[boranlib_ebook::html::Block]) -> usize {
+    use boranlib_ebook::html::Block;
+    blocks
+        .iter()
+        .filter(|block| match block {
+            Block::Image { src, .. } => {
+                let src = src.trim();
+                // 只算真正的在线地址：`data:` 是内嵌图片，离线可读，不算远程。
+                src.starts_with("http://") || src.starts_with("https://") || src.starts_with("//")
+            }
+            _ => false,
+        })
+        .count()
 }
 
 /// 单章最多落盘的插图数；超出部分仍保留远程地址，由图片代理按需读取。

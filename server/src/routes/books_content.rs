@@ -82,6 +82,14 @@ pub(super) async fn content(
     let mut c = match dir_content {
         Some(c) => c,
         None => {
+            // 新馆藏只读本地：缺章直接返回「尚未完成」，不回源抓正文。
+            if let Some(book_url) = book_hint.as_deref() {
+                if crate::library::is_local_only(&s.library, book_url).await {
+                    return Err(AppError::Conflict(
+                        "本章尚未下载完成，请稍后重试".into(),
+                    ));
+                }
+            }
             // 同用户同章节并发未命中只抓取一次：等待者拿到闸门后先重查目录。
             let _flight = crate::routes::inflight::acquire(format!(
                 "{}|{}|{}",

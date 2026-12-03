@@ -530,10 +530,12 @@ pub async fn seed_book_meta(
 /// 入馆：置为 `collection` 并记录入馆时间。返回是否为新入馆（幂等）。
 pub async fn collect(pool: &SqlitePool, book_url: &str) -> anyhow::Result<bool> {
     ensure_book(pool, book_url).await?;
+    // 新入馆的书一律按「馆藏即本地」处理：阅读路径不再回退书源。
+    // 旧馆藏保持 local_only=0，避免升级后旧书缺章直接读不了。
     let changed = sqlx::query(
-        "UPDATE library_books SET tier = 'collection', \
+        "UPDATE library_books SET tier = 'collection', local_only = 1, \
            collected_at = COALESCE(collected_at, ?2) \
-         WHERE book_url = ?1 AND tier <> 'collection'",
+         WHERE book_url = ?1 AND (tier <> 'collection' OR local_only <> 1)",
     )
     .bind(book_url)
     .bind(now_ms())
@@ -541,6 +543,22 @@ pub async fn collect(pool: &SqlitePool, book_url: &str) -> anyhow::Result<bool> 
     .await?
     .rows_affected();
     Ok(changed > 0)
+}
+
+/// 是否按「馆藏即本地」读取：collection 且 local_only=1。
+///
+/// 旧馆藏 `local_only=0`，仍允许在线兜底，避免升级后缺章的书直接读不了。
+pub async fn is_local_only(pool: &SqlitePool, book_url: &str) -> bool {
+    sqlx::query_scalar::<_, i64>(
+        "SELECT local_only FROM library_books WHERE book_url = ?1 AND tier = 'collection'",
+    )
+    .bind(book_url)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten()
+    .unwrap_or(0)
+        != 0
 }
 
 /// 移出馆藏：降级为临时缓存，内容先留着，交给 TTL 或手动删除。

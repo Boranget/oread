@@ -183,6 +183,10 @@ pub(super) async fn load_comic_images(
             }
         }
     }
+    // 新馆藏只读本地：页表还没落盘时不再回源抓图。
+    if crate::library::is_local_only(&s.library, book_url).await {
+        return Err("本章尚未下载完成，请稍后刷新".into());
+    }
     let parsed = web_book::chapter_images(source, chapter)
         .await
         .map_err(|e| format!("本章图片抓取失败: {e}"))?;

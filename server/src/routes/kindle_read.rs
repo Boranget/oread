@@ -50,6 +50,17 @@ pub(super) async fn read(
     let mut c: BookContent = match dir_content {
         Some(c) => c,
         None => {
+            // 新馆藏只读本地：缺章显示下载中并自动刷新，绝不回源抓正文。
+            if crate::library::is_local_only(&s.library, &q.book).await {
+                let body = notice_page(
+                    "尚未完成",
+                    "本章还在下载中，页面会自动刷新；也可以先返回书架。",
+                    &qlink("/k", fs, vp),
+                    "返回书架",
+                    vp,
+                );
+                return page_refresh("下载中", fs, &body, vp, 5);
+            }
             let mut fetched = match web_book::chapter_content(&source, chapter).await {
                 Ok(c) => c,
                 Err(e) => return err_page(&format!("正文抓取失败: {e}"), vp),

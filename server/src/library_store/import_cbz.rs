@@ -204,14 +204,15 @@ async fn upsert_library_comic(
     let chapter_count = meta.chapters.iter().filter(|c| !c.is_volume).count() as i64;
     sqlx::query(
         "INSERT INTO library_books (
-            book_url, book_source_type, total_chapter_num, tier,
+            book_url, book_source_type, total_chapter_num, tier, local_only,
             collected_at, last_accessed_at, checked_at, file_sha256, content_fingerprint,
             import_filename, origin_name
-         ) VALUES (?1,2,?2,'collection',?3,?3,?3,?4,?5,?6,?7)
+         ) VALUES (?1,2,?2,'collection',1,?3,?3,?3,?4,?5,?6,?7)
          ON CONFLICT(book_url) DO UPDATE SET
             book_source_type = 2,
             total_chapter_num = excluded.total_chapter_num,
             tier = 'collection',
+            local_only = 1,
             collected_at = COALESCE(library_books.collected_at, excluded.collected_at),
             last_accessed_at = excluded.last_accessed_at,
             checked_at = excluded.checked_at,
