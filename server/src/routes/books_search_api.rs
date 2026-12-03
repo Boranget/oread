@@ -162,8 +162,9 @@ pub(super) async fn create_search_job(
         enabled,
         key,
         s.shared.clone(),
-        user_db.clone(),
-        Arc::new(web_book::BookStore::new()),
+        Arc::new(crate::library_store::scope::BookScope::shared(
+            user_db.clone(),
+        )),
         s.cfg.source_cooldown_secs,
         crate::source_quality::TierConfig::from_config(&s.cfg),
         plan.health.clone(),

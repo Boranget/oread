@@ -405,7 +405,7 @@ async fn import_url(
     check_page(page.status, page.content_type.as_deref(), &page.body)?;
 
     let key = web_book::book_key(&source, &book_url);
-    let store = crate::routes::books::book_store_for(&db.0, &key).await;
+    let store = crate::library_store::scope::BookScope::load(&db.0, &key).await;
     let (book, created) = import_book_from_html(
         &s.store(),
         &s.library,
@@ -437,7 +437,7 @@ async fn import_book_from_html(
     source: &BookSource,
     book_url: &str,
     html: &str,
-    store: Option<&web_book::BookStore>,
+    store: Option<&crate::library_store::scope::BookScope>,
 ) -> AppResult<(Book, bool)> {
     if let Some(e) = find_existing(pool, book_url).await? {
         let same_source = e
@@ -473,7 +473,12 @@ async fn import_book_from_html(
         ..Default::default()
     };
     // 规则出错不阻断导入：字段由下面 meta 兜底；整页解析失败也不该静默建空书
-    let extras = match web_book::parse_book_info_html(source, &mut book, html, store) {
+    let extras = match web_book::parse_book_info_html(
+        source,
+        &mut book,
+        html,
+        store.map(crate::library_store::scope::BookScope::store),
+    ) {
         Ok(extras) => extras,
         Err(e) => {
             tracing::warn!(source = %source.book_source_url, error = %e, "import url: book info rule failed");
@@ -515,7 +520,7 @@ async fn import_book_from_html(
     )
     .await?;
     if let Some(st) = store {
-        crate::routes::books::persist_book_changes(pool, st.take_changes()).await;
+        st.flush().await;
     }
     Ok((book, true))
 }

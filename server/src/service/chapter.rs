@@ -9,7 +9,8 @@ use sqlx::SqlitePool;
 
 use crate::entities::{BookChapter, BookContent, BookSource};
 use crate::error::AppResult;
-use crate::routes::books::{book_store_for, persist_book_changes, save_text_prefer_dir};
+use crate::library_store::scope::BookScope;
+use crate::routes::books::save_text_prefer_dir;
 use crate::state::AppState;
 use crate::web_book::{self, Fetcher};
 
@@ -152,19 +153,14 @@ async fn fetch_content(
     let store = match chapter.book_url.as_deref().filter(|s| !s.trim().is_empty()) {
         Some(bu) => {
             let key = web_book::book_key(source, bu);
-            Some(book_store_for(pool, &key).await)
+            Some(BookScope::load(pool, &key).await)
         }
         None => None,
     };
+    let book_store = store.as_ref().map(BookScope::store);
     let mut c = if source.book_source_type == 2 {
         // 漫画源：只抽图片列表，content 置空以保持字段类型不变
-        let imgs = web_book::chapter_images_book(
-            fetcher,
-            source,
-            &chapter,
-            store.as_ref(),
-        )
-        .await?;
+        let imgs = web_book::chapter_images_book(fetcher, source, &chapter, book_store).await?;
         BookContent {
             book_url: chapter.book_url.clone().unwrap_or_default(),
             url: chapter.url.clone(),
@@ -176,11 +172,11 @@ async fn fetch_content(
             ..Default::default()
         }
     } else {
-        web_book::chapter_content_book(fetcher, source, &chapter, store.as_ref()).await?
+        web_book::chapter_content_book(fetcher, source, &chapter, book_store).await?
     };
     c.origin = source.book_source_url.clone();
     if let Some(st) = &store {
-        persist_book_changes(pool, st.take_changes()).await;
+        st.flush().await;
     }
     Ok(c)
 }

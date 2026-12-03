@@ -9,9 +9,10 @@ use sqlx::SqlitePool;
 
 use crate::entities::{Book, BookChapter, BookSource};
 use crate::error::{AppError, AppResult};
+use crate::library_store::scope::BookScope;
 use crate::routes::books::{
-    book_name_of, book_store_for, load_any_chapters, load_book_meta, load_cached_chapters,
-    persist_book_changes, save_book_meta, save_chapters, sync_total_chapter_num,
+    book_name_of, load_any_chapters, load_book_meta, load_cached_chapters, save_book_meta,
+    save_chapters, sync_total_chapter_num,
 };
 use crate::routes::sources::load_source;
 use crate::state::AppState;
@@ -185,10 +186,15 @@ async fn fetch_and_store(
     }
 
     let key = web_book::book_key(source, &book.book_url);
-    let store = book_store_for(pool, &key).await;
-    let result =
-        web_book::chapter_list_book(state.fetcher.as_ref(), source, &book, Some(&store)).await;
-    persist_book_changes(pool, store.take_changes()).await;
+    let store = BookScope::load(pool, &key).await;
+    let result = web_book::chapter_list_book(
+        state.fetcher.as_ref(),
+        source,
+        &book,
+        Some(store.store()),
+    )
+    .await;
+    store.flush().await;
     let chapters = match result {
         Ok(chapters) => chapters,
         Err(err) => {

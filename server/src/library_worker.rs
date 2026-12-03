@@ -226,7 +226,7 @@ async fn run_job(state: &AppState, job: &JobRow) -> anyhow::Result<&'static str>
         .await
         .map_err(|e| anyhow::anyhow!("用户库不可用：{e}"))?;
     let key = crate::web_book::book_key(&source, &job.book_url);
-    let store = crate::routes::books::book_store_for(&user_pool, &key).await;
+    let store = crate::library_store::scope::BookScope::load(&user_pool, &key).await;
 
     let chapters = ensure_chapters(state, job, &user_pool).await?;
     if chapters.is_empty() {
@@ -265,7 +265,7 @@ async fn run_job(state: &AppState, job: &JobRow) -> anyhow::Result<&'static str>
 
     let concurrency = state.cfg.library_job_chapter_parallel.max(1);
     let src_ref = &source;
-    let store_ref = &store;
+    let store_ref = store.store();
     let outcomes: Vec<ChapterOutcome> = stream::iter(pending.into_iter().map(|ch| {
         let done = done.clone();
         let failed = failed.clone();
@@ -335,7 +335,7 @@ async fn run_job(state: &AppState, job: &JobRow) -> anyhow::Result<&'static str>
     .collect()
     .await;
 
-    let _ = crate::routes::books::persist_book_changes(&user_pool, store.take_changes()).await;
+    store.flush().await;
 
     if cancelled.load(std::sync::atomic::Ordering::Relaxed) {
         return Ok(library::JOB_CANCELLED);

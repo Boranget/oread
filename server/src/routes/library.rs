@@ -707,10 +707,11 @@ async fn comic_estimate(
     // 与 worker 一致：借书证里的书源登录态，保证 VIP/登录图也能探到真实大小。
     let user_pool = crate::auth::get_user_pool(&s, u.id).await?;
     let store_key = crate::web_book::book_key(&source, &book_url);
-    let store = crate::routes::books::book_store_for(&user_pool, &store_key).await;
+    let store =
+        crate::library_store::scope::BookScope::load(&user_pool, &store_key).await;
 
     let chapters =
-        estimate_chapters(&s, &source, &user_pool, &store, &book_url, book.as_ref()).await?;
+        estimate_chapters(&s, &source, &user_pool, store.store(), &book_url, book.as_ref()).await?;
     if chapters.is_empty() {
         return Err(AppError::BadRequest("目录为空，无法预估体积".into()));
     }
@@ -724,7 +725,7 @@ async fn comic_estimate(
             s.fetcher.as_ref(),
             &source,
             ch,
-            Some(&store),
+            Some(store.store()),
         )
         .await
         {
@@ -745,7 +746,7 @@ async fn comic_estimate(
             }
         }
     }
-    let _ = crate::routes::books::persist_book_changes(&user_pool, store.take_changes()).await;
+    let _ = store.flush().await;
 
     let sizes: Vec<Option<u64>> =
         futures::stream::iter(probes.into_iter().map(|(chapter_url, url)| {

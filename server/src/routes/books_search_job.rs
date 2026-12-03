@@ -417,8 +417,7 @@ pub(super) async fn run_search_job(
     sources: Vec<crate::entities::BookSource>,
     key: String,
     pool: SqlitePool,
-    book_pool: SqlitePool,
-    store: Arc<web_book::BookStore>,
+    store: Arc<crate::library_store::scope::BookScope>,
     cooldown_secs: u64,
     tier_cfg: crate::source_quality::TierConfig,
     mut health: HashMap<String, source_health::HealthRow>,
@@ -492,9 +491,8 @@ pub(super) async fn run_search_job(
     let inflight = src_stream
         .map(|src| {
             let key = key.clone();
-            let bp = book_pool.clone();
             let st = store.clone();
-            async move { search_one_source(src, key, per_source, scope, bp, st).await }
+            async move { search_one_source(src, key, per_source, scope, st).await }
         })
         .buffer_unordered(stream_slots);
     // `unfold` 的闭包返回非 Unpin 的 async block，`next()` 需要显式钉住整个流。
@@ -797,8 +795,7 @@ pub(super) async fn search_one_source(
     key: String,
     budget: Duration,
     scope: crate::req::SearchScope,
-    book_pool: SqlitePool,
-    store: Arc<web_book::BookStore>,
+    store: Arc<crate::library_store::scope::BookScope>,
 ) -> SourceRun {
     let comic = crate::req::is_comic_source_type(s.book_source_type);
     let queued_at = Instant::now();
@@ -818,14 +815,11 @@ pub(super) async fn search_one_source(
     let started = Instant::now();
     let r = tokio::time::timeout(
         budget,
-        web_book::search_book(&s, &key, 1, Some(store.as_ref())),
+        web_book::search_book(&s, &key, 1, Some(store.store())),
     )
     .await;
     // 搜索阶段的 `@put`（爱看写 bid）按 book_key 落库，供后续 info/toc 读回。
-    let changes = store.take_changes();
-    if !changes.is_empty() {
-        persist_book_changes(&book_pool, changes).await;
-    }
+    store.flush().await;
     let latency_ms = started.elapsed().as_millis() as i64;
     drop(slot);
     let outcome = match r {

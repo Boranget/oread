@@ -28,6 +28,7 @@ pub mod meta;
 pub mod opf;
 pub mod pack;
 pub mod read;
+pub mod scope;
 pub mod usage;
 pub mod write;
 
