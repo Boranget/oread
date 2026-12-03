@@ -2,12 +2,12 @@
   import { createEventDispatcher, onMount, onDestroy, tick } from 'svelte';
   import { api, describeFailure, getRole } from '../lib/api.js';
   import BookEditor from '../lib/BookEditor.svelte';
+  import { clamp, sibling } from './readerMath.js';
+  import { createToastTimer, createProgressSaver } from './readerSession.js';
 
   export let book; // { bookUrl, sourceId, name, author, bookType }
   const dispatch = createEventDispatcher();
   const isAdmin = getRole() === 'admin';
-
-  const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
 
   let chapters = [];
   let currentPos = -1;
@@ -24,9 +24,10 @@
   let showEditor = false;
   let editorSaved = false;
   let toast = '';
-  let toastTimer = null;
-  let saveTimer = null;
-  let lastSaveAt = 0;
+  const toastCtl = createToastTimer({ set: (m) => (toast = m), duration: 1800 });
+  const progressSaver = createProgressSaver({
+    save: (payload, keepalive) => api.setProgress(payload, keepalive),
+  });
   let reqId = 0;
   // 阅读模式：单页 / 连续滚动；缩放用 CSS 宽度（不用 transform，兼容老内核）
   let viewMode = 'page';
@@ -63,8 +64,8 @@
   $: currentChapter = currentPos >= 0 ? chapters[currentPos] || null : null;
   $: chapterTitle = currentChapter ? currentChapter.title || currentChapter.url : '';
   $: pageText = images.length ? `第 ${imgIndex + 1}/${images.length} 张` : '—';
-  $: noPrevChapter = currentPos < 0 || nextReadable(currentPos, -1) < 0;
-  $: noNextChapter = currentPos < 0 || nextReadable(currentPos, 1) < 0;
+  $: noPrevChapter = currentPos < 0 || sibling(currentPos, -1, chapters) < 0;
+  $: noNextChapter = currentPos < 0 || sibling(currentPos, 1, chapters) < 0;
 
   // 单页模式的几何：整图按 stage 可视区（扣掉顶部栏）算，缩放以原图为 100%。
   $: headerNaturalW = currentImg ? Number(currentImg.width) || 0 : 0;
@@ -370,16 +371,11 @@
   }
 
   function nextReadable(from, dir) {
-    for (let i = from + dir; i >= 0 && i < chapters.length; i += dir) {
-      if (!chapters[i].is_volume) return i;
-    }
-    return -1;
+    return sibling(from, dir, chapters);
   }
 
   function showToast(msg) {
-    toast = msg;
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => (toast = ''), 1800);
+    toastCtl.show(msg);
   }
 
   function putBlob(src, rec) {
@@ -404,20 +400,15 @@
 
   function saveProgress(force = false, keepalive = false) {
     if (!book.bookUrl || currentPos < 0) return;
-    const now = Date.now();
-    if (!force && now - lastSaveAt < 30000) return;
-    lastSaveAt = now;
-    api
-      .setProgress(
-        {
-          book_id: book.bookUrl,
-          chapter_index: currentPos,
-          position: imageRatio(),
-          total_chapters: chapters.length,
-        },
-        keepalive
-      )
-      .catch(() => {});
+    progressSaver.save(
+      {
+        book_id: book.bookUrl,
+        chapter_index: currentPos,
+        position: imageRatio(),
+        total_chapters: chapters.length,
+      },
+      { force, keepalive }
+    );
   }
 
   async function loadChapter(pos, mode) {
@@ -673,8 +664,7 @@
   });
 
   onDestroy(() => {
-    clearTimeout(toastTimer);
-    clearTimeout(saveTimer);
+    toastCtl.clear();
     if (scrollRaf) cancelAnimationFrame(scrollRaf);
     clearPageState();
     for (const rec of blobCache.values()) {

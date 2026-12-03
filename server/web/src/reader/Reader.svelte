@@ -18,6 +18,7 @@
   import { createReadingStats } from './readerStats.js';
   import { createAutoScroll } from './readerAuto.js';
   import { createProgressTracker } from './readerProgress.js';
+  import { createToastTimer } from './readerSession.js';
   import { createGestures } from './readerGestures.js';
   import { packPages, pageForPara } from './readerPaginate.js';
   import { turnDuration, turnStep } from './readerTurn.js';
@@ -78,6 +79,7 @@
   let editorSaved = false;
   let controlsVisible = true;
   let toast = '';
+  const toastCtl = createToastTimer({ set: (m) => (toast = m), duration: 2200 });
   // 沉浸阅读：控制栏在无操作后自动隐藏，鼠标移到顶部/底部或点击中间区域再唤出。
   // 停留时间刻意短一些，点完按钮后尽快回到正文。
   const CHROME_HIDE_MS = 2200;
@@ -155,7 +157,6 @@
   let scrollEl = null;
 
   let resizeTimer = null;
-  let toastTimer = null;
   let reqId = 0;
   let suppressScroll = false;
   let restored = false;
@@ -306,7 +307,7 @@
     cancelTurnQueue();
     clearTimeout(paginateTimer);
     clearTimeout(resizeTimer);
-    clearTimeout(toastTimer);
+    toastCtl.clear();
     clearTimeout(chromeTimer);
     clearInterval(statsTimer);
     stats.flush(true);
@@ -1413,9 +1414,7 @@
   }
 
   function showToast(msg) {
-    toast = msg;
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => (toast = ''), 2200);
+    toastCtl.show(msg);
   }
 
   // 窗口缩放/横竖屏切换：按当前视口顶部段落重排，而不是按章内比例。
