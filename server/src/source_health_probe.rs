@@ -2,6 +2,8 @@
 
 use super::*;
 
+use crate::web_book;
+
 /// 只跑一次“搜索”探测来定性（不跑目录 + 首图链路，避免放大源站压力）。
 /// 并发 ≤ [`PROBE_CONCURRENCY`]，单源预算沿用 `req::search_budget()`，
 /// 整批受 [`PROBE_TOTAL_BUDGET_SECS`] 约束；超时未开始的源返回 `never`。

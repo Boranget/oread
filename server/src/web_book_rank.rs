@@ -244,7 +244,7 @@ pub async fn search_all_with_policy(
     key: &str,
     page: i32,
     policy: SearchPolicy,
-) -> (SearchOutcome, Vec<crate::source_health::Outcome>) {
+) -> (SearchOutcome, Vec<crate::source_event::Outcome>) {
     let per_source = policy
         .per_source
         .unwrap_or_else(|| crate::req::search_budget_for(policy.scope));
@@ -306,9 +306,9 @@ pub async fn search_all_with_policy(
                 let hits = books.len() as i64;
                 let kept_hits = crate::title_filter::count_title_matches(&books, key);
                 if policy.evidence && attempted {
-                    evidence.push(crate::source_health::Outcome {
+                    evidence.push(crate::source_event::Outcome {
                         source_url: src.book_source_url.clone(),
-                        status: crate::source_health::STATUS_OK,
+                        status: crate::source_event::STATUS_OK,
                         latency_ms,
                         error: None,
                         hits,
@@ -325,12 +325,12 @@ pub async fn search_all_with_policy(
                 let msg = e.to_string();
                 let truncated = msg.starts_with("全局搜索预算耗尽");
                 let engine = matches!(
-                    crate::source_health::classify(&e),
-                    crate::source_health::FailureKind::Engine
+                    crate::source_event::classify(&e),
+                    crate::source_event::FailureKind::Engine
                 );
                 let kind = if truncated {
                     "truncated"
-                } else if crate::source_health::is_timeout_message(&msg) {
+                } else if crate::source_event::is_timeout_message(&msg) {
                     "timeout"
                 } else if engine {
                     "engine"
@@ -340,8 +340,8 @@ pub async fn search_all_with_policy(
                 // 预算截断/排队未执行不是源的问题，不写健康。
                 if policy.evidence && attempted && !truncated {
                     let (status, _, usage) =
-                        crate::source_health::classify_search_failure(&msg, engine);
-                    evidence.push(crate::source_health::Outcome {
+                        crate::source_event::classify_search_failure(&msg, engine);
+                    evidence.push(crate::source_event::Outcome {
                         source_url: src.book_source_url.clone(),
                         status,
                         latency_ms,
@@ -426,7 +426,7 @@ pub async fn search_all_scoped_evidenced(
     key: &str,
     page: i32,
     scope: crate::req::SearchScope,
-) -> (SearchOutcome, Vec<crate::source_health::Outcome>) {
+) -> (SearchOutcome, Vec<crate::source_event::Outcome>) {
     search_all_with_policy(sources, key, page, SearchPolicy::scoped(scope)).await
 }
 
@@ -439,7 +439,7 @@ pub(super) async fn search_all_budgeted_scoped(
     per_source: std::time::Duration,
     total: std::time::Duration,
     scope: crate::req::SearchScope,
-) -> (SearchOutcome, Vec<crate::source_health::Outcome>) {
+) -> (SearchOutcome, Vec<crate::source_event::Outcome>) {
     search_all_with_policy(
         sources,
         key,

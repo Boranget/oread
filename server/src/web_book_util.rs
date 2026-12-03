@@ -118,7 +118,7 @@ pub fn decode_image(source: &BookSource, src: &str, bytes: Vec<u8>) -> Vec<u8> {
                 error = %e,
                 "image_decode failed; fallback to raw bytes"
             );
-            crate::source_health::note_rule_error(
+            crate::source_event::note_rule_error(
                 &source.book_source_url,
                 "image_decode",
                 &e.to_string(),
@@ -340,7 +340,7 @@ pub(super) fn note_field_error(
         error = %err,
         "field rule eval failed; treated as empty"
     );
-    crate::source_health::note_rule_error(&source.book_source_url, field, &err.to_string());
+    crate::source_event::note_rule_error(&source.book_source_url, field, &err.to_string());
 }
 
 /// 对可选子规则求值，空结果返回 None

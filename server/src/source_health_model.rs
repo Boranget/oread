@@ -81,28 +81,6 @@ impl HealthRow {
     }
 }
 
-/// 一次探测的结果（尚未落库）。
-#[derive(Debug, Clone)]
-pub struct Outcome {
-    pub source_url: String,
-    pub status: &'static str,
-    pub latency_ms: i64,
-    pub error: Option<String>,
-    /// 本次搜索解析出的条目数（书名过滤之前）；体检时同样记录，但不算真实使用。
-    pub hits: i64,
-    /// 其中书名真的包含关键词的条数。只有它能证明「搜到了这本书」，
-    /// 是搜索产出率（yield）的分子；`usage=false` 时不参与统计。
-    pub kept_hits: i64,
-    /// 规则解析是否成功（拿得到结构化结果）。
-    pub parsed: bool,
-    /// true = 真实搜索使用；false = 导入/巡检体检。
-    pub usage: bool,
-    /// 本次查询的分类；只用于按 (源, 查询类) 归集产出证据。
-    pub query_class: crate::query_class::QueryClass,
-    /// 静态规则完整度（0–1），用于评分。
-    pub rule_complete: f32,
-}
-
 /// 批量探测的逐源结果。
 #[derive(Debug, Clone, Serialize)]
 pub struct Probe {
@@ -116,49 +94,6 @@ pub struct Probe {
     pub probed: bool,
     /// 体检时规则实际返回的命中条数（ok 要求 ≥1）。
     pub hits: i64,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FailureKind {
-    /// 站点不可达（连接失败/超时/HTTP 非成功）。
-    Site,
-    /// 规则引擎不支持的失败（选择器/JSONPath/JS）。
-    Engine,
-}
-
-/// 把一次失败归类为“站点故障”或“引擎故障”。
-/// 只有 `req::fetch*` 路径会带 [`SourceUnavailable`] 标记，其余（解析/规则）一律按引擎处理。
-pub fn classify(err: &Error) -> FailureKind {
-    if err.downcast_ref::<SourceUnavailable>().is_some() {
-        FailureKind::Site
-    } else {
-        FailureKind::Engine
-    }
-}
-
-/// 失败文案是否属于「超时」（单源预算用尽或底层请求超时）。
-pub fn is_timeout_message(msg: &str) -> bool {
-    msg.contains("超时")
-}
-
-/// 搜索失败的三元归类：`(健康状态, 错误 kind, 是否计入搜索统计)`。
-///
-/// - **超时**：`partial` + 不计统计。16 路并发 + 单源预算下超时是「未知」，
-///   既不能累计连续失败（会 24h 冷却/隔离），也不能算一次 0 命中
-///   （否则冷门关键词搜两轮就把正常源打成隔离）。
-/// - **站点故障**（连接失败/HTTP 非成功）：`fail` + 计入，这是明确的站点问题。
-/// - **引擎故障**（选择器/JSONPath/JS）：`partial` + 计入，留证据但不判死站点。
-///
-/// 两段式 job 与 legacy/`/k` 的批量路径共用这一口径，避免同一站点在不同入口
-/// 得到不同的健康判定。
-pub fn classify_search_failure(msg: &str, engine: bool) -> (&'static str, &'static str, bool) {
-    if is_timeout_message(msg) {
-        (super::STATUS_PARTIAL, "timeout", false)
-    } else if engine {
-        (super::STATUS_PARTIAL, "engine", true)
-    } else {
-        (super::STATUS_FAIL, "site", true)
-    }
 }
 
 /// 构造一个“站点不可达”错误（用于搜索超时等外部判定）。仅单测使用。

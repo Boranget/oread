@@ -307,7 +307,7 @@ fn field_rule_exception_yields_empty_and_records_anomaly() {
         "https://x/",
     );
     assert!(v.is_empty(), "异常必须退化为空值，不能传播失败");
-    let a = crate::source_health::rule_anomaly("https://rule-error.example")
+    let a = crate::source_event::rule_anomaly("https://rule-error.example")
         .expect("应写入规则异常台账");
     assert_eq!(a.last_field, "book_url");
     assert!(a.count >= 1);
@@ -331,7 +331,7 @@ fn list_rule_exception_yields_empty_list() {
         "@js:result.nonexistent.deep",
     );
     assert!(out.is_empty());
-    assert!(crate::source_health::rule_anomaly("https://list-error.example").is_some());
+    assert!(crate::source_event::rule_anomaly("https://list-error.example").is_some());
 }
 
 // 「空结果」不是异常：规则正常求值但没命中，不应写台账（区分异常与空结果）
@@ -354,7 +354,7 @@ fn empty_rule_result_is_not_recorded_as_anomaly() {
     );
     assert!(v.is_empty());
     assert!(
-        crate::source_health::rule_anomaly("https://empty-result.example").is_none(),
+        crate::source_event::rule_anomaly("https://empty-result.example").is_none(),
         "空结果不应算规则异常"
     );
 }
@@ -392,7 +392,7 @@ fn image_decode_failure_falls_back_to_raw_bytes() {
     };
     let raw = vec![9, 8, 7];
     assert_eq!(decode_image(&src, "https://img/x", raw.clone()), raw);
-    assert!(crate::source_health::rule_anomaly("https://img-err.example").is_some());
+    assert!(crate::source_event::rule_anomaly("https://img-err.example").is_some());
 }
 
 // 图片抽取：相对地址按章节页归并、去重、顺序与页面一致
@@ -580,13 +580,13 @@ fn search_url_js_failure_is_tolerated_and_recorded() {
     let mut s = BookSource::default();
     s.book_source_url = "https://api.example.com".into();
     s.book_source_name = "js-失败源".into();
-    let before = crate::source_health::rule_anomaly(&s.book_source_url)
+    let before = crate::source_event::rule_anomaly(&s.book_source_url)
         .map(|a| a.count)
         .unwrap_or(0);
     s.search_url = Some("@js: throw new Error('boom')".into());
     let (url, _, _, _) = build_search_request(&s, "abc", 1);
     assert!(url.is_empty() || url == "https://api.example.com/");
-    let after = crate::source_health::rule_anomaly(&s.book_source_url).expect("应记录规则异常");
+    let after = crate::source_event::rule_anomaly(&s.book_source_url).expect("应记录规则异常");
     assert!(after.count > before);
     assert_eq!(after.last_field, "search_url");
 }

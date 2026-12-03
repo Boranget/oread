@@ -28,6 +28,7 @@ pub mod service;
 // 见 server/crates/rule-core/src/lib.rs。
 pub mod search_priority;
 pub mod source_bench;
+pub mod source_event;
 pub mod source_health;
 pub mod source_ledger;
 pub mod source_quality;
