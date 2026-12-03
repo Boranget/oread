@@ -25,7 +25,7 @@ use crate::auth::{ensure_admin, AuthUser};
 use crate::error::{AppError, AppResult};
 use crate::library_store::import::{self, CommitMode, ImportError, StageInfo};
 use crate::library_store::import_cbz;
-use crate::routes::AppState;
+use crate::state::AppState;
 
 /// 上传包上限；解压后的体积另有校验。
 const MAX_UPLOAD_BYTES: u64 = import::MAX_UPLOAD_BYTES;

@@ -14,7 +14,7 @@ use serde_json::json;
 
 use crate::auth::{AuthUser, UserDb};
 use crate::error::AppResult;
-use crate::routes::AppState;
+use crate::state::AppState;
 
 pub fn routes() -> Router<AppState> {
     Router::new()

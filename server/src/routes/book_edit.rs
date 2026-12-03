@@ -19,7 +19,7 @@ use crate::error::{AppError, AppResult};
 use crate::library_store::comic;
 use crate::library_store::edit::{self, EditError};
 use crate::library_store::{safe_join, CoverItem, OpfMeta, Store};
-use crate::routes::AppState;
+use crate::state::AppState;
 
 const MAX_BODY: usize = 16 * 1024 * 1024;
 // base64 会把 10 MB 图片撑到 ~13.3 MB，给 JSON 信封留出余量后仍小于 MAX_BODY。

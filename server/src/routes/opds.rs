@@ -35,7 +35,7 @@ use crate::library::{self, LibraryBook};
 use crate::library_store::index::{self, IndexRow};
 use crate::library_store::{comic, meta, Store};
 use crate::routes::export::{cbz_download, epub_download};
-use crate::routes::AppState;
+use crate::state::AppState;
 
 const NAV_TYPE: &str = "application/atom+xml;profile=opds-catalog;kind=navigation";
 const ACQ_TYPE: &str = "application/atom+xml;profile=opds-catalog;kind=acquisition";

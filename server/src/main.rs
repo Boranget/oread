@@ -1,5 +1,5 @@
 use boranlib::config::{self, Config};
-use boranlib::{auth, db, db_guard, image_cache, req, routes, rule_engine};
+use boranlib::{auth, db, db_guard, image_cache, req, routes, rule_engine, state};
 
 use tokio::net::TcpListener;
 use tower_http::cors::{AllowOrigin, Any, CorsLayer};
@@ -246,7 +246,7 @@ async fn run(cfg: Config) -> anyhow::Result<()> {
     // 首次启动自动创建管理员账号（固定 admin/admin）
     auth::bootstrap_admin(&shared).await?;
 
-    let state = routes::app_state(
+    let state = state::app_state(
         shared,
         library,
         cfg.clone(),

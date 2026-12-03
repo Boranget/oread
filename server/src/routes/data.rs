@@ -20,7 +20,7 @@ use serde_json::json;
 use crate::auth::{ensure_admin, AuthUser};
 use crate::data_transfer::{self, TransferError};
 use crate::error::{AppError, AppResult};
-use crate::routes::AppState;
+use crate::state::AppState;
 
 fn transfer_error(e: TransferError) -> AppError {
     match e {

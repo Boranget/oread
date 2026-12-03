@@ -11,7 +11,7 @@ use sqlx::SqlitePool;
 
 use crate::auth::{AuthUser, UserDb};
 use crate::error::{AppError, AppResult};
-use crate::routes::AppState;
+use crate::state::AppState;
 
 pub fn routes() -> Router<AppState> {
     Router::new()

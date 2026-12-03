@@ -9,7 +9,7 @@ use sqlx::SqlitePool;
 
 use crate::auth::{AuthUser, UserDb};
 use crate::error::AppResult;
-use crate::routes::AppState;
+use crate::state::AppState;
 
 const MB: u64 = 1024 * 1024;
 

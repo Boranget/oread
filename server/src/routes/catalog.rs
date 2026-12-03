@@ -22,7 +22,7 @@ use crate::library::{self, LibraryBook};
 use crate::library_store::index::{self, IndexRow};
 use crate::library_store::{comic as store_comic, meta, Store};
 use crate::routes::bookshelf::progress_percent;
-use crate::routes::AppState;
+use crate::state::AppState;
 
 pub fn routes() -> Router<AppState> {
     Router::new()

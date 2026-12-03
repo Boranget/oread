@@ -122,7 +122,7 @@ fn probe_summary_rejects_non_admin() {
             library: pool,
             cfg: crate::config::Config::from_env(),
             user_pools: std::sync::Arc::new(std::sync::Mutex::new(
-                crate::routes::UserPoolCache::default(),
+                crate::state::UserPoolCache::default(),
             )),
             fetcher: std::sync::Arc::new(crate::web_book::ReqFetcher),
         };

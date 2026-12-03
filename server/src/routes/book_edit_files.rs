@@ -16,7 +16,7 @@ use crate::auth::{ensure_admin, AuthUser};
 use crate::error::{AppError, AppResult};
 use crate::library_store::files::{self, FileContent, ReplaceOptions};
 use crate::library_store::Store;
-use crate::routes::AppState;
+use crate::state::AppState;
 
 const MAX_BODY: usize = 16 * 1024 * 1024;
 const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024;

@@ -29,6 +29,7 @@ pub mod source_health;
 pub mod source_ledger;
 pub mod source_quality;
 pub mod source_query_stats;
+pub mod state;
 pub mod web_book;
 
 // 书源引擎内核已抽成独立 crate（默认不依赖 sqlx/axum）。

@@ -23,7 +23,7 @@ use tracing::warn;
 
 use crate::auth::{ensure_admin, AuthUser};
 use crate::error::{AppError, AppResult};
-use crate::routes::AppState;
+use crate::state::AppState;
 
 /// 保留天数
 const KEEP_DAYS: usize = 7;

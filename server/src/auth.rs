@@ -17,7 +17,7 @@ use sqlx::SqlitePool;
 
 use crate::db;
 use crate::error::{AppError, AppResult};
-use crate::routes::AppState;
+use crate::state::AppState;
 
 /// 当前登录用户（由 JWT 中间件注入到请求扩展中）
 #[derive(Clone, Debug)]

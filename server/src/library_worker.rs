@@ -16,7 +16,7 @@ use sqlx::SqlitePool;
 
 use crate::entities::{Book, BookChapter};
 use crate::library::{self, JobRow};
-use crate::routes::AppState;
+use crate::state::AppState;
 
 /// 单章内图片下载并发。与章节并发相乘后仍远低于交互阅读的优先级。
 const IMAGE_PARALLEL: usize = 3;

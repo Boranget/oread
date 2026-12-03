@@ -47,7 +47,7 @@ use crate::routes::books::{
 use crate::routes::bookshelf::{dedup_shelf, record_progress, SHELF_LIST_SQL};
 use crate::routes::image;
 use crate::routes::sources::load_source;
-use crate::routes::AppState;
+use crate::state::AppState;
 use crate::web_book;
 
 // ---------------- 真机版心常量 ----------------

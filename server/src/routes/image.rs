@@ -35,7 +35,7 @@ use serde_json::json;
 use crate::auth::AuthUser;
 use crate::entities::BookSource;
 use crate::routes::sources::load_source;
-use crate::routes::AppState;
+use crate::state::AppState;
 use crate::{image_cache, req, web_book};
 
 /// 单张图片回源上限（字节）；流式读取按块累计，实际判定用 `CACHE_ITEM_MAX`，本常量仅单测引用。

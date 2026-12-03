@@ -35,7 +35,7 @@ use crate::ebook::{BookInput, ComicInput, Format, WriteReport};
 use crate::ebook_source::{load_comic_input, LibraryReader};
 use crate::error::{AppError, AppResult};
 use crate::library_store::pack::PackKind;
-use crate::routes::AppState;
+use crate::state::AppState;
 
 pub fn routes() -> Router<AppState> {
     Router::new()

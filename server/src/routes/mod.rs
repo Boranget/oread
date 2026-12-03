@@ -20,8 +20,7 @@ pub mod replace;
 pub mod sources;
 pub mod stats;
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use axum::{
     routing::{get, post},
@@ -31,60 +30,7 @@ use sqlx::SqlitePool;
 
 use crate::auth;
 use crate::config::Config;
-
-/// 用户库连接池缓存（LRU）：限制同时打开的 SQLite 文件数，
-/// 超出 `db_max_open_users` 时关闭最久未使用的池，避免多用户把内存摊爆。
-#[derive(Default)]
-pub struct UserPoolCache {
-    pub entries: HashMap<i64, (SqlitePool, u64)>,
-    pub tick: u64,
-}
-
-impl UserPoolCache {
-    pub fn len(&self) -> usize {
-        self.entries.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-}
-
-#[derive(Clone)]
-pub struct AppState {
-    pub shared: SqlitePool,
-    /// 馆藏库（全局一份）：书目 / 目录 / 正文 / 采购单。
-    pub library: SqlitePool,
-    pub cfg: Config,
-    /// 每用户独立 SQLite 连接池缓存（物理分桶 + LRU 上限）
-    pub user_pools: Arc<Mutex<UserPoolCache>>,
-    /// 抓取实现：生产用 ReqFetcher；路由冒烟测试可注入 fixture。
-    pub fetcher: Arc<dyn crate::web_book::Fetcher>,
-}
-
-impl AppState {
-    /// 馆藏目录句柄（只含路径，按需构造；克隆便宜）。
-    pub fn store(&self) -> crate::library_store::Store {
-        crate::library_store::Store::new(&self.cfg.data_dir)
-    }
-}
-
-/// 构造进程级状态。后台任务（馆藏采购单）与 HTTP 路由必须共用同一份状态，
-/// 这样用户库连接池缓存只有一份。
-pub fn app_state(
-    shared: SqlitePool,
-    library: SqlitePool,
-    cfg: Config,
-    fetcher: Arc<dyn crate::web_book::Fetcher>,
-) -> AppState {
-    AppState {
-        shared,
-        library,
-        cfg,
-        user_pools: Arc::new(Mutex::new(UserPoolCache::default())),
-        fetcher,
-    }
-}
+use crate::state::{app_state, AppState};
 
 pub fn build_router(shared: SqlitePool, library: SqlitePool, cfg: Config) -> Router {
     let state = app_state(shared, library, cfg, Arc::new(crate::web_book::ReqFetcher));
