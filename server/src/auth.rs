@@ -157,6 +157,51 @@ pub struct TokenRes {
     pub token: String,
 }
 
+/// 认证成功后的账号快照：只含签发令牌与后续鉴权需要的字段。
+#[derive(Debug, Clone)]
+pub struct AuthenticatedUser {
+    pub id: i64,
+    pub username: String,
+    pub role: String,
+    pub token_version: i64,
+}
+
+/// 统一的账号口令认证用例。
+///
+/// 查用户、拒绝禁用账号、bcrypt 校验、记录最后登录时间都在这里完成；调用方
+/// 只负责签发令牌（Web 用 7 天、/k 用 30 天）与响应格式。失败一律返回 401，
+/// 不区分「用户不存在」与「口令错误」。
+pub async fn authenticate(
+    pool: &SqlitePool,
+    username: &str,
+    password: &str,
+) -> AppResult<AuthenticatedUser> {
+    let row: Option<(i64, String, String, i64, i64)> = sqlx::query_as(
+        "SELECT id, password_hash, role, disabled, token_version FROM users WHERE username = ?",
+    )
+    .bind(username)
+    .fetch_optional(pool)
+    .await?;
+    let (id, pw_hash, role, disabled, token_version) = row.ok_or(AppError::Unauthorized)?;
+    if disabled != 0 {
+        return Err(AppError::Unauthorized);
+    }
+    if !verify(password, &pw_hash).map_err(AppError::Bcrypt)? {
+        return Err(AppError::Unauthorized);
+    }
+    // 记录最后登录时间（UTC），供管理员在设置页查看；失败不影响登录本身
+    let _ = sqlx::query("UPDATE users SET last_login_at = datetime('now') WHERE id = ?")
+        .bind(id)
+        .execute(pool)
+        .await;
+    Ok(AuthenticatedUser {
+        id,
+        username: username.to_string(),
+        role,
+        token_version,
+    })
+}
+
 fn create_token(id: i64, username: &str, role: &str, ver: i64, secret: &str) -> AppResult<String> {
     create_token_days(id, username, role, ver, secret, 7)
 }
@@ -397,25 +442,14 @@ pub async fn login(
     State(state): State<AppState>,
     Json(req): Json<LoginReq>,
 ) -> AppResult<Json<TokenRes>> {
-    let row: Option<(i64, String, String, i64, i64)> = sqlx::query_as(
-        "SELECT id, password_hash, role, disabled, token_version FROM users WHERE username = ?",
-    )
-    .bind(&req.username)
-    .fetch_optional(&state.shared)
-    .await?;
-    let (id, pw_hash, role, disabled, ver) = row.ok_or(AppError::Unauthorized)?;
-    if disabled != 0 {
-        return Err(AppError::Unauthorized);
-    }
-    if !verify(&req.password, &pw_hash).map_err(AppError::Bcrypt)? {
-        return Err(AppError::Unauthorized);
-    }
-    // 记录最后登录时间（UTC），供管理员在设置页查看；失败不影响登录本身
-    let _ = sqlx::query("UPDATE users SET last_login_at = datetime('now') WHERE id = ?")
-        .bind(id)
-        .execute(&state.shared)
-        .await;
-    let token = create_token(id, &req.username, &role, ver, &state.cfg.jwt_secret)?;
+    let user = authenticate(&state.shared, &req.username, &req.password).await?;
+    let token = create_token(
+        user.id,
+        &user.username,
+        &user.role,
+        user.token_version,
+        &state.cfg.jwt_secret,
+    )?;
     Ok(Json(TokenRes { token }))
 }
 

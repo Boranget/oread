@@ -126,147 +126,15 @@ pub(super) async fn toc(
     Query(q): Query<BookQ>,
 ) -> AppResult<Json<Vec<BookChapter>>> {
     let use_replace = resolve_use_replace(q.use_replace.as_deref(), &db.0).await;
-    // 目录即书：书目录里的 spine/边车就是权威目录，命中后不再看缓存表、也不回源。
-    let dir_chapters = match crate::ebook_source::load_dir_toc(&s.store(), &q.book_url).await {
-        Ok(v) => v,
-        Err(err) => {
-            tracing::warn!(book = %q.book_url, error = %err, "read toc from dir failed");
-            None
-        }
-    };
-    let mut chapters = match dir_chapters {
-        Some(chaps) => {
-            // 目录书是权威：顺手把总章节数回写，供书架进度百分比使用。
-            let _ =
-                sync_total_chapter_num(&s.library, &db.0, &q.book_url, chaps.len() as i64).await;
-            chaps
-        }
-        None => {
-            if let Some(chaps) =
-                load_cached_chapters(&s.library, &q.book_url, s.cfg.toc_ttl_secs).await?
-            {
-                // 老库的书只有 DB 目录：顺手建出书目录，后续正文才能落盘。
-                if let Err(err) = crate::library_store::write::sync_toc(
-                    &s.library,
-                    &s.store(),
-                    &q.book_url,
-                    &chaps,
-                )
-                .await
-                {
-                    tracing::warn!(
-                        book = %q.book_url,
-                        error = %err,
-                        "sync cached toc to book dir failed"
-                    );
-                }
-                // 历史书目录已在缓存里但 total_chapter_num 仍为 0：一次目录访问就地补齐，
-                // 不必等缓存过期重抓。
-                let _ = sync_total_chapter_num(&s.library, &db.0, &q.book_url, chaps.len() as i64)
-                    .await;
-                chaps
-            } else {
-                match fetch_toc(&s, &db, &q).await {
-                    Ok(chapters) => {
-                        save_chapters(&s.library, &q.book_url, &chapters).await?;
-                        // 目录落库后同步进书目录（OPF/oread.json）；失败只记日志，
-                        // 读路径仍可回退 DB。
-                        if let Err(err) = crate::library_store::write::sync_toc(
-                            &s.library,
-                            &s.store(),
-                            &q.book_url,
-                            &chapters,
-                        )
-                        .await
-                        {
-                            tracing::warn!(
-                                book = %q.book_url,
-                                error = %err,
-                                "sync toc to book dir failed"
-                            );
-                        }
-                        // 目录落库时同步总章节数，供进度百分比与书架完成度使用
-                        sync_total_chapter_num(
-                            &s.library,
-                            &db.0,
-                            &q.book_url,
-                            chapters.len() as i64,
-                        )
-                        .await?;
-                        chapters
-                    }
-                    // 回源失败：库里还有旧目录就先返回，避免书源失效后整本书打不开。
-                    Err(e) => {
-                        match super::books_store::load_any_chapters(&s.library, &q.book_url).await?
-                        {
-                            Some(chaps) => {
-                                tracing::warn!(
-                                    book = %q.book_url,
-                                    error = %e,
-                                    "toc fetch failed; serving cached toc"
-                                );
-                                chaps
-                            }
-                            None => return Err(e),
-                        }
-                    }
-                }
-            }
-        }
-    };
-    if use_replace && !chapters.is_empty() {
-        let book_name = book_name_of(&s.store(), &s.library, &q.book_url)
-            .await
-            .unwrap_or_default();
-        let mut cleaned: Vec<String> = chapters
-            .iter()
-            .map(|c| c.title.clone().unwrap_or_default())
-            .collect();
-        replace::purify_titles(&db.0, &book_name, &q.source, &mut cleaned).await;
-        for (c, t) in chapters.iter_mut().zip(cleaned) {
-            // 错误/空标题保持原样，避免把 None 变成空串
-            if c.title
-                .as_deref()
-                .map(|s| !s.trim().is_empty())
-                .unwrap_or(false)
-            {
-                c.title = Some(t);
-            }
-        }
-    }
-    enrich_volumes(&mut chapters);
+    let (_source, chapters) = crate::service::toc::load_toc(
+        &s,
+        &db.0,
+        &q.source,
+        &q.book_url,
+        crate::service::toc::TocPolicy::spa(use_replace),
+    )
+    .await?;
     Ok(Json(chapters))
-}
-
-/// 回源抓取目录，不负责落库。
-async fn fetch_toc(s: &AppState, db: &UserDb, q: &BookQ) -> AppResult<Vec<BookChapter>> {
-    let source = load_source(&s.shared, &q.source).await?;
-    let mut book = Book {
-        book_url: q.book_url.clone(),
-        ..Default::default()
-    };
-    if let Some(m) = load_book_meta(&s.store(), &s.library, &db.0, &q.book_url).await? {
-        book.toc_url = m.toc_url;
-    }
-    let key = web_book::book_key(&source, &book.book_url);
-    let store = book_store_for(&db.0, &key).await;
-    let chapters =
-        web_book::chapter_list_book(s.fetcher.as_ref(), &source, &book, Some(&store)).await?;
-    persist_book_changes(&db.0, store.take_changes()).await;
-    Ok(chapters)
-}
-
-/// 分卷分组：分卷行用自己的标题，普通章节继承最近的前置分卷标题。
-pub(crate) fn enrich_volumes(chapters: &mut [BookChapter]) {
-    let mut current: Option<String> = None;
-    for c in chapters.iter_mut() {
-        if c.is_volume {
-            current = c.title.clone();
-            c.volume_title = c.title.clone();
-        } else {
-            c.volume_title = current.clone();
-        }
-    }
 }
 
 // ---------------- 批量刷新目录 ----------------

@@ -14,7 +14,7 @@ use std::time::Duration;
 use futures::stream::{self, StreamExt};
 use sqlx::SqlitePool;
 
-use crate::entities::{Book, BookChapter};
+use crate::entities::BookChapter;
 use crate::library::{self, JobRow};
 use crate::state::AppState;
 
@@ -228,7 +228,7 @@ async fn run_job(state: &AppState, job: &JobRow) -> anyhow::Result<&'static str>
     let key = crate::web_book::book_key(&source, &job.book_url);
     let store = crate::routes::books::book_store_for(&user_pool, &key).await;
 
-    let chapters = ensure_chapters(state, job, &user_pool, &source, &store).await?;
+    let chapters = ensure_chapters(state, job, &user_pool).await?;
     if chapters.is_empty() {
         anyhow::bail!("目录为空，无法整本下载");
     }
@@ -450,66 +450,23 @@ enum ChapterOutcome {
     Cancelled,
 }
 
-/// 目录：优先读馆藏；没有就抓一次并落库（入馆后不一定打开过目录）。
+/// 目录：与 SPA / `/k` 共用 [`crate::service::toc::load_toc`]。
+///
+/// 后台不关心 TTL：只要有目录（书目录或 DB）就直接用，没有才回源；回源失败
+/// 允许旧目录降级。替换规则与分卷标题只影响展示，后台不套。
 async fn ensure_chapters(
     state: &AppState,
     job: &JobRow,
     user_pool: &SqlitePool,
-    source: &crate::entities::BookSource,
-    store: &crate::web_book::BookStore,
 ) -> anyhow::Result<Vec<BookChapter>> {
-    let rows: Vec<BookChapter> = sqlx::query_as(
-        "SELECT url, title, is_volume, base_url, book_url, \"index\", is_vip, is_pay, \
-         resource_url, tag, start, \"end\", update_time, word_count FROM library_chapters \
-         WHERE book_url = ?1 ORDER BY \"index\"",
-    )
-    .bind(&job.book_url)
-    .fetch_all(&state.library)
-    .await?;
-    if !rows.is_empty() {
-        return Ok(rows);
-    }
-    let state_meta = library::load_book(&state.library, &job.book_url).await?;
-    let file = crate::library_store::meta::read(&state.store(), &job.book_url)
-        .await
-        .ok()
-        .flatten();
-    let book = Book {
-        book_url: job.book_url.clone(),
-        toc_url: state_meta.as_ref().and_then(|m| m.toc_url.clone()),
-        origin: Some(source.book_source_url.clone()),
-        origin_name: Some(source.book_source_name.clone()),
-        book_source_type: source.book_source_type,
-        name: file
-            .as_ref()
-            .and_then(|m| m.real_title().map(str::to_string)),
-        author: file.as_ref().and_then(|m| m.author.clone()),
-        ..Default::default()
-    };
-    let chapters =
-        crate::web_book::chapter_list_book(state.fetcher.as_ref(), source, &book, Some(store))
-            .await?;
-    if chapters.is_empty() {
-        return Ok(chapters);
-    }
-    crate::routes::books::save_chapters(&state.library, &job.book_url, &chapters).await?;
-    if let Err(e) = crate::library_store::write::sync_toc(
-        &state.library,
-        &state.store(),
-        &job.book_url,
-        &chapters,
-    )
-    .await
-    {
-        tracing::warn!(book = %job.book_url, error = %e, "sync toc to book dir failed");
-    }
-    let _ = crate::routes::books::sync_total_chapter_num(
-        &state.library,
+    let (_source, chapters) = crate::service::toc::load_toc(
+        state,
         user_pool,
+        &job.source,
         &job.book_url,
-        chapters.len() as i64,
+        crate::service::toc::TocPolicy::worker(),
     )
-    .await;
+    .await?;
     Ok(chapters)
 }
 

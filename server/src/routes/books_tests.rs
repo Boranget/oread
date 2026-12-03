@@ -3,6 +3,7 @@
 use super::*;
 
 use crate::routes::books::books_store::load_any_chapters;
+use crate::service::toc::enrich_volumes;
 
 use sqlx::sqlite::SqlitePoolOptions;
 

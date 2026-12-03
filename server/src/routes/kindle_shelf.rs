@@ -2,62 +2,23 @@
 
 use super::*;
 
-/// 目录（带缓存）：先读 library_chapters，miss 则 book_info 补 toc_url 后抓目录并落库
+/// 目录：与 SPA / 后台 worker 共用 [`crate::service::toc::load_toc`]；
+/// `/k` 策略为 TTL 缓存 + 旧目录降级、不套替换规则、不补分卷，
+/// 目录即书命中时合成馆藏书源并把类型校正为漫画/正文。
 pub(super) async fn ensure_chapters(
     s: &AppState,
     db: &SqlitePool,
     source_url: &str,
     book_url: &str,
 ) -> AppResult<(BookSource, Vec<BookChapter>)> {
-    // 目录即书：OPF spine / oread.json 是权威目录，命中后不再看缓存表、也不回源。
-    // 书源可能已失效或根本不存在（本地馆藏），这时合成一个「馆藏」书源。
-    if let Ok(Some(chapters)) = crate::ebook_source::load_dir_toc(&s.store(), book_url).await {
-        if !chapters.is_empty() {
-            let comic = matches!(s.store().open_comic(book_url).await, Ok(Some(_)));
-            let mut source = load_source(&s.shared, source_url)
-                .await
-                .unwrap_or_else(|_| BookSource {
-                    book_source_url: source_url.to_string(),
-                    book_source_name: "馆藏".into(),
-                    book_source_type: if comic { 2 } else { 1 },
-                    ..Default::default()
-                });
-            // 阅读页按书源类型选漫画/正文路径；以目录实际形态为准。
-            source.book_source_type = if comic { 2 } else { 1 };
-            return Ok((source, chapters));
-        }
-    }
-    let source = load_source(&s.shared, source_url).await?;
-    if let Some(chaps) = load_cached_chapters(&s.library, book_url, s.cfg.toc_ttl_secs).await? {
-        // 老库只有 DB 目录：顺手建出书目录，后续 /k 正文才能落盘。
-        if let Err(err) =
-            crate::library_store::write::sync_toc(&s.library, &s.store(), book_url, &chaps).await
-        {
-            tracing::warn!(book = %book_url, error = %err, "sync cached toc to book dir failed");
-        }
-        return Ok((source, chaps));
-    }
-    let mut book = Book {
-        book_url: book_url.to_string(),
-        origin: Some(source.book_source_url.clone()),
-        origin_name: Some(source.book_source_name.clone()),
-        book_source_type: source.book_source_type,
-        ..Default::default()
-    };
-    if let Some(m) = load_book_meta(&s.store(), &s.library, db, book_url).await? {
-        book.toc_url = m.toc_url;
-    }
-    // 补详情拿 tocUrl（字面量 URL 的情况也要先走 book_info）
-    web_book::book_info(&source, &mut book).await?;
-    save_book_meta(&s.store(), &s.library, db, &book).await?;
-    let chapters = web_book::chapter_list(&source, &book).await?;
-    save_chapters(&s.library, book_url, &chapters).await?;
-    if let Err(err) =
-        crate::library_store::write::sync_toc(&s.library, &s.store(), book_url, &chapters).await
-    {
-        tracing::warn!(book = %book_url, error = %err, "sync toc to book dir failed");
-    }
-    Ok((source, chapters))
+    crate::service::toc::load_toc(
+        s,
+        db,
+        source_url,
+        book_url,
+        crate::service::toc::TocPolicy::kindle(),
+    )
+    .await
 }
 
 // ---------------- 登录 / 注销 ----------------
@@ -143,31 +104,27 @@ pub(super) async fn login_post(
     headers: HeaderMap,
     Form(q): Form<LoginQ>,
 ) -> Response {
-    let row: Option<(i64, String, String, i64, i64)> = sqlx::query_as(
-        "SELECT id, password_hash, role, disabled, token_version FROM users WHERE username = ?",
-    )
-    .bind(&q.username)
-    .fetch_optional(&s.shared)
-    .await
-    .unwrap_or_default();
-    // 禁用账号与普通账号一样登录失败（不泄漏具体原因）
-    let ok = match row {
-        Some((_, ref hash, _, disabled, _)) => {
-            disabled == 0 && bcrypt::verify(&q.password, hash).unwrap_or(false)
+    // 与 Web 登录共用同一认证用例；禁用账号与普通账号一样失败（不泄漏具体原因）
+    let user = match auth::authenticate(&s.shared, &q.username, &q.password).await {
+        Ok(user) => user,
+        Err(_) => {
+            let mut res = Response::new(axum::body::Body::empty());
+            *res.status_mut() = StatusCode::SEE_OTHER;
+            res.headers_mut().insert(
+                axum::http::header::LOCATION,
+                HeaderValue::from_static("/k/login?err=1"),
+            );
+            return res;
         }
-        None => false,
     };
-    if !ok {
-        let mut res = Response::new(axum::body::Body::empty());
-        *res.status_mut() = StatusCode::SEE_OTHER;
-        res.headers_mut().insert(
-            axum::http::header::LOCATION,
-            HeaderValue::from_static("/k/login?err=1"),
-        );
-        return res;
-    }
-    let (id, _, role, _, ver) = row.expect("checked above");
-    let token = match auth::create_token_days(id, &q.username, &role, ver, &s.cfg.jwt_secret, 30) {
+    let token = match auth::create_token_days(
+        user.id,
+        &user.username,
+        &user.role,
+        user.token_version,
+        &s.cfg.jwt_secret,
+        30,
+    ) {
         Ok(t) => t,
         Err(e) => return err_to_page(e, vp_of(&s, &headers, None, None)),
     };

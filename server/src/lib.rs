@@ -21,6 +21,7 @@ pub mod library_worker;
 pub mod models;
 pub mod query_class;
 pub mod routes;
+pub mod service;
 // search_rank 已接入生产搜索排序（books_search_api.rs、books_search_books.rs、
 // web_book_rank.rs、query_class.rs 等）；模块级 `#[allow(dead_code)]` 在 rule-core，
 // 见 server/crates/rule-core/src/lib.rs。
