@@ -23,14 +23,13 @@
 # 1. 构建（前端 + Rust dev 二进制）
 .\scripts\build-dev.ps1
 
-# 2. 运行；首次启动会按 BORANLIB_ADMIN_PASS 创建管理员
-$env:BORANLIB_ADMIN_PASS = '换成你自己的密码'
+# 2. 运行；首次启动会创建管理员 admin/admin
 $env:BORANLIB_DATA_DIR  = 'D:\boranlib-data'
 & 'D:\tools\cache\target-dev\debug\boranlib.exe'   # 脚本默认 dev target，可用 OREAD_TARGET_DEV 覆盖
 ```
 
-打开 `http://127.0.0.1:8080`，用管理员登录后导入书源 JSON，再搜索、入馆、阅读。
-生产环境至少显式设置 `BORANLIB_ADMIN_PASS` 与 `BORANLIB_JWT_SECRET`。
+打开 `http://127.0.0.1:8080`，用管理员 `admin` / `admin` 登录后导入书源 JSON，再搜索、入馆、阅读。
+管理员初始口令固定为 `admin`，登录后请立即修改；生产环境仍应显式设置 `BORANLIB_JWT_SECRET`。
 
 只跑后端（前端用已有 `server/web/dist`）：
 

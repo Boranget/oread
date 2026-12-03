@@ -417,7 +417,6 @@ npm run build     # 产物：server\web\dist
 | `BORANLIB_PORT` / `LEGADO_PORT` | `8080` |
 | `BORANLIB_DATA_DIR` / `LEGADO_DATA_DIR` | `data` |
 | `BORANLIB_JWT_SECRET` / `LEGADO_JWT_SECRET` | `<寮€鍙戝崰浣嶅瘑閽?`（仅开发；生产须 ≥32 字节） |
-| `BORANLIB_ADMIN_USER` / `BORANLIB_ADMIN_PASS`（旧前缀同理） | `admin` / `<寮€鍙戦粯璁ゅ彛浠?`（仅开发；生产必须显式设置口令） |
 | `BORANLIB_CORS_ORIGINS` / `LEGADO_CORS_ORIGINS` | 空（同源）；逗号分隔的精确来源 |
 
 端口口径：上表是**二进制内置缺省** 8080；Windows 成品包的 `start.ps1` 在未显式配置时会注入
@@ -427,7 +426,7 @@ npm run build     # 产物：server\web\dist
 
 ```powershell
 $env:BORANLIB_DATA_DIR='.\data'; $env:BORANLIB_JWT_SECRET='<绀轰緥瀵嗛挜>'
-$env:BORANLIB_ADMIN_USER='admin'; $env:BORANLIB_ADMIN_PASS='<寮€鍙戦粯璁ゅ彛浠?'
+# 首次启动会自动创建 admin/admin
 cd server; & '<local-tools>\cache\target-dev\debug\boranlib.exe'
 # 另开终端： curl http://127.0.0.1:8080/
 ```

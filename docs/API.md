@@ -295,7 +295,7 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
   - `/k` 的 `k_session` Cookie 使用同一套 claims 与校验，失效时 303 回 `/k/login`。
   - 前端可解码 payload 获取 `role`（现有 `api.js` 即如此），但服务端权限判定始终以签名验证后的 claims 为准。
 - **HTTP 证据（2026-11-03 回归报告）**：`report-20261103-1108.md` B8 已验证**禁用后旧 JWT 立即 401、启用后旧 JWT 仍 401、改密后旧 token 立即 401**，且旧密码失效、新密码可登录。新增 `ver` + 每请求查库的失效链路已不再是源码级推断。
-- 默认管理员：首次启动 `users` 表为空时创建 `BORANLIB_ADMIN_USER`/`BORANLIB_ADMIN_PASS`（兼容旧 `LEGADO_*`）。开发环境缺省 `admin`/`<寮€鍙戦粯璁ゅ彛浠?`；**生产环境必须显式设置 `BORANLIB_ADMIN_PASS`（至少 8 字节，且不能是 `<寮€鍙戦粯璁ゅ彛浠?`），否则拒绝启动**（[auth.rs](../server/src/auth.rs#L607-L642)）。
+- 默认管理员：首次启动 `users` 表为空时固定创建 `admin` / `admin`；不读取环境变量，也不生成随机口令。登录后应立即修改口令（[auth.rs](../server/src/auth.rs)）。
 
 ### 3.3 `POST /api/auth/password`
 
@@ -4087,7 +4087,6 @@ token 无效/过期/文件已删除 → `401`（鉴权中间件）；token 在�
 | `BORANLIB_TOC_TTL_SECS` | `LEGADO_TOC_TTL_SECS` | `21600`（60..604800） | 目录缓存 TTL |
 | `BORANLIB_CONTENT_TTL_SECS` | `LEGADO_CONTENT_TTL_SECS` | `604800`（60..2592000） | 正文缓存 TTL |
 | `BORANLIB_DB_MAX_OPEN_USERS` | `LEGADO_DB_MAX_OPEN_USERS` | `8`（1..32） | 同时打开的用户库连接池上限 |
-| `BORANLIB_ADMIN_USER` / `BORANLIB_ADMIN_PASS` | `LEGADO_ADMIN_USER` / `LEGADO_ADMIN_PASS` | `admin` / `<寮€鍙戦粯璁ゅ彛浠?`（仅开发） | 首次启动管理员；**生产环境必须显式设置 `ADMIN_PASS`（≥8 字节且非 <寮€鍙戦粯璁ゅ彛浠?），否则拒绝启动** |
 | `BORANLIB_RUST_LOG` | `LEGADO_RUST_LOG` | `info` | 日志级别 |
 
 依据：[config.rs](../server/crates/rule-core/src/config.rs#L60-L75)、[main.rs](../server/src/main.rs#L52-L55)、[req.rs](../server/crates/rule-core/src/req.rs#L64-L67)、[auth.rs](../server/src/auth.rs#L225-L243)。

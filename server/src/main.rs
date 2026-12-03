@@ -243,8 +243,8 @@ async fn run(cfg: Config) -> anyhow::Result<()> {
         Ok(_) => {}
         Err(e) => tracing::warn!(error = %e, "requeue library jobs failed"),
     }
-    // 首次启动自动创建管理员账号（凭据来自 ADMIN_USER/ADMIN_PASS）
-    auth::bootstrap_admin(&shared, &cfg).await?;
+    // 首次启动自动创建管理员账号（固定 admin/admin）
+    auth::bootstrap_admin(&shared).await?;
 
     let state = routes::app_state(
         shared,
