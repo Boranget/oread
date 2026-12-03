@@ -3,7 +3,7 @@
   import { api, describeFailure, getRole } from '../lib/api.js';
   import BookEditor from '../lib/BookEditor.svelte';
   import { clamp, sibling } from './readerMath.js';
-  import { createToastTimer, createProgressSaver } from './readerSession.js';
+  import { createToastTimer, createProgressSaver, keyAction, resolveStartChapter } from './readerSession.js';
 
   export let book; // { bookUrl, sourceId, name, author, bookType }
   const dispatch = createEventDispatcher();
@@ -586,16 +586,15 @@
   }
 
   function onKeydown(e) {
-    if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') {
-      e.preventDefault();
-      nextPage();
-    } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
-      e.preventDefault();
-      prevPage();
-    } else if (e.key === 'Escape') {
-      if (showToc) showToc = false;
-      else close();
-    }
+    const action = keyAction(e.key);
+    if (!action) return;
+    const tag = ((e.target && e.target.tagName) || '').toLowerCase();
+    if (['input', 'textarea', 'select'].includes(tag)) return;
+    e.preventDefault();
+    if (action === 'next') nextPage();
+    else if (action === 'prev') prevPage();
+    else if (showToc) showToc = false;
+    else close();
   }
 
   function onPageHide() {
@@ -612,29 +611,21 @@
     tocError = '';
     try {
       const list = await api.toc(book.sourceId || '', book.bookUrl, seed);
-      chapters = Array.isArray(list) ? list : [];
+      let prog = null;
+      try {
+        prog = await api.progress(book.bookUrl);
+      } catch {
+        /* 进度读取失败不影响阅读 */
+      }
+      const resolved = resolveStartChapter(list, prog, { skipVolume: true });
+      chapters = resolved.chapters;
       if (!chapters.length) {
         tocError = '目录为空：这本书可能没有可读章节，请联系管理员重新导入或稍后重试。';
         return;
       }
-      let start = 0;
-      let restore = null;
-      try {
-        const prog = await api.progress(book.bookUrl);
-        if (prog && Number.isFinite(Number(prog.chapter_index))) {
-          start = clamp(Number(prog.chapter_index), 0, chapters.length - 1);
-        }
-        if (prog && Number(prog.position) > 0) restore = { ratio: Number(prog.position) };
-      } catch {
-        /* 进度读取失败不影响阅读 */
-      }
-      if (chapters[start] && chapters[start].is_volume) {
-        const p = nextReadable(start, 1);
-        if (p >= 0) start = p;
-      }
       // 先退出“加载目录”分支，章节页才能渲染并定位到进度页。
       tocLoading = false;
-      await loadChapter(start, restore || 'first');
+      await loadChapter(resolved.start, resolved.ratio > 0 ? { ratio: resolved.ratio } : 'first');
     } catch (e) {
       tocError = describeFailure(e, '读取目录');
     } finally {

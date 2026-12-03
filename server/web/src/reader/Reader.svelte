@@ -18,13 +18,13 @@
   import { createReadingStats } from './readerStats.js';
   import { createAutoScroll } from './readerAuto.js';
   import { createProgressTracker } from './readerProgress.js';
-  import { createToastTimer } from './readerSession.js';
+  import { createToastTimer, resolveStartChapter } from './readerSession.js';
   import { loadReaderPrefs, saveReaderPref } from './readerPrefs.js';
   import { togglePanel as nextPanel, closePanel } from './readerChrome.js';
   import { createGestures } from './readerGestures.js';
   import { packPages, pageForPara } from './readerPaginate.js';
   import { turnDuration, turnStep } from './readerTurn.js';
-  import { clamp, clamp01, clampPos, isReadable, sibling } from './readerMath.js';
+  import { clamp, clamp01, isReadable, sibling } from './readerMath.js';
   import { setTheme as persistTheme } from '../lib/theme.js';
   import {
     FONT_STACKS,
@@ -382,22 +382,20 @@
         })
         .catch(() => {});
       const toc = await api.toc(book.sourceId, book.bookUrl, seed);
-      chapters = (toc || []).slice().sort((x, y) => x.index - y.index);
-      if (!chapters.length) {
-        tocError = '目录为空：书源可能未返回章节，或目录规则失效。';
-        return;
-      }
       let prog = await progP;
       if (!prog || (prog.chapter_index === 0 && prog.position === 0)) {
         prog = progress.readLocal() || prog || { chapter_index: 0, position: 0 };
       }
-      // position 约定为 0..1 的章内比例；若来自其他客户端的字符偏移则从章首开始
-      const ratio = prog.position > 0 && prog.position <= 1 ? prog.position : 0;
-      const start = clampPos(prog.chapter_index || 0, chapters.length);
+      const resolved = resolveStartChapter(toc, prog);
+      chapters = resolved.chapters;
+      if (!chapters.length) {
+        tocError = '目录为空：书源可能未返回章节，或目录规则失效。';
+        return;
+      }
       // 先渲染阅读容器，再加载正文：分页模式必须先有容器宽度/高度才能测量列数
       tocLoading = false;
       await tick();
-      await openChapter(start, { ratio, initial: true });
+      await openChapter(resolved.start, { ratio: resolved.ratio, initial: true });
     } catch (e) {
       tocError = describeFailure(e, '读取目录');
     } finally {

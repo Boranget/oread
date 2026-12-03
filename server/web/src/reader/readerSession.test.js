@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createToastTimer, createProgressSaver } from './readerSession.js';
+import { createToastTimer, createProgressSaver, keyAction, resolveStartChapter } from './readerSession.js';
 
 function fakeClock() {
   const timers = [];
@@ -99,4 +99,47 @@ test('进度保存失败被吞掉，不抛给调用方', async () => {
   });
   assert.doesNotThrow(() => saver.save({}, { force: true }));
   await new Promise((r) => setImmediate(r));
+});
+
+test('目录按 index 排序，进度还原章节与比例', () => {
+  const toc = [
+    { index: 2, url: 'c' },
+    { index: 0, url: 'a' },
+    { index: 1, url: 'b' },
+  ];
+  const out = resolveStartChapter(toc, { chapter_index: 2, position: 0.4 });
+  assert.deepEqual(
+    out.chapters.map((c) => c.url),
+    ['a', 'b', 'c']
+  );
+  assert.equal(out.start, 2);
+  assert.equal(out.ratio, 0.4);
+});
+
+test('进度缺失/越界时回到第一章，字符偏移按章首', () => {
+  const toc = [{ index: 0 }, { index: 1 }];
+  assert.equal(resolveStartChapter(toc, null).start, 0);
+  assert.equal(resolveStartChapter(toc, { chapter_index: 99, position: 0 }).start, 1);
+  assert.equal(resolveStartChapter(toc, { chapter_index: 0, position: 128 }).ratio, 0);
+  assert.equal(resolveStartChapter([], null).start, -1);
+});
+
+test('skipVolume 从卷标题跳到下一可读章', () => {
+  const toc = [
+    { index: 0, is_volume: true },
+    { index: 1 },
+    { index: 2 },
+  ];
+  const out = resolveStartChapter(toc, { chapter_index: 0, position: 0 }, { skipVolume: true });
+  assert.equal(out.start, 1);
+});
+
+test('键盘映射两端一致', () => {
+  assert.equal(keyAction('ArrowRight'), 'next');
+  assert.equal(keyAction('PageDown'), 'next');
+  assert.equal(keyAction(' '), 'next');
+  assert.equal(keyAction('ArrowLeft'), 'prev');
+  assert.equal(keyAction('PageUp'), 'prev');
+  assert.equal(keyAction('Escape'), 'escape');
+  assert.equal(keyAction('a'), '');
 });
