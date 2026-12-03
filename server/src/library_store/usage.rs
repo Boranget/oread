@@ -112,7 +112,8 @@ pub async fn cached_chapter_urls(
 
 /// 用目录覆盖 `library_books` 里的冗余统计；不刷新访问时间。
 ///
-/// 返回 `false` 表示目录不存在，数据库里的旧值保持原样。
+/// 返回 `false` 表示目录不存在，数据库里的旧值保持原样（需要归零时用
+/// [`clear_rollup`]，或走 [`refresh_all`] 的全量重算）。
 pub async fn refresh_rollup(
     pool: &SqlitePool,
     store: &Store,
@@ -121,6 +122,12 @@ pub async fn refresh_rollup(
     let Some(usage) = book_usage(store, book_url).await? else {
         return Ok(false);
     };
+    write_usage(pool, book_url, usage).await?;
+    Ok(true)
+}
+
+/// 冗余统计的唯一写入点：三列始终一起更新，避免部分字段漂移。
+async fn write_usage(pool: &SqlitePool, book_url: &str, usage: Usage) -> anyhow::Result<()> {
     sqlx::query(
         "UPDATE library_books SET cached_chapters = ?2, content_bytes = ?3, image_bytes = ?4 \
          WHERE book_url = ?1",
@@ -131,7 +138,7 @@ pub async fn refresh_rollup(
     .bind(usage.image_bytes)
     .execute(pool)
     .await?;
-    Ok(true)
+    Ok(())
 }
 
 /// 正文被清理后把冗余统计归零。
@@ -177,15 +184,23 @@ pub async fn note_text_chapter(
     Ok(())
 }
 
-/// 逐本刷新所有有目录的书；返回实际刷新的本数。给 `doctor --sync-db` 用。
+/// 逐本按目录重算冗余统计；目录已不存在的书归零。给 doctor / 外部修改后使用。
+///
+/// 返回实际刷新的本数（不含归零的书）。这是「目录 → 统计」的唯一全量入口，
+/// 与 [`refresh_rollup`]、[`clear_rollup`] 共用 [`write_usage`] / 归零 SQL。
 pub async fn refresh_all(pool: &SqlitePool, store: &Store) -> anyhow::Result<usize> {
     let urls: Vec<String> = sqlx::query_scalar("SELECT book_url FROM library_books")
         .fetch_all(pool)
         .await?;
     let mut refreshed = 0;
     for url in urls {
-        if refresh_rollup(pool, store, &url).await? {
-            refreshed += 1;
+        match book_usage(store, &url).await? {
+            Some(usage) => {
+                write_usage(pool, &url, usage).await?;
+                refreshed += 1;
+            }
+            // 目录被外部删除/移走：refresh_rollup 会保留旧值，这里显式归零。
+            None => clear_rollup(pool, &url).await?,
         }
     }
     Ok(refreshed)
@@ -368,6 +383,83 @@ mod tests {
         assert!(!refresh_rollup(&pool, &store, "https://x/missing")
             .await
             .unwrap());
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[tokio::test]
+    async fn refresh_all_clears_rows_without_dir() {
+        let root = temp_root("refresh-all");
+        let store = Store::at(root.join("library"));
+        store.create_layout().unwrap();
+        let book_url = "https://x/text";
+        let seed = TocSeed {
+            tier: Tier::Temp,
+            is_comic: false,
+            opf: OpfMeta::new(book_url, "文字书"),
+            comic: comic::ComicMeta::new(book_url, "文字书"),
+        };
+        sync_text_toc(
+            &store,
+            &seed,
+            &[BookChapter {
+                url: "https://x/c1".into(),
+                title: Some("章".into()),
+                ..Default::default()
+            }],
+        )
+        .await
+        .unwrap();
+        save_text_chapter(
+            &store,
+            book_url,
+            "https://x/c1",
+            &text_blocks(&["正文".into()]),
+        )
+        .await
+        .unwrap();
+
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::query(
+            "CREATE TABLE library_books (book_url TEXT PRIMARY KEY, last_accessed_at INTEGER NOT NULL DEFAULT 0, \
+             cached_chapters INTEGER, content_bytes INTEGER, image_bytes INTEGER)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        for url in [book_url, "https://x/gone"] {
+            sqlx::query(
+                "INSERT INTO library_books (book_url, cached_chapters, content_bytes, image_bytes) \
+                 VALUES (?1, 9, 99, 999)",
+            )
+            .bind(url)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+
+        assert_eq!(refresh_all(&pool, &store).await.unwrap(), 1);
+        let (chapters, bytes): (i64, i64) = sqlx::query_as(
+            "SELECT cached_chapters, content_bytes FROM library_books WHERE book_url = ?1",
+        )
+        .bind(book_url)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(chapters, 1);
+        assert!(bytes > 0);
+        // 目录已不存在：归零，而不是保留旧统计。
+        let (chapters, content, images): (i64, i64, i64) = sqlx::query_as(
+            "SELECT cached_chapters, content_bytes, image_bytes FROM library_books WHERE book_url = ?1",
+        )
+        .bind("https://x/gone")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!((chapters, content, images), (0, 0, 0));
         std::fs::remove_dir_all(root).ok();
     }
 

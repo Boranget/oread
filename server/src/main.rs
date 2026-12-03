@@ -111,6 +111,11 @@ async fn run_doctor(cfg: Config, args: &[String]) -> anyhow::Result<()> {
     if sync_db {
         let n = index.adopt_orphans(&library).await?;
         println!("已补登 {n} 个目录书到 library.db");
+    }
+
+    // 索引重建 / 补登都会改变「目录 → 统计」的输入：统一按目录重算一次，
+    // 与编辑、worker、清理路径共用 usage 的同一入口，避免统计漂移。
+    if rebuild || sync_db {
         let refreshed = boranlib::library_store::usage::refresh_all(&library, &store).await?;
         println!("已按目录刷新 {refreshed} 本书的缓存统计");
     }
