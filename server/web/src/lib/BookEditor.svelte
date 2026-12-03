@@ -49,6 +49,12 @@
   let thumbUrls = {};
   let fileDirty = false;
 
+  // 全屏/沉浸：只切换布局，不重建编辑器，已输入未保存的内容保持原样。
+  let immersive = false;
+  let vvHeight = 0;
+  let prevBodyOverflow = '';
+  let bodyLocked = false;
+
   $: selectedChapter = chapters.find((c) => refOf(c) === chapterRef) || null;
   $: if (selectedChapter) loadThumbs();
 
@@ -60,8 +66,19 @@
   onMount(() => {
     load();
     window.addEventListener('keydown', onKey);
+    // 移动端软键盘弹出时 visualViewport 会变矮，用它同步全屏高度。
+    const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+    if (vv) {
+      vv.addEventListener('resize', syncViewportHeight);
+      vv.addEventListener('scroll', syncViewportHeight);
+    }
     return () => {
       window.removeEventListener('keydown', onKey);
+      if (vv) {
+        vv.removeEventListener('resize', syncViewportHeight);
+        vv.removeEventListener('scroll', syncViewportHeight);
+      }
+      setBodyLock(false);
       clearThumbs();
     };
   });
@@ -76,7 +93,39 @@
   });
 
   function onKey(e) {
-    if (e.key === 'Escape') close();
+    if (e.key !== 'Escape') return;
+    // 全屏时先退回普通布局，避免一次 Esc 直接关掉编辑面板
+    if (immersive) {
+      toggleImmersive(false);
+      return;
+    }
+    close();
+  }
+
+  function syncViewportHeight() {
+    const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+    vvHeight = vv ? Math.round(vv.height) : 0;
+  }
+
+  function setBodyLock(on) {
+    if (typeof document === 'undefined') return;
+    // 只恢复自己加上的锁，避免覆盖其他组件的滚动锁
+    if (on && !bodyLocked) {
+      prevBodyOverflow = document.body.style.overflow;
+      document.body.style.overflow = 'hidden';
+      bodyLocked = true;
+    } else if (!on && bodyLocked) {
+      document.body.style.overflow = prevBodyOverflow;
+      prevBodyOverflow = '';
+      bodyLocked = false;
+    }
+  }
+
+  function toggleImmersive(next = !immersive) {
+    immersive = !!next;
+    if (immersive) syncViewportHeight();
+    else vvHeight = 0;
+    setBodyLock(immersive);
   }
 
   async function close() {
@@ -690,13 +739,22 @@
   }
 </script>
 
-<div class="be-overlay" role="presentation" on:click|self={close}>
-  <div class="be-panel" role="dialog" aria-modal="true" aria-label="编辑馆藏">
+<div
+  class="be-overlay"
+  class:fs={immersive}
+  style={immersive && vvHeight ? `--be-vv-h:${vvHeight}px` : ''}
+  role="presentation"
+  on:click|self={close}
+>
+  <div class="be-panel" class:fs={immersive} role="dialog" aria-modal="true" aria-label="编辑馆藏">
     <div class="be-head">
       <b class="be-title">{form.name || bookUrl}</b>
       <span class="badge">{kind === 'comic' ? '漫画' : '文字书'}</span>
       <span class="muted tiny-note">修订 {revision}</span>
       <div class="spacer"></div>
+      <button class="ghost" on:click={() => toggleImmersive()} aria-pressed={immersive}>
+        {immersive ? '退出全屏' : '全屏'}
+      </button>
       <button class="ghost" on:click={close}>关闭</button>
     </div>
 
@@ -851,22 +909,24 @@
                     请用「高级文件」修改源码，避免保存时结构被拍平。
                   </p>
                 {/if}
-                {#if !chapterEditable}
-                  <div class="be-readonly">{@html chapterHtml}</div>
-                {:else if RichEditor}
-                  {#key `${chapterRef}:${chapterKey}`}
-                    <svelte:component
-                      this={RichEditor}
-                      html={chapterHtml}
-                      disabled={!chapterEditable}
-                      resolveImage={resolveEditorImage}
-                      uploadImage={uploadChapterImage}
-                      on:change={onChapterChange}
-                    />
-                  {/key}
-                {:else}
-                  <p class="muted tiny-note">编辑器加载中…</p>
-                {/if}
+                <div class="be-editor">
+                  {#if !chapterEditable}
+                    <div class="be-readonly">{@html chapterHtml}</div>
+                  {:else if RichEditor}
+                    {#key `${chapterRef}:${chapterKey}`}
+                      <svelte:component
+                        this={RichEditor}
+                        html={chapterHtml}
+                        disabled={!chapterEditable}
+                        resolveImage={resolveEditorImage}
+                        uploadImage={uploadChapterImage}
+                        on:change={onChapterChange}
+                      />
+                    {/key}
+                  {:else}
+                    <p class="muted tiny-note">编辑器加载中…</p>
+                  {/if}
+                </div>
                 <p class="muted tiny-note">
                   支持段落、标题、列表、代码块、分隔线与插图（JPEG / WebP）；内联加粗/斜体会在保存时拍平为纯文本。
                 </p>
@@ -1031,6 +1091,97 @@
     background: var(--card, #fff);
     color: inherit;
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  }
+  .be-editor { min-width: 0; }
+
+  /* 全屏 / 沉浸：铺满视口，只切布局不做动画（墨水屏与低端设备友好） */
+  .be-overlay.fs {
+    top: 0;
+    right: auto;
+    bottom: auto;
+    left: 0;
+    width: 100%;
+    height: var(--be-vv-h, 100dvh);
+    padding: 0;
+    overflow: hidden;
+    background: var(--card, #fff);
+  }
+  .be-panel.fs {
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    width: 100%;
+    max-width: none;
+    height: 100%;
+    /* 安全区：刘海屏 / 横屏缺口 / 底部手势条 */
+    padding: env(safe-area-inset-top) calc(16px + env(safe-area-inset-right))
+      calc(8px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  .be-panel.fs .be-head {
+    flex: none;
+    margin: 0;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .be-panel.fs .be-tabs {
+    flex: none;
+    margin: 10px 0 8px;
+  }
+  /* 正文页：章节栏与编辑器吃满剩余高度，其余页签保持整页滚动 */
+  .be-panel.fs .be-chapters {
+    flex: 1 1 auto;
+    grid-template-columns: minmax(220px, 300px) minmax(0, 1fr);
+    align-items: stretch;
+    min-height: 0;
+    margin-top: 0;
+  }
+  .be-panel.fs .be-chapter-side {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    margin-top: 8px;
+    overflow: hidden;
+  }
+  .be-panel.fs .be-chapter-add { flex: none; }
+  .be-panel.fs .be-chapter-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    max-height: none;
+    overflow: auto;
+  }
+  .be-panel.fs .be-chapter-main {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    margin-top: 8px;
+  }
+  .be-panel.fs .be-editor {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+  /* 正文编辑器在父组件里改为可伸缩，去掉固定的 62vh 高度上限 */
+  .be-panel.fs .be-editor :global(.rt) {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+  .be-panel.fs .be-editor :global(.rt-host) {
+    flex: 1 1 auto;
+    min-height: 0;
+    max-height: none;
+  }
+  .be-panel.fs .be-editor .be-readonly {
+    flex: 1 1 auto;
+    min-height: 0;
+    max-height: none;
   }
   .be-head {
     display: flex;
@@ -1213,6 +1364,22 @@
     .be-chapter-list {
       max-height: 220px;
     }
+    /* 全屏时移动端上下分栏：章节栏固定占比，正文编辑器吃满剩余高度 */
+    .be-panel.fs {
+      padding-left: calc(12px + env(safe-area-inset-left));
+      padding-right: calc(12px + env(safe-area-inset-right));
+    }
+    .be-panel.fs .be-head { padding: 8px 0; }
+    .be-panel.fs .be-tabs { margin: 8px 0 6px; }
+    .be-panel.fs .be-chapters {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: minmax(0, 32%) minmax(0, 68%);
+      gap: 8px;
+    }
+    .be-panel.fs .be-chapter-side { margin-top: 0; }
+    .be-panel.fs .be-chapter-main { margin-top: 0; }
+    /* 章节栏里的操作提示在沉浸模式下让位给列表 */
+    .be-panel.fs .be-chapter-side > .tiny-note { display: none; }
   }
   .be-row {
     display: flex;
