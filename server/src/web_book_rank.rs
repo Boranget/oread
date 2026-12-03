@@ -198,76 +198,60 @@ pub(crate) fn dedupe_and_sort(
     dedupe_and_sort_with(books, sources, query)
 }
 
-/// 多源搜索：并发请求所有启用书源；单源失败只记录错误，不影响整体。
-/// 每个书源有独立的搜索预算（默认 10s），超时只丢该源，避免一个慢站拖住整页。
-pub async fn search_all_with_errors(sources: &[BookSource], key: &str, page: i32) -> SearchOutcome {
-    search_all_with_errors_budgeted(sources, key, page, req::search_budget()).await
-}
-
-pub async fn search_all_with_errors_budgeted(
-    sources: &[BookSource],
-    key: &str,
-    page: i32,
-    budget: std::time::Duration,
-) -> SearchOutcome {
-    // 旧调用方语义：budget 同时是整批与单源预算，走 curated 并发池。
-    search_all_budgeted_scoped(
-        sources,
-        key,
-        page,
-        budget,
-        budget,
-        crate::req::SearchScope::Curated,
-    )
-    .await
-    .0
-}
-
-/// 按 scope 使用与 `/api/search/start` 相同的单源/整批预算与并发池：
-/// `curated` 8s/6s、`all` 8s/40s。
-pub async fn search_all_with_errors_scoped(
-    sources: &[BookSource],
-    key: &str,
-    page: i32,
-    scope: crate::req::SearchScope,
-) -> SearchOutcome {
-    search_all_scoped_evidenced(sources, key, page, scope)
-        .await
-        .0
-}
-
-/// 同 [`search_all_with_errors_scoped`]，但把逐源结果一并返回。
+/// 聚合搜索策略：[`search_all_with_policy`] 的唯一输入。
 ///
-/// legacy `/api/search`、`/api/search/aggregate` 与 `/k/search` 需要一次性聚合
-/// （60s 缓存 + 可翻页），不能套用两段式 job 的 anytime 调度；但**证据口径必须
-/// 与 job 一致**：只有真实发出请求的源才写健康/产出，超时 = 未知（partial +
-/// 不计产出），全局预算截断 = 不写健康。否则从 Kindle 或旧 API 发起的搜索
-/// 会永远「只读不写」，优先级证据永远长不大。
-pub async fn search_all_scoped_evidenced(
-    sources: &[BookSource],
-    key: &str,
-    page: i32,
-    scope: crate::req::SearchScope,
-) -> (SearchOutcome, Vec<crate::source_health::Outcome>) {
-    search_all_budgeted_scoped(
-        sources,
-        key,
-        page,
-        crate::req::search_budget_for(scope),
-        crate::req::search_total_budget(scope),
-        scope,
-    )
-    .await
+/// `per_source` / `total` 为 `None` 时按 `scope` 取配置值
+/// （[`crate::req::search_budget_for`] / [`crate::req::search_total_budget`]）；
+/// 旧接口把同一个预算同时传给两者时显式设置这两个字段。
+#[derive(Debug, Clone, Copy)]
+pub struct SearchPolicy {
+    pub scope: crate::req::SearchScope,
+    /// 单源预算覆盖值；`None` 用 `scope` 的默认单源预算。
+    pub per_source: Option<std::time::Duration>,
+    /// 整批总预算覆盖值；`None` 用 `scope` 的默认总预算。
+    pub total: Option<std::time::Duration>,
+    /// 是否收集逐源健康证据；`false` 时返回的证据 `Vec` 为空。
+    pub evidence: bool,
 }
 
-pub(super) async fn search_all_budgeted_scoped(
+impl Default for SearchPolicy {
+    fn default() -> Self {
+        Self {
+            scope: crate::req::SearchScope::All,
+            per_source: None,
+            total: None,
+            evidence: true,
+        }
+    }
+}
+
+impl SearchPolicy {
+    /// 按 `scope` 使用配置预算，并收集证据。
+    pub fn scoped(scope: crate::req::SearchScope) -> Self {
+        Self {
+            scope,
+            ..Self::default()
+        }
+    }
+}
+
+/// 多源搜索的唯一主实现：并发请求所有启用书源；单源失败只记录错误，不影响整体。
+/// 每个书源有独立的搜索预算，超时只丢该源，避免一个慢站拖住整页。
+///
+/// 预算与证据口径由 [`SearchPolicy`] 决定；其余 `search_all_*` 变体都是它的薄包装。
+pub async fn search_all_with_policy(
     sources: &[BookSource],
     key: &str,
     page: i32,
-    per_source: std::time::Duration,
-    total: std::time::Duration,
-    scope: crate::req::SearchScope,
+    policy: SearchPolicy,
 ) -> (SearchOutcome, Vec<crate::source_health::Outcome>) {
+    let per_source = policy
+        .per_source
+        .unwrap_or_else(|| crate::req::search_budget_for(policy.scope));
+    let total = policy
+        .total
+        .unwrap_or_else(|| crate::req::search_total_budget(policy.scope));
+    let scope = policy.scope;
     let deadline = tokio::time::Instant::now() + total;
     let query_class = crate::query_class::QueryClass::classify(key);
     let mut tasks = Vec::new();
@@ -321,7 +305,7 @@ pub(super) async fn search_all_budgeted_scoped(
             Ok(mut books) => {
                 let hits = books.len() as i64;
                 let kept_hits = crate::title_filter::count_title_matches(&books, key);
-                if attempted {
+                if policy.evidence && attempted {
                     evidence.push(crate::source_health::Outcome {
                         source_url: src.book_source_url.clone(),
                         status: crate::source_health::STATUS_OK,
@@ -354,7 +338,7 @@ pub(super) async fn search_all_budgeted_scoped(
                     "site"
                 };
                 // 预算截断/排队未执行不是源的问题，不写健康。
-                if attempted && !truncated {
+                if policy.evidence && attempted && !truncated {
                     let (status, _, usage) =
                         crate::source_health::classify_search_failure(&msg, engine);
                     evidence.push(crate::source_health::Outcome {
@@ -383,6 +367,94 @@ pub(super) async fn search_all_budgeted_scoped(
     (outcome, evidence)
 }
 
+/// 兼容旧调用方：默认精选源的单源预算（`req::search_budget()`）。
+/// 新代码请用 [`search_all_with_policy`]。
+pub async fn search_all_with_errors(sources: &[BookSource], key: &str, page: i32) -> SearchOutcome {
+    search_all_with_errors_budgeted(sources, key, page, req::search_budget()).await
+}
+
+/// 兼容旧调用方：`budget` 同时作为单源与整批预算，走 `Curated` 并发池。
+/// 新代码请用 [`search_all_with_policy`]。
+pub async fn search_all_with_errors_budgeted(
+    sources: &[BookSource],
+    key: &str,
+    page: i32,
+    budget: std::time::Duration,
+) -> SearchOutcome {
+    search_all_budgeted_scoped(
+        sources,
+        key,
+        page,
+        budget,
+        budget,
+        crate::req::SearchScope::Curated,
+    )
+    .await
+    .0
+}
+
+/// 兼容旧调用方：按 scope 使用与 `/api/search/start` 相同的单源/整批预算与并发池，
+/// 只返回结果、不返回证据。新代码请用 [`search_all_with_policy`]。
+pub async fn search_all_with_errors_scoped(
+    sources: &[BookSource],
+    key: &str,
+    page: i32,
+    scope: crate::req::SearchScope,
+) -> SearchOutcome {
+    search_all_with_policy(
+        sources,
+        key,
+        page,
+        SearchPolicy {
+            evidence: false,
+            ..SearchPolicy::scoped(scope)
+        },
+    )
+    .await
+    .0
+}
+
+/// 兼容旧调用方：按 scope 使用配置预算，并把逐源结果一并返回。
+///
+/// legacy `/api/search`、`/api/search/aggregate` 与 `/k/search` 需要一次性聚合
+/// （60s 缓存 + 可翻页），不能套用两段式 job 的 anytime 调度；但**证据口径必须
+/// 与 job 一致**：只有真实发出请求的源才写健康/产出，超时 = 未知（partial +
+/// 不计产出），全局预算截断 = 不写健康。否则从 Kindle 或旧 API 发起的搜索
+/// 会永远「只读不写」，优先级证据永远长不大。新代码请用 [`search_all_with_policy`]。
+pub async fn search_all_scoped_evidenced(
+    sources: &[BookSource],
+    key: &str,
+    page: i32,
+    scope: crate::req::SearchScope,
+) -> (SearchOutcome, Vec<crate::source_health::Outcome>) {
+    search_all_with_policy(sources, key, page, SearchPolicy::scoped(scope)).await
+}
+
+/// 兼容旧调用方：显式传入单源/整批预算并收集证据。
+/// 新代码请用 [`search_all_with_policy`]。
+pub(super) async fn search_all_budgeted_scoped(
+    sources: &[BookSource],
+    key: &str,
+    page: i32,
+    per_source: std::time::Duration,
+    total: std::time::Duration,
+    scope: crate::req::SearchScope,
+) -> (SearchOutcome, Vec<crate::source_health::Outcome>) {
+    search_all_with_policy(
+        sources,
+        key,
+        page,
+        SearchPolicy {
+            scope,
+            per_source: Some(per_source),
+            total: Some(total),
+            evidence: true,
+        },
+    )
+    .await
+}
+
+/// 兼容旧调用方：只要书列表。新代码请用 [`search_all_with_policy`]。
 pub async fn search_all(sources: &[BookSource], key: &str, page: i32) -> Vec<SearchBook> {
     search_all_with_errors(sources, key, page).await.books
 }

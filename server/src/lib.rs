@@ -21,8 +21,9 @@ pub mod library_worker;
 pub mod models;
 pub mod query_class;
 pub mod routes;
-// search_rank 的排序/配额/停止策略目前由单测与基准覆盖，生产路由尚未接入；
-// 模块级放行 dead_code，避免 20+ 条逐项 allow 淹没真实告警。
+// search_rank 已接入生产搜索排序（books_search_api.rs、books_search_books.rs、
+// web_book_rank.rs、query_class.rs 等）；模块级 `#[allow(dead_code)]` 在 rule-core，
+// 见 server/crates/rule-core/src/lib.rs。
 pub mod search_priority;
 pub mod source_bench;
 pub mod source_health;

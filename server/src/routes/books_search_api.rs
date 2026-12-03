@@ -984,8 +984,13 @@ pub(crate) async fn aggregated(
     let (raw_books, errors) = match hit {
         Some(v) => v,
         None => {
-            let (outcome, evidence) =
-                web_book::search_all_scoped_evidenced(sources, key, 1, scope).await;
+            let (outcome, evidence) = web_book::search_all_with_policy(
+                sources,
+                key,
+                1,
+                web_book::SearchPolicy::scoped(scope),
+            )
+            .await;
             // 只有真实搜索（缓存未命中）才写证据：命中 60s 缓存不重复计一次「搜索」。
             // 这样 legacy `/api/search`、`/api/search/aggregate` 与 `/k/search` 与两段式
             // job 共用同一份健康/产出证据，不再「只读不写」。
