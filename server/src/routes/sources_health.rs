@@ -1,6 +1,21 @@
 //! sources 路由的健康检查、清理与隔离（move-only 从 sources.rs 拆出）。
 
-use super::*;
+use std::time::Instant;
+
+use axum::extract::{Json, Query, State};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use sqlx::Row;
+
+use crate::auth::AuthUser;
+use crate::entities::BookSource;
+use crate::error::{AppError, AppResult};
+use crate::state::AppState;
+use crate::{source_health, source_ledger};
+
+use super::{
+    is_probeable, load_source, load_sources, split_ids, store_source, truthy,
+};
 
 #[derive(Deserialize, Default)]
 pub struct HealthCheckQ {

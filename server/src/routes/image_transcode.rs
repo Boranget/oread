@@ -1,6 +1,15 @@
 //! 图片代理的 transcode 部分（move-only 从 image.rs 拆出）。
 
-use super::*;
+use axum::http::HeaderMap;
+
+use crate::image_cache;
+
+use super::image_body::Dims;
+use super::image_config::{
+    EinkConfig, EncodeProfile, EINK_ADAPTIVE_ART_Q, EINK_ADAPTIVE_MID_THRESHOLD,
+    EINK_ADAPTIVE_TEXT_Q, MAX_TRANSCODE_PIXELS,
+};
+use super::image_response::matches_if_none_match;
 
 pub(super) fn cache_lookup(keys: &[(String, String)]) -> Option<(Vec<u8>, String, String)> {
     for (key, etag) in keys {

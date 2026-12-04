@@ -1,7 +1,29 @@
 //! 图片代理的 meta 部分（move-only 从 image.rs 拆出）。
 
-use super::*;
-use crate::library_store::comic;
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::time::Duration;
+
+use futures::StreamExt;
+use once_cell::sync::Lazy;
+
+use axum::extract::{Json, State};
+use axum::http::{header, StatusCode};
+use axum::response::{IntoResponse, Response};
+use serde_json::json;
+
+use crate::auth::AuthUser;
+use crate::entities::BookSource;
+use crate::routes::sources::load_source;
+use crate::state::AppState;
+use crate::{library_store::comic, req};
+
+use super::image_body::parse_dims;
+use super::image_config::{IMAGE_TIMEOUT, PEEK_MAX};
+use super::image_response::MAX_META_BATCH;
+use super::image_serve::{error_body, is_image_content_type};
+use super::image_slice::{slice_count_window, slice_display_heights, SliceParams};
+use super::ImageMetaReq;
 
 pub(super) fn err_item(url: &str, code: &str, message: &str) -> serde_json::Value {
     json!({

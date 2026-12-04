@@ -1,6 +1,10 @@
 //! books 路由的 search_source 部分（move-only 从 books.rs 拆出）。
 
-use super::*;
+use std::collections::{HashMap, HashSet};
+
+use sqlx::SqlitePool;
+
+use crate::{source_health, source_ledger};
 
 /// 解析逗号分隔的 source_ids，去空、去重并保留用户输入顺序。
 pub(super) fn parse_source_ids(raw: Option<&str>) -> Vec<String> {

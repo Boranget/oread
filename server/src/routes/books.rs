@@ -13,13 +13,14 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::auth::{AuthUser, UserDb};
-use crate::entities::{Book, BookChapter, SearchBook};
+use crate::entities::{BookChapter, SearchBook};
+#[cfg(test)]
+use crate::entities::Book;
 use crate::error::{AppError, AppResult};
 use crate::routes::replace;
 use crate::routes::sources::{load_source, load_sources};
 use crate::state::AppState;
 use crate::source_health;
-use crate::source_ledger;
 use crate::web_book;
 
 pub fn routes() -> Router<AppState> {

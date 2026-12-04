@@ -1,6 +1,8 @@
 //! /k 的 vp 部分（move-only 从 kindle.rs 拆出）。
 
-use super::*;
+use super::{
+    BAR_H, K_H, K_W, NAV_H, READ_PAD_TOP, SAFE_BOTTOM, SIDE_PAD, TOC_ROW_H,
+};
 
 /// 请求级视口（CSS px）。几何全部由它推导，不再写死 1000/1268；
 /// 优先级：请求参数 `vw`/`vh` > 环境变量默认（见 `Config.kindle_vw/vh`）。

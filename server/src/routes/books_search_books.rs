@@ -8,7 +8,11 @@
 //! 这样「结果持续增长」只是往表里加新行，老行的排序键是常量，
 //! 已翻过的页不会变——除非有人主动推进 `frozen_seq`。
 
-use super::*;
+use std::collections::HashMap;
+
+use sqlx::SqlitePool;
+
+use crate::entities::SearchBook;
 
 /// 一个源批次写入后的增量统计。
 #[derive(Debug, Default, Clone, Copy)]

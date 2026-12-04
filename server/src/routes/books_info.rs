@@ -1,6 +1,22 @@
 //! books 路由的 info 部分（move-only 从 books.rs 拆出）。
 
-use super::*;
+use std::collections::HashSet;
+use std::time::Instant;
+
+use futures::stream::{self, StreamExt};
+
+use axum::extract::{Json, Query, State};
+use serde::Deserialize;
+use serde_json::json;
+
+use crate::auth::{AuthUser, UserDb};
+use crate::entities::{Book, BookChapter, SearchBook};
+use crate::error::{AppError, AppResult};
+use crate::routes::sources::{load_source, load_sources};
+use crate::state::AppState;
+use crate::web_book;
+
+use super::{load_book_meta, resolve_use_replace, save_book_meta, BookQ, CategoryQ, ExploreQ};
 
 /// 发现：前端传的是书源 ID（`Discover` 页的 select），展开该源 `exploreUrl` 的第一个分类；
 /// 若传入的是 http(s) URL，则按同一分类 URL 并发查询所有发现类书源。

@@ -1,6 +1,20 @@
 //! sources 路由的导出、启停、详情与校验（move-only 从 sources.rs 拆出）。
 
-use super::*;
+use axum::{
+    extract::{Query, State},
+    Json,
+};
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use crate::auth::AuthUser;
+use crate::entities::BookSource;
+use crate::error::{AppError, AppResult};
+use crate::state::AppState;
+
+use super::{
+    load_source, load_sources, normalize_source, source_ledger, store_source, UrlQ,
+};
 
 /// 导出过滤：`tier=preferred|observing|all`（默认 all，保持旧行为）。
 #[derive(Deserialize, Default)]

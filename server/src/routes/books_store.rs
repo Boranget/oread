@@ -4,8 +4,9 @@
 //! 用户层（分组、自定义封面/简介/标签、排序、`dur_*`）仍在用户库 `book_meta`。
 //! 写书时两边各写自己那份，读书时以馆藏为准、用用户库覆盖个人字段。
 
-use super::*;
+use sqlx::SqlitePool;
 
+use crate::entities::{Book, BookChapter};
 use crate::library::{self, LibraryBook};
 use crate::library_store::{meta, Store};
 

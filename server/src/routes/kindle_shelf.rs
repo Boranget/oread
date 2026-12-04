@@ -1,6 +1,24 @@
 //! /k 的 shelf 部分（move-only 从 kindle.rs 拆出）。
 
-use super::*;
+use sqlx::SqlitePool;
+
+use axum::extract::{Form, Query, State};
+use axum::http::{header::SET_COOKIE, HeaderMap, HeaderValue, StatusCode};
+use axum::response::Response;
+
+use crate::auth::{self, AuthUser, UserDb};
+use crate::entities::{BookChapter, BookSource};
+use crate::error::{AppError, AppResult};
+use crate::models::BookshelfItem;
+use crate::routes::bookshelf::{dedup_shelf, SHELF_LIST_SQL};
+use crate::state::AppState;
+
+use super::kindle_pages::{
+    empty_shelf, err_to_page, esc, fit_px, page, page_head, qenc, qlink, remember_fs, resolve_fs,
+    shelf_grid, shelf_header, shelf_pager, toc_bg_html, toc_pager, visible_chapters, with_vp,
+};
+use super::kindle_vp::toc_page_size;
+use super::{load_book_meta, vp_of, FsQ, LoginQ, TocQ};
 
 /// 目录：与 SPA / 后台 worker 共用 [`crate::service::toc::load_toc`]；
 /// `/k` 策略为 TTL 缓存 + 旧目录降级、不套替换规则、不补分卷，
