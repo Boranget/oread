@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use serde_json::Value;
@@ -22,6 +22,11 @@ use crate::rule_engine::{AnalyzeRule, BookMeta};
 pub type FetchFuture<'a> = Pin<Box<dyn Future<Output = anyhow::Result<String>> + Send + 'a>>;
 
 pub trait Fetcher: Send + Sync {
+    /// 该 scope 的单源搜索预算。默认取进程级运行时，注入的 fixture 无需覆盖。
+    fn search_budget(&self, scope: req::SearchScope) -> Duration {
+        req::search_budget_for(scope)
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn fetch<'a>(
         &'a self,
@@ -35,9 +40,36 @@ pub trait Fetcher: Send + Sync {
     ) -> FetchFuture<'a>;
 }
 
-pub struct ReqFetcher;
+/// 生产抓取器：持有一份抓取运行时（预算与信号量都从它取，不再读全局单例）。
+pub struct ReqFetcher {
+    runtime: Arc<req::ReqRuntime>,
+}
+
+impl ReqFetcher {
+    /// 用进程级运行时构造（生产路径：`main` 已 `init` 过的同一份）。
+    pub fn new() -> Self {
+        Self {
+            runtime: req::runtime().clone(),
+        }
+    }
+
+    /// 用指定运行时构造（测试盐：预算与信号量可与进程级完全隔离）。
+    pub fn with_runtime(runtime: Arc<req::ReqRuntime>) -> Self {
+        Self { runtime }
+    }
+}
+
+impl Default for ReqFetcher {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl Fetcher for ReqFetcher {
+    fn search_budget(&self, scope: req::SearchScope) -> Duration {
+        self.runtime.search_budget_for(scope)
+    }
+
     fn fetch<'a>(
         &'a self,
         url: &'a str,
@@ -48,9 +80,19 @@ impl Fetcher for ReqFetcher {
         timeout: Option<Duration>,
         limit: req::SourceLimit,
     ) -> FetchFuture<'a> {
+        let runtime = self.runtime.clone();
         Box::pin(async move {
-            req::fetch_for_source_limited(url, method, headers, body, source_key, timeout, limit)
-                .await
+            req::fetch_for_source_limited_with(
+                runtime.as_ref(),
+                url,
+                method,
+                headers,
+                body,
+                source_key,
+                timeout,
+                limit,
+            )
+            .await
         })
     }
 }

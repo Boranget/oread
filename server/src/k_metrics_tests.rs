@@ -124,7 +124,7 @@ fn probe_summary_rejects_non_admin() {
             user_pools: std::sync::Arc::new(std::sync::Mutex::new(
                 crate::state::UserPoolCache::default(),
             )),
-            fetcher: std::sync::Arc::new(crate::web_book::ReqFetcher),
+            fetcher: std::sync::Arc::new(crate::web_book::ReqFetcher::new()),
         };
         let user = AuthUser {
             id: 2,

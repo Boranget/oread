@@ -27,6 +27,7 @@ pub(super) fn is_redirect(status: StatusCode) -> bool {
 /// 需要时逐跳做私网校验（预览/图片代理场景）。
 #[allow(clippy::too_many_arguments)] // 请求上下文（方法/体/头/Cookie/超时等）逐项传入；收拢成结构体会引入不必要的生命周期与可变借用的复杂度。
 pub(super) async fn execute_request(
+    rt: &ReqRuntime,
     url: &str,
     method: &str,
     headers: &HashMap<String, String>,
@@ -37,7 +38,7 @@ pub(super) async fn execute_request(
     max_redirects: usize,
     timeout: Option<Duration>,
 ) -> Result<HttpResponse, AttemptError> {
-    let c = conf();
+    let c = rt.conf();
     let mut current =
         Url::parse(url).map_err(|e| (SendKind::Other, anyhow!("URL 解析失败: {e}")))?;
     let mut method = method.to_uppercase();
@@ -56,7 +57,7 @@ pub(super) async fn execute_request(
             }
         }
         let resp = build_request(
-            client(),
+            rt,
             &method,
             current.as_str(),
             &req_headers,
@@ -66,7 +67,7 @@ pub(super) async fn execute_request(
         .send()
         .await
         .map_err(|e| {
-            let (kind, err) = send_failure(e, current.as_str(), timeout);
+            let (kind, err) = send_failure(rt, e, current.as_str(), timeout);
             // 非法 URL/请求构造属于书源配置问题，不算“站点不可达”；
             // 连接失败、超时与其他发送错误则标记为站点侧故障，供冷却判定使用。
             let err = if matches!(kind, SendKind::Builder) {
@@ -124,6 +125,7 @@ pub(super) async fn execute_request(
 /// 统一的文本抓取入口：按源 Cookie 分桶 + 分级重试 + 具名解码。
 #[allow(clippy::too_many_arguments)] // 与 `execute_request` 同源参数集，保持逐项传入以便调用点显式可见。
 pub(super) async fn fetch_text(
+    rt: &ReqRuntime,
     url: &str,
     method: &str,
     headers: &HashMap<String, String>,
@@ -137,12 +139,12 @@ pub(super) async fn fetch_text(
     // 先按源限流（次数/间隔），再抢全局 16 槽：某个源的排队不会把全局槽占死。
     let _source_permit = match source_key {
         Some(k) => {
-            acquire_source_rate(k, limit).await?;
-            Some(acquire_source_slot(k, limit.concurrency).await?)
+            rt.acquire_source_rate(k, limit).await?;
+            Some(rt.acquire_source_slot(k, limit.concurrency).await?)
         }
         None => None,
     };
-    let _permit = acquire_permit().await?;
+    let _permit = rt.acquire_permit().await?;
     let scope = cookie_scope(url, source_key);
     let max_redirects = if validate_private {
         MAX_REDIRECTS
@@ -152,6 +154,7 @@ pub(super) async fn fetch_text(
     let mut retried_5xx = false;
     loop {
         match execute_request(
+            rt,
             url,
             method,
             headers,
@@ -195,6 +198,7 @@ pub async fn fetch(
     body: Option<&str>,
 ) -> anyhow::Result<String> {
     fetch_text(
+        runtime(),
         url,
         method,
         headers,
@@ -218,10 +222,11 @@ pub struct HeadResponse {
 /// `java.head(url[, headers])` 的原生实现：不跟随重定向、不读正文，与上游 okhttp 的
 /// `followRedirects(false)` 一致。与 `java.ajax` 同源，不注入书源 Cookie 桶。
 pub async fn head(url: &str, headers: &HashMap<String, String>) -> anyhow::Result<HeadResponse> {
-    let _permit = acquire_permit().await?;
+    let rt = runtime();
+    let _permit = rt.acquire_permit().await?;
     let parsed = Url::parse(url).map_err(|e| anyhow!("URL 解析失败: {e}"))?;
     ensure_public_url(&parsed, false).await?;
-    let resp = build_request(client(), "HEAD", url, headers, None, None)
+    let resp = build_request(rt, "HEAD", url, headers, None, None)
         .send()
         .await
         .map_err(|e| anyhow!("HEAD 请求失败: {e}"))?;
@@ -260,6 +265,7 @@ pub async fn fetch_for_source_timed(
     timeout: Option<Duration>,
 ) -> anyhow::Result<String> {
     fetch_text(
+        runtime(),
         url,
         method,
         headers,
@@ -274,7 +280,8 @@ pub async fn fetch_for_source_timed(
 }
 
 /// 与 [`fetch_for_source_timed`] 相同，但调用方已知书源的在飞上限（`concurrentRate`）。
-pub async fn fetch_for_source_limited(
+pub async fn fetch_for_source_limited_with(
+    rt: &ReqRuntime,
     url: &str,
     method: &str,
     headers: &HashMap<String, String>,
@@ -284,6 +291,7 @@ pub async fn fetch_for_source_limited(
     limit: SourceLimit,
 ) -> anyhow::Result<String> {
     fetch_text(
+        rt,
         url,
         method,
         headers,
@@ -295,6 +303,20 @@ pub async fn fetch_for_source_limited(
         limit,
     )
     .await
+}
+
+/// [`fetch_for_source_limited_with`] 的进程级封装。
+pub async fn fetch_for_source_limited(
+    url: &str,
+    method: &str,
+    headers: &HashMap<String, String>,
+    body: Option<&str>,
+    source_key: &str,
+    timeout: Option<Duration>,
+    limit: SourceLimit,
+) -> anyhow::Result<String> {
+    fetch_for_source_limited_with(runtime(), url, method, headers, body, source_key, timeout, limit)
+        .await
 }
 
 /// 页面抓取结果：保留状态码与 Content-Type，供「按链接导入」区分登录页 / 非 HTML。
@@ -328,18 +350,20 @@ pub async fn fetch_page_for_source_timed(
 }
 
 /// 与 [`fetch_page_for_source_timed`] 相同，但显式指定书源的在飞上限。
-pub async fn fetch_page_for_source_limited(
+pub async fn fetch_page_for_source_limited_with(
+    rt: &ReqRuntime,
     url: &str,
     headers: &HashMap<String, String>,
     source_key: &str,
     timeout: Option<Duration>,
     limit: SourceLimit,
 ) -> anyhow::Result<PageResponse> {
-    acquire_source_rate(source_key, limit).await?;
-    let _source_permit = acquire_source_slot(source_key, limit.concurrency).await?;
-    let _permit = acquire_permit().await?;
+    rt.acquire_source_rate(source_key, limit).await?;
+    let _source_permit = rt.acquire_source_slot(source_key, limit.concurrency).await?;
+    let _permit = rt.acquire_permit().await?;
     let scope = cookie_scope(url, Some(source_key));
     let resp = execute_request(
+        rt,
         url,
         "GET",
         headers,
@@ -359,4 +383,15 @@ pub async fn fetch_page_for_source_limited(
         content_type,
         body,
     })
+}
+
+/// [`fetch_page_for_source_limited_with`] 的进程级封装。
+pub async fn fetch_page_for_source_limited(
+    url: &str,
+    headers: &HashMap<String, String>,
+    source_key: &str,
+    timeout: Option<Duration>,
+    limit: SourceLimit,
+) -> anyhow::Result<PageResponse> {
+    fetch_page_for_source_limited_with(runtime(), url, headers, source_key, timeout, limit).await
 }

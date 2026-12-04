@@ -1094,7 +1094,7 @@ mod tests {
             library: pool,
             cfg: crate::config::Config::from_env(),
             user_pools: Default::default(),
-            fetcher: std::sync::Arc::new(crate::web_book::ReqFetcher),
+            fetcher: std::sync::Arc::new(crate::web_book::ReqFetcher::new()),
         }
     }
 

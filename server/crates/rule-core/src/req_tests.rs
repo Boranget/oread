@@ -689,3 +689,145 @@ fn total_budget_defaults_follow_scope_not_per_source() {
 fn all_scope_slots_default_to_16() {
     assert_eq!(all_search_slots(), 16, "未显式设置时 all 用 16 槽");
 }
+
+// ---- Phase 2：`ReqRuntime` 实例化（预算与信号量随实例走，不再隐式读全局） ----
+
+// 两套不同预算必须各自生效：单源预算 / 整批预算 / 源级槽都不能串味
+#[test]
+fn runtime_budgets_come_from_its_own_conf() {
+    let tight = ReqRuntime::from_conf(HttpConf {
+        concurrency: 4,
+        all_concurrency: 6,
+        search_timeout_secs: 3,
+        search_all_timeout_secs: 5,
+        search_curated_budget_secs: 4,
+        search_all_budget_secs: 12,
+        ..DEFAULT_CONF
+    });
+    let loose = ReqRuntime::from_conf(HttpConf {
+        concurrency: 16,
+        all_concurrency: 16,
+        search_timeout_secs: 8,
+        search_all_timeout_secs: 8,
+        search_curated_budget_secs: 6,
+        search_all_budget_secs: 40,
+        ..DEFAULT_CONF
+    });
+
+    assert_eq!(
+        tight.search_budget_for(SearchScope::Curated),
+        Duration::from_secs(3)
+    );
+    assert_eq!(
+        tight.search_budget_for(SearchScope::All),
+        Duration::from_secs(5)
+    );
+    assert_ne!(
+        tight.search_budget_for(SearchScope::Curated),
+        loose.search_budget_for(SearchScope::Curated),
+        "单源预算必须跟实例走"
+    );
+    assert_ne!(
+        tight.search_budget_for(SearchScope::All),
+        loose.search_budget_for(SearchScope::All),
+        "scope=all 的单源预算也要跟实例走"
+    );
+    assert_eq!(
+        tight.search_total_budget(SearchScope::Curated),
+        Duration::from_secs(4)
+    );
+    assert_eq!(
+        tight.search_total_budget(SearchScope::All),
+        Duration::from_secs(12)
+    );
+    assert_ne!(
+        tight.search_total_budget(SearchScope::All),
+        loose.search_total_budget(SearchScope::All),
+        "整批预算必须跟实例走"
+    );
+    assert_eq!(tight.search_slots(SearchScope::Curated), 4);
+    assert_eq!(tight.search_slots(SearchScope::All), 6);
+    assert_ne!(
+        tight.search_slots(SearchScope::All),
+        loose.search_slots(SearchScope::All),
+        "源级槽数必须跟实例走"
+    );
+}
+
+// `new(&Config)` 是 main 的启动路径：Config 字段必须逐个映射进实例预算，
+// 不能被 `from_conf` 的测试替代（否则注入“new 忽略 cfg”时测试仍绿）。
+#[test]
+fn runtime_new_maps_config_into_budgets() {
+    let mut cfg = Config::from_env();
+    cfg.http_concurrency = 4;
+    cfg.search_all_slots = 6;
+    cfg.search_timeout_secs = 3;
+    cfg.search_all_timeout_secs = 5;
+    cfg.search_curated_budget_secs = 4;
+    cfg.search_all_budget_secs = 12;
+    cfg.search_result_max_bytes = 7 * 1024 * 1024;
+    cfg.source_concurrency_default = 3;
+
+    let rt = ReqRuntime::new(&cfg);
+    assert_eq!(
+        rt.search_budget_for(SearchScope::Curated),
+        Duration::from_secs(3)
+    );
+    assert_eq!(
+        rt.search_budget_for(SearchScope::All),
+        Duration::from_secs(5)
+    );
+    assert_eq!(
+        rt.search_total_budget(SearchScope::Curated),
+        Duration::from_secs(4)
+    );
+    assert_eq!(
+        rt.search_total_budget(SearchScope::All),
+        Duration::from_secs(12)
+    );
+    assert_eq!(rt.search_slots(SearchScope::Curated), 4);
+    assert_eq!(rt.search_slots(SearchScope::All), 6);
+    assert_eq!(rt.search_result_max_bytes(), 7 * 1024 * 1024);
+    assert_eq!(rt.source_concurrency_default(), 3);
+}
+
+// 源级信号量按实例隔离：一个 runtime 占住某个源，不影响另一个 runtime 的同一个源
+#[tokio::test]
+async fn runtime_source_slots_are_isolated_between_instances() {
+    let a = ReqRuntime::from_conf(DEFAULT_CONF);
+    let b = ReqRuntime::from_conf(DEFAULT_CONF);
+    let key = "https://phase2-isolation.test/source";
+
+    let _hold = a.acquire_source_slot(key, 1).await.expect("a 的首个许可");
+    let a_again = tokio::time::timeout(Duration::from_millis(120), a.acquire_source_slot(key, 1))
+        .await;
+    assert!(a_again.is_err(), "同一 runtime 的同源第二发应排队");
+
+    let b_first = tokio::time::timeout(Duration::from_millis(120), b.acquire_source_slot(key, 1))
+        .await;
+    assert!(b_first.is_ok(), "另一个 runtime 的同源请求不应受影响");
+}
+
+// 全局 `init` 只在首次生效：惰性构造出进程级实例后，重复 init 不得改动它
+#[test]
+fn global_init_does_not_replace_existing_runtime() {
+    let first_budget = runtime().search_total_budget(SearchScope::All);
+    let first_slots = runtime().search_slots(SearchScope::All);
+
+    let mut cfg = Config::from_env();
+    cfg.search_all_budget_secs = first_budget.as_secs() + 13;
+    cfg.search_all_slots = first_slots + 5;
+    init(&cfg);
+    init(&cfg);
+
+    assert_eq!(
+        runtime().search_total_budget(SearchScope::All),
+        first_budget,
+        "重复 init 不得替换已生效的预算"
+    );
+    assert_eq!(
+        runtime().search_slots(SearchScope::All),
+        first_slots,
+        "重复 init 不得替换已生效的槽数"
+    );
+}

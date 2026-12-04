@@ -32,7 +32,7 @@ use crate::config::Config;
 use crate::state::{app_state, AppState};
 
 pub fn build_router(shared: SqlitePool, library: SqlitePool, cfg: Config) -> Router {
-    let state = app_state(shared, library, cfg, Arc::new(crate::web_book::ReqFetcher));
+    let state = app_state(shared, library, cfg, Arc::new(crate::web_book::ReqFetcher::new()));
     build_router_with_state(state)
 }
 

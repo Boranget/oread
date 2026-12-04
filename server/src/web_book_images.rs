@@ -252,7 +252,7 @@ pub async fn chapter_images(
     source: &BookSource,
     chapter: &BookChapter,
 ) -> anyhow::Result<ChapterImages> {
-    chapter_images_book(&ReqFetcher, source, chapter, None).await
+    chapter_images_book(&ReqFetcher::new(), source, chapter, None).await
 }
 
 /// 带 book 作用域的图片章节（正文规则里的变量/cache 按同书预载）。

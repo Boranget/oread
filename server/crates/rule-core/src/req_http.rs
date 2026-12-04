@@ -2,12 +2,6 @@
 
 use super::*;
 
-impl HttpConf {
-    pub(super) fn semaphore(self) -> &'static Arc<Semaphore> {
-        SEM.get_or_init(|| Arc::new(Semaphore::new(self.concurrency)))
-    }
-}
-
 pub(super) fn default_headers() -> reqwest::header::HeaderMap {
     let mut hm = reqwest::header::HeaderMap::new();
     hm.insert(
@@ -23,50 +17,21 @@ pub(super) fn default_headers() -> reqwest::header::HeaderMap {
     hm
 }
 
-/// 统一客户端：重定向由请求层手动逐跳跟随（为了逐跳注入/回写按源 Cookie），
-/// 因此关闭 reqwest 自带的 redirect 与 cookie store（后者无上限且跨书源共享）。
-pub(super) fn client() -> &'static Client {
-    CLIENT.get_or_init(|| {
-        // 客户端只保留最大兜底；每次请求在 `build_request` 里显式设置
-        // “源级超时或全局默认”，避免单源超时受全局 15s 上限截断。
-        Client::builder()
-            .timeout(Duration::from_millis(SOURCE_TIMEOUT_MAX_MS as u64))
-            .user_agent(DEFAULT_UA)
-            .default_headers(default_headers())
-            .redirect(Policy::none())
-            .build()
-            .unwrap_or_else(|_| Client::new())
-    })
-}
-
-/// 兼容旧调用点：与 `client()` 同配置（历史上用于关闭自动重定向）。
-pub(super) fn checked_client() -> &'static Client {
-    client()
-}
-
-pub(super) async fn acquire_permit() -> anyhow::Result<tokio::sync::SemaphorePermit<'static>> {
-    let c = conf();
-    tokio::time::timeout(Duration::from_secs(c.timeout_secs), c.semaphore().acquire())
-        .await
-        .map_err(|_| anyhow!("fetch queue timeout after {}s", c.timeout_secs))?
-        .map_err(|_| anyhow!("fetch semaphore closed"))
-}
-
 /// 构造请求并设置本次请求的超时：`timeout=None` 时用全局 `HTTP_TIMEOUT_SECS`，
 /// 让“未设置单源超时”的请求行为与历史一致。
 pub(super) fn build_request(
-    client: &Client,
+    rt: &ReqRuntime,
     method: &str,
     url: &str,
     headers: &HashMap<String, String>,
     body: Option<&str>,
     timeout: Option<Duration>,
 ) -> reqwest::RequestBuilder {
-    let budget = timeout.unwrap_or_else(|| Duration::from_secs(conf().timeout_secs));
+    let budget = timeout.unwrap_or_else(|| Duration::from_secs(rt.conf().timeout_secs));
     let mut rb = match method.to_uppercase().as_str() {
-        "POST" => client.post(url),
-        "HEAD" => client.head(url),
-        _ => client.get(url),
+        "POST" => rt.client().post(url),
+        "HEAD" => rt.client().head(url),
+        _ => rt.client().get(url),
     }
     .timeout(budget);
     let mut hm = reqwest::header::HeaderMap::new();
@@ -148,6 +113,7 @@ pub(super) enum SendKind {
 /// 此前一律 `request failed: {e}`，超时和非法 URL 都混在一起（预览里还会
 /// 显示 `error sending request` / `builder error`），前端无法区分。
 pub(super) fn send_failure(
+    rt: &ReqRuntime,
     e: reqwest::Error,
     url: &str,
     timeout: Option<Duration>,
@@ -156,7 +122,7 @@ pub(super) fn send_failure(
         let label = match timeout {
             Some(d) if d.as_millis() % 1000 != 0 => format!("{}ms", d.as_millis()),
             Some(d) => format!("{}s", d.as_secs()),
-            None => format!("{}s", conf().timeout_secs),
+            None => format!("{}s", rt.conf().timeout_secs),
         };
         (
             SendKind::Timeout,
@@ -173,5 +139,5 @@ pub(super) fn send_failure(
 
 #[cfg(test)]
 pub(super) fn send_error(e: reqwest::Error, url: &str) -> anyhow::Error {
-    send_failure(e, url, None).1
+    send_failure(runtime(), e, url, None).1
 }

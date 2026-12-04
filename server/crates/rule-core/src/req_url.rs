@@ -115,7 +115,20 @@ pub async fn fetch_checked(
     body: Option<&str>,
     allow_private: bool,
 ) -> anyhow::Result<String> {
+    fetch_checked_with(runtime(), url, method, headers, body, allow_private).await
+}
+
+/// [`fetch_checked`] 的显式运行时版本。
+pub async fn fetch_checked_with(
+    rt: &ReqRuntime,
+    url: &str,
+    method: &str,
+    headers: &HashMap<String, String>,
+    body: Option<&str>,
+    allow_private: bool,
+) -> anyhow::Result<String> {
     fetch_text(
+        rt,
         url,
         method,
         headers,

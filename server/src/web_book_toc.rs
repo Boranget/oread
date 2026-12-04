@@ -4,7 +4,7 @@ use super::*;
 
 // ---------------- 目录 ----------------
 pub async fn chapter_list(source: &BookSource, book: &Book) -> anyhow::Result<Vec<BookChapter>> {
-    chapter_list_book(&ReqFetcher, source, book, None).await
+    chapter_list_book(&ReqFetcher::new(), source, book, None).await
 }
 
 /// 带 book 作用域的目录：预载同书变量与 cache（快看目录要从 info 阶段缓存的

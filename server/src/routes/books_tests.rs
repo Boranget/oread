@@ -1403,7 +1403,7 @@ async fn search_result_filters_by_title_at_response_boundary() {
             library: pool.clone(),
             cfg: crate::config::Config::from_env(),
             user_pools: Default::default(),
-            fetcher: std::sync::Arc::new(crate::web_book::ReqFetcher),
+            fetcher: std::sync::Arc::new(crate::web_book::ReqFetcher::new()),
         })
     };
     let owner = AuthUser {
@@ -1467,7 +1467,7 @@ async fn search_result_all_filtered_returns_empty_list() {
             library: pool.clone(),
             cfg: crate::config::Config::from_env(),
             user_pools: Default::default(),
-            fetcher: std::sync::Arc::new(crate::web_book::ReqFetcher),
+            fetcher: std::sync::Arc::new(crate::web_book::ReqFetcher::new()),
         })
     };
     let owner = AuthUser {
@@ -1507,7 +1507,7 @@ async fn search_result_rejects_other_users_job() {
             library: pool.clone(),
             cfg: crate::config::Config::from_env(),
             user_pools: Default::default(),
-            fetcher: std::sync::Arc::new(crate::web_book::ReqFetcher),
+            fetcher: std::sync::Arc::new(crate::web_book::ReqFetcher::new()),
         })
     };
     let q = |job_id: &str| {

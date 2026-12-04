@@ -51,29 +51,23 @@ pub async fn open_stream_for_source_timed(
     source_key: Option<&str>,
     limit: SourceLimit,
 ) -> anyhow::Result<StreamOpen> {
+    let rt = runtime();
     let source_permit = match source_key {
         Some(k) => {
-            acquire_source_rate(k, limit).await?;
-            Some(acquire_source_slot(k, limit.concurrency).await?)
+            rt.acquire_source_rate(k, limit).await?;
+            Some(rt.acquire_source_slot(k, limit.concurrency).await?)
         }
         None => None,
     };
-    let permit = acquire_permit().await?;
+    let permit = rt.acquire_permit().await?;
     let parsed = Url::parse(url).map_err(|e| anyhow!("URL 解析失败: {e}"))?;
     let mut current = parsed;
     for _ in 0..=MAX_REDIRECTS {
         ensure_public_url(&current, allow_private).await?;
-        let resp = build_request(
-            checked_client(),
-            "GET",
-            current.as_str(),
-            headers,
-            None,
-            timeout,
-        )
-        .send()
-        .await
-        .map_err(|e| send_failure(e, current.as_str(), timeout).1)?;
+        let resp = build_request(rt, "GET", current.as_str(), headers, None, timeout)
+            .send()
+            .await
+            .map_err(|e| send_failure(rt, e, current.as_str(), timeout).1)?;
         let status = resp.status();
         if matches!(
             status,

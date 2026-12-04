@@ -274,7 +274,7 @@ async fn import_test_state() -> AppState {
         library: pool,
         cfg: crate::config::Config::from_env(),
         user_pools: std::sync::Arc::new(std::sync::Mutex::new(Default::default())),
-        fetcher: std::sync::Arc::new(crate::web_book::ReqFetcher),
+        fetcher: std::sync::Arc::new(crate::web_book::ReqFetcher::new()),
     }
 }
 
@@ -342,7 +342,7 @@ async fn shared_state() -> AppState {
         library: pool,
         cfg: crate::config::Config::from_env(),
         user_pools: Default::default(),
-        fetcher: std::sync::Arc::new(crate::web_book::ReqFetcher),
+        fetcher: std::sync::Arc::new(crate::web_book::ReqFetcher::new()),
     }
 }
 

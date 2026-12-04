@@ -22,7 +22,7 @@ impl BookInfoExtras {
 
 // ---------------- 书籍详情 ----------------
 pub async fn book_info(source: &BookSource, book: &mut Book) -> anyhow::Result<()> {
-    book_info_book(&ReqFetcher, source, book, None).await?;
+    book_info_book(&ReqFetcher::new(), source, book, None).await?;
     Ok(())
 }
 

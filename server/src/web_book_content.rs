@@ -6,7 +6,7 @@ pub async fn chapter_content(
     source: &BookSource,
     chapter: &BookChapter,
 ) -> anyhow::Result<BookContent> {
-    chapter_content_book(&ReqFetcher, source, chapter, None).await
+    chapter_content_book(&ReqFetcher::new(), source, chapter, None).await
 }
 
 /// 正文规则以 `@textNodes` 结尾时，生成等价的 `@html` 回退规则。

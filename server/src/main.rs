@@ -255,7 +255,7 @@ async fn run(cfg: Config) -> anyhow::Result<()> {
         shared,
         library,
         cfg.clone(),
-        std::sync::Arc::new(boranlib::web_book::ReqFetcher),
+        std::sync::Arc::new(boranlib::web_book::ReqFetcher::new()),
     );
     // 馆藏采购单执行器：低优先级后台整本下载 + 定期回收临时缓存。
     boranlib::library_worker::spawn(state.clone());
