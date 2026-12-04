@@ -1,6 +1,15 @@
 //! sources 路由的体检语料与精选接口（move-only 从 sources.rs 拆出）。
 
-use super::*;
+use axum::{
+    extract::{Path, Query, State},
+    Json,
+};
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use crate::auth::AuthUser;
+use crate::error::{AppError, AppResult};
+use crate::state::AppState;
 
 #[derive(Deserialize, Default)]
 pub struct BenchCorpusInput {

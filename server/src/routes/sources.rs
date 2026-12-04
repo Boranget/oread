@@ -1,5 +1,5 @@
 use axum::{
-    extract::{Path, Query, State},
+    extract::{Query, State},
     routing::{delete, get, post},
     Json, Router,
 };

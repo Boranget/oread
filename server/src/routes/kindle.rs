@@ -38,14 +38,16 @@ use sqlx::SqlitePool;
 type Response = axum::http::Response<Body>;
 
 use crate::auth::{self, AuthUser, UserDb};
-use crate::entities::{BookChapter, BookContent, BookImage, BookSource};
+use crate::entities::{BookChapter, BookContent, BookSource};
+#[cfg(test)]
+use crate::entities::BookImage;
 use crate::error::{AppError, AppResult};
 use crate::models::BookshelfItem;
 use crate::routes::books::load_book_meta;
 use crate::routes::bookshelf::{dedup_shelf, record_progress, SHELF_LIST_SQL};
+#[cfg(test)]
 use crate::routes::image;
 use crate::state::AppState;
-use crate::web_book;
 
 // ---------------- 真机版心常量 ----------------
 

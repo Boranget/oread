@@ -1,6 +1,14 @@
 //! /k 的 comic 部分（move-only 从 kindle.rs 拆出）。
 
-use super::*;
+use sqlx::SqlitePool;
+
+use crate::entities::{BookChapter, BookImage, BookSource};
+use crate::routes::image;
+use crate::state::AppState;
+use crate::web_book;
+
+use super::kindle_pages::qenc;
+use super::Vp;
 
 // ---------------- 漫画（一屏一页） ----------------
 
