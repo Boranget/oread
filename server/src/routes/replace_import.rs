@@ -1,6 +1,12 @@
 //! 替换规则路由的Legado 规则导入（move-only 从 replace.rs 拆出）。
 
-use super::*;
+use axum::{extract::State, Json};
+use serde_json::{json, Value};
+
+use crate::auth::{AuthUser, UserDb};
+use crate::entities::ReplaceRule;
+use crate::error::{AppError, AppResult};
+use crate::state::AppState;
 
 pub(crate) fn has_field(v: &Value, camel: &str, snake: &str) -> bool {
     v.as_object()

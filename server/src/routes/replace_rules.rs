@@ -1,6 +1,18 @@
 //! 替换规则路由的规则增删查与导出（move-only 从 replace.rs 拆出）。
 
-use super::*;
+use axum::{
+    extract::{Query, State},
+    Json,
+};
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use crate::auth::{AuthUser, UserDb};
+use crate::entities::ReplaceRule;
+use crate::error::{AppError, AppResult};
+use crate::state::AppState;
+
+use super::IdQ;
 
 pub async fn list(
     State(_s): State<AppState>,
