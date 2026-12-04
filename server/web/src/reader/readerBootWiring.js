@@ -24,7 +24,6 @@ export function createBootWiring(d, c) {
     setFont: (v) => d.setFont(v),
     getLineHeight: () => d.getLineHeight(),
     setLineHeight: (v) => d.setLineHeight(v),
-    getTheme: () => d.getTheme(),
     setTheme: (v) => d.setTheme(applyTheme(v)),
     getReadMode: () => d.getReadMode(),
     getWidth: () => d.getWidth(),

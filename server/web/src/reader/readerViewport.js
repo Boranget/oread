@@ -31,6 +31,9 @@ export function createViewportController({
   cancelTurns,
   getIsTurning,
   markPending,
+  // 延时器可注入：默认就是原生 setTimeout/clearTimeout，时序常量（0ms / 60ms）不变。
+  defer = (fn, ms) => setTimeout(fn, ms),
+  cancelDefer = (id) => clearTimeout(id),
 } = {}) {
   let paginateSeq = 0;
   let paginateTimer = null;
@@ -139,7 +142,7 @@ export function createViewportController({
     if (!el || !getIsPaged()) return;
     setSuppress(true);
     el.scrollLeft = getPageIndex() * Math.max(1, getViewW());
-    setTimeout(() => {
+    defer(() => {
       setSuppress(false);
     }, 0);
   }
@@ -172,7 +175,7 @@ export function createViewportController({
         const host = el.getBoundingClientRect();
         const top = node.getBoundingClientRect().top - host.top + el.scrollTop;
         el.scrollTop = Math.max(0, top - 6);
-        setTimeout(() => {
+        defer(() => {
           setSuppress(false);
         }, 0);
         return true;
@@ -197,8 +200,8 @@ export function createViewportController({
   }
 
   function schedulePaginate() {
-    clearTimeout(paginateTimer);
-    paginateTimer = setTimeout(async () => {
+    cancelDefer(paginateTimer);
+    paginateTimer = defer(async () => {
       if (!getCurrent() || !getIsPaged() || !getViewW() || !getViewH()) return;
       // 翻页动画进行中不要替换底层页带：等 pump 提交后再按最新图片尺寸重排。
       if (getIsTurning()) {
@@ -213,7 +216,7 @@ export function createViewportController({
   }
 
   function dispose() {
-    clearTimeout(paginateTimer);
+    cancelDefer(paginateTimer);
     paginateTimer = null;
   }
 

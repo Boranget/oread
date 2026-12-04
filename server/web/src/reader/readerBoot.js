@@ -23,7 +23,6 @@ export function createBootController({
   setFont,
   getLineHeight,
   setLineHeight,
-  getTheme,
   setTheme,
   getReadMode,
   getWidth,

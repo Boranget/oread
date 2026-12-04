@@ -26,6 +26,9 @@
   let pendingProbeEl = null;
 
   // 测量层实例由本组件持有，父组件通过回调拿到同一个实例。
+  // 契约：这两行响应式语句在本组件内唯一负责把 probe 实例上传给 Reader，
+  // 语义是「probeEl / pendingProbeEl 变了就通知一次」（含首次 null → 实例）。
+  // 不要在父组件或 Reader.svelte 里另外写 onProbeMount 调用，否则会重复 setProbe。
   $: onProbeMount(probeEl);
   $: onPendingProbeMount(pendingProbeEl);
 </script>
