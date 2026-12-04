@@ -26,6 +26,7 @@
   import { createTurnController } from './readerTurns.js';
   import { createViewportController } from './readerViewport.js';
   import { createChapterController } from './readerChapters.js';
+  import { createLayoutController } from './readerLayout.js';
   import { clamp, clamp01, isReadable, sibling } from './readerMath.js';
   import { applyTheme, currentTheme, THEMES, setTheme as persistTheme } from '../lib/theme.js';
   import {
@@ -137,7 +138,6 @@
 
   let scrollEl = null;
 
-  let resizeTimer = null;
   let suppressScroll = false;
   let restored = false;
 
@@ -392,7 +392,7 @@
   onDestroy(() => {
     turns.cancelTurnQueue();
     viewport.dispose();
-    clearTimeout(resizeTimer);
+    layout.dispose();
     toastCtl.clear();
     chromeAuto.clear();
     clearInterval(statsTimer);
@@ -725,82 +725,56 @@
     await setControlsVisible(!controlsVisible);
   }
 
-  // ---- 排版调整：保持当前阅读位置（段落锚点）不跳动 ----
-  async function applyStyle(mutator) {
-    await reflowKeepingPlace(mutator);
-    queueSettingsSave();
-  }
+  // ---- 排版调整：实现下沉到 readerLayout，保持当前阅读位置（段落锚点）不跳动 ----
+  const layout = createLayoutController({
+    clamp,
+    reflowKeepingPlace: (mutate) => reflowKeepingPlace(mutate),
+    saveSettings: (payload) => api.saveSettings(payload),
+    widthPxFromId,
+    fontServerValue,
+    writeLocalLayout,
+    widthOptions: WIDTH_OPTIONS,
+    fontStacks: FONT_STACKS,
+    applyTheme,
+    persistTheme,
+    savePref: saveReaderPref,
+    cancelTurns: () => turns.cancelTurnQueue(),
+    scheduleAuto: () => auto.schedule(),
+    getFont: () => font,
+    setFont: (v) => (font = v),
+    getLineHeight: () => lineHeight,
+    setLineHeight: (v) => (lineHeight = v),
+    getWidth: () => width,
+    setWidth: (v) => (width = v),
+    getFontFamily: () => fontFamily,
+    setFontFamily: (v) => (fontFamily = v),
+    setTheme: (v) => (theme = v),
+    setSpreadMode: (v) => (spreadMode = v),
+    setZhMode: (v) => (zhMode = v),
+    setBrightness: (v) => (brightness = v),
+    setAutoSpeed: (v) => (autoSpeed = v),
+    getReadMode: () => readMode,
+    getIsPaged: () => isPaged,
+    getAutoOn: () => autoOn,
+    getScrollEl: () => scrollEl,
+    setWinW: (v) => (winW = v),
+  });
 
-  function stepFont(delta) {
-    applyStyle(() => (font = clamp(effFont + delta, 12, 30)));
-  }
-  function stepLine(delta) {
-    applyStyle(() => (lineHeight = clamp(Math.round((effLine + delta) * 10) / 10, 1.2, 2.6)));
-  }
-  function setTheme(t) {
-    // 与设置页共用全局主题（html[data-theme]）；写入口只有 theme.setTheme。
-    theme = applyTheme(t);
-    void persistTheme(t);
-  }
-  function setWidth(w) {
-    if (!WIDTH_OPTIONS.some((x) => x.id === w)) return;
-    writeLocalLayout(w, fontFamily);
-    applyStyle(() => (width = w));
-  }
-  function setFontFamily(f) {
-    if (!FONT_STACKS[f]) return;
-    writeLocalLayout(width, f);
-    applyStyle(() => (fontFamily = f));
-  }
-  function setSpread(m) {
-    if (!['auto', 'on', 'off'].includes(m)) return;
-    turns.cancelTurnQueue();
-    applyStyle(() => (spreadMode = m));
-    saveReaderPref('spread', m);
-  }
-  function setZh(m) {
-    zhMode = m;
-    saveReaderPref('zhMode', m);
-  }
-  function setBrightness(v) {
-    brightness = clamp(Number(v), 0, 100);
-    saveReaderPref('brightness', brightness);
-  }
-  function setAutoSpeed(v) {
-    autoSpeed = clamp(Number(v), 1, 10);
-    saveReaderPref('autoSpeed', autoSpeed);
-    if (autoOn && isPaged) auto.schedule();
-  }
-
-  let settingsTimer = null;
-  function queueSettingsSave() {
-    clearTimeout(settingsTimer);
-    settingsTimer = setTimeout(() => {
-      api
-        .saveSettings({
-          font_size: font,
-          line_height: lineHeight,
-          read_mode: readMode,
-          page_width: widthPxFromId(width),
-          font_family: fontServerValue(fontFamily),
-        })
-        .catch(() => {});
-    }, 800);
-  }
+  const applyStyle = (mutator) => layout.applyStyle(mutator);
+  const stepFont = (delta) => layout.stepFont(delta);
+  const stepLine = (delta) => layout.stepLine(delta);
+  const setTheme = (t) => layout.setTheme(t);
+  const setWidth = (w) => layout.setWidth(w);
+  const setFontFamily = (f) => layout.setFontFamily(f);
+  const setSpread = (m) => layout.setSpread(m);
+  const setZh = (m) => layout.setZh(m);
+  const setBrightness = (v) => layout.setBrightness(v);
+  const setAutoSpeed = (v) => layout.setAutoSpeed(v);
+  const queueSettingsSave = () => layout.queueSettingsSave();
+  const onResize = () => layout.onResize();
 
   function showToast(msg) {
     toastCtl.show(msg);
-  }
-
-  // 窗口缩放/横竖屏切换：按当前视口顶部段落重排，而不是按章内比例。
-  function onResize() {
-    clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(async () => {
-      if (!scrollEl) return;
-      await reflowKeepingPlace(() => {
-        winW = window.innerWidth;
-      });
-    }, 280);
   }
 
   function close() {
