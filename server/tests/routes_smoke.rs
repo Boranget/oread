@@ -994,6 +994,8 @@ async fn toc_and_content_routes_with_injected_fetcher() {
         text.contains("正文一"),
         "正文应包含 fixture 内容: {content}"
     );
+    let blocks = content["blocks"].as_array().expect("正文应返回 blocks");
+    assert!(!blocks.is_empty(), "blocks 不应为空: {content}");
 
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -1073,6 +1075,8 @@ async fn concurrent_content_requests_share_one_fetch() {
             let body = body_json(resp).await;
             let text = body["content"].as_str().unwrap_or_default();
             assert!(text.contains("正文一"), "正文内容: {body}");
+            let blocks = body["blocks"].as_array().expect("正文应返回 blocks");
+            assert!(!blocks.is_empty(), "blocks 不应为空: {body}");
         }));
     }
     for h in handles {

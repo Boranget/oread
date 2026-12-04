@@ -4,17 +4,14 @@
 // 复制一份「繁简转换 + 标题兜底」的规则。
 
 import { convertZh } from '../lib/zhconvert.js';
-import { blocksToParas, htmlToParas } from './readerHtml.js';
+import { blocksToParas } from './readerHtml.js';
 
-// 正文语义块 → 段落；优先 blocks，HTML 仅作为旧服务端/旧缓存的 legacy 回退。
+// 正文语义块 → 段落。blocks 是唯一来源：服务端已保证返回结构化正文，
+// 不再从 HTML `content` 字段做 legacy 回退（两套模型对 table/math/list 结果不一致）。
 export function parasFor(data, pos, mode, list) {
   if (!data) return [];
   const base = data.url || (list[pos] && list[pos].url) || '';
-  const raw = Array.isArray(data.blocks)
-    ? blocksToParas(data.blocks, base)
-    : data.content
-      ? htmlToParas(data.content, base)
-      : [];
+  const raw = Array.isArray(data.blocks) ? blocksToParas(data.blocks, base) : [];
   return raw.map((p) => {
     if (p.type === 'text' || p.type === 'heading' || p.type === 'li') {
       return { ...p, text: convertZh(p.text, mode) };

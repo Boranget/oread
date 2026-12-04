@@ -7,7 +7,7 @@ const list = [
   { url: 'https://a.test/2.html', title: '第二章' },
 ];
 
-test('parasFor 优先 blocks，并做繁简转换', () => {
+test('parasFor 只从 blocks 转换，并做繁简转换', () => {
   const data = {
     url: 'https://a.test/1.html',
     blocks: [{ type: 'paragraph', text: '汉字' }],
@@ -19,9 +19,9 @@ test('parasFor 优先 blocks，并做繁简转换', () => {
   assert.equal(out[0].text, '漢字');
 });
 
-test('parasFor 没有 blocks 时回退 HTML', () => {
-  const out = parasFor({ content: '<p>回退</p>' }, 0, 'off', list);
-  assert.deepEqual(out, [{ type: 'text', text: '回退' }]);
+test('parasFor 只有 content 时返回空数组，blocks 是唯一来源', () => {
+  const out = parasFor({ content: '<p>x</p>' }, 0, 'off', list);
+  assert.deepEqual(out, []);
 });
 
 test('parasFor 空数据返回空数组', () => {

@@ -1,7 +1,5 @@
-// 阅读器正文解析：优先使用后端语义块（blocks），旧服务端只有 HTML 时才回退。
+// 阅读器正文解析：只处理后端语义块（blocks）→ 阅读器段落。
 // 抽成纯函数便于 node --test 回归（相对地址、懒加载属性与 HTML 实体）。
-
-const IMG_TAG_RE = /<img\b[^>]*>/gi;
 
 export function plainChars(s) {
   return String(s || '')
@@ -40,25 +38,6 @@ export function absImg(raw, base) {
   } catch {
     return '';
   }
-}
-
-// LEGACY：HTML→纯文本段落，仅供旧服务端 / 缺少 blocks 的兼容路径使用。
-// 新语义（heading/list/code/table/math 等）只走 blocksToParas，不要再扩展这里的解析。
-export function textToParas(html) {
-  const text = String(html || '')
-    .replace(/<\s*(br|\/p|\/div|\/h[1-6]|\/li|\/tr|\/blockquote)\s*\/?\s*>/gi, '\n')
-    .replace(/<[^>]*>/g, '')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&amp;/g, '&');
-  return text
-    .replace(/[ \t\u00a0]{2,}/g, ' ')
-    .split('\n')
-    .map((s) => s.trim())
-    .filter(Boolean);
 }
 
 // 后端语义块（blocks）→ 阅读器段落。图片地址仍按章节 URL 归一化，
@@ -129,21 +108,3 @@ export function blocksToParas(blocks, base) {
   return out;
 }
 
-// LEGACY：HTML→段落回退路径。仅用于旧服务端 / 响应缺少 blocks 的兼容场景；
-// 保留 <img>，按页面顺序切成文本段 / 图片段，图片随后走代理加载。
-// 新代码只需调用 blocksToParas，不要在该回退路径上增加新语义。
-export function htmlToParas(html, base) {
-  const src = String(html || '');
-  const out = [];
-  let last = 0;
-  IMG_TAG_RE.lastIndex = 0;
-  let m;
-  while ((m = IMG_TAG_RE.exec(src))) {
-    for (const t of textToParas(src.slice(last, m.index))) out.push({ type: 'text', text: t });
-    const url = absImg(pickImgSrc(m[0]), base);
-    if (url) out.push({ type: 'image', src: url, alt: imgAttr(m[0], 'alt') });
-    last = m.index + m[0].length;
-  }
-  for (const t of textToParas(src.slice(last))) out.push({ type: 'text', text: t });
-  return out;
-}
