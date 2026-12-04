@@ -309,7 +309,7 @@ test('prefetchNext 只预取后两张且跳过已缓存', async () => {
     ['u1', 'u2', 'u3']
   );
 
-    calls.image.length = 0;
+  calls.image.length = 0;
   cache.put('u2', { objectUrl: 'blob:u2' });
   await ctl.showImage(1);
   assert.deepEqual(

@@ -63,7 +63,7 @@ test('revoke 抛异常不影响后续淘汰', () => {
   assert.equal(n, 3);
 });
 
-test('最旧正好是刚插入的 src 时停止淘汰', () => {
+test('重复插入同一 src 不触发淘汰', () => {
   const { cache, revoked } = makeCache({ max: 1 });
   cache.put('u1', { objectUrl: 'blob:u1' });
   cache.put('u1', { objectUrl: 'blob:u1b' });
