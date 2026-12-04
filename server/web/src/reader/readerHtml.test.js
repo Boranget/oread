@@ -1,25 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { absImg, blocksToParas, imgAttr, pickImgSrc, plainChars } from './readerHtml.js';
+import { absImg, blocksToParas, plainChars } from './readerHtml.js';
 
 test('plainChars 去掉标签与空白后计数', () => {
   assert.equal(plainChars(''), 0);
   assert.equal(plainChars('<p>你好 世界</p>'), 4);
   assert.equal(plainChars(null), 0);
-});
-
-test('imgAttr 兼容引号与裸值', () => {
-  assert.equal(imgAttr('<img src="a.png">', 'src'), 'a.png');
-  assert.equal(imgAttr("<img src='b.png'>", 'src'), 'b.png');
-  assert.equal(imgAttr('<img src=c.png>', 'src'), 'c.png');
-  assert.equal(imgAttr('<img>', 'src'), '');
-});
-
-test('pickImgSrc 懒加载优先，其次 src，最后 srcset', () => {
-  assert.equal(pickImgSrc('<img src="placeholder.gif" data-src="real.jpg">'), 'real.jpg');
-  assert.equal(pickImgSrc('<img src="cover.jpg">'), 'cover.jpg');
-  assert.equal(pickImgSrc('<img srcset="one.jpg 1x, two.jpg 2x">'), 'one.jpg');
-  assert.equal(pickImgSrc('<img>'), '');
 });
 
 test('absImg 只接受可解析的 http/https 地址', () => {

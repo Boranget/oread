@@ -7,28 +7,6 @@ export function plainChars(s) {
     .replace(/\s/g, '').length;
 }
 
-// 读取 <img> 属性；兼容带引号/不带引号两种写法
-export function imgAttr(tag, name) {
-  const re = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i');
-  const m = re.exec(String(tag || ''));
-  return m ? (m[1] ?? m[2] ?? m[3] ?? '') : '';
-}
-
-// 懒加载属性优先（src 常是 1px 占位图），顺序与后端 pick_img_src 保持一致
-export function pickImgSrc(tag) {
-  for (const k of ['data-src', 'data-original', 'data-lazy-src', 'data-original-src', 'data-echo', 'data-url']) {
-    const v = imgAttr(tag, k).trim();
-    if (v) return v;
-  }
-  const src = imgAttr(tag, 'src').trim();
-  if (src) return src;
-  for (const k of ['srcset', 'data-srcset']) {
-    const first = imgAttr(tag, k).split(',')[0].trim().split(/\s+/)[0];
-    if (first) return first;
-  }
-  return '';
-}
-
 // 相对地址按章节页归并为绝对地址（图片代理只接 http/https）
 export function absImg(raw, base) {
   const s = String(raw || '').trim();
