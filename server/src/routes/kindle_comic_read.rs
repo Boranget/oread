@@ -1,6 +1,18 @@
 //! /k 的 comic_read 部分（move-only 从 kindle.rs 拆出）。
 
-use super::*;
+use sqlx::SqlitePool;
+
+use crate::entities::{BookChapter, BookSource};
+use crate::routes::bookshelf::record_progress;
+use crate::routes::image;
+use crate::state::AppState;
+
+use super::kindle_comic::{comic_pages, comic_stage, load_comic_images};
+use super::kindle_pages::{
+    cycle_fs, err_page, hot_zones, page_css, qlink, read_bar, read_link, read_nav, read_only_css,
+    remember_fs, resolve_page, toc_link,
+};
+use super::{ReadQ, Response, Vp};
 
 /// 漫画阅读页：一屏一页（整图或切片），翻页/进度/字号与小说页同一套底栏与热区。
 #[allow(clippy::too_many_arguments)] // 阅读页渲染上下文（状态/池/源/目录/章/查询/字号），与小说页保持同一组参数。

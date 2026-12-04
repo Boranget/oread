@@ -277,6 +277,8 @@ mod kindle_shelf;
 use kindle_shelf::*;
 #[path = "kindle_comic.rs"]
 mod kindle_comic;
+// 非测试代码已直接从 `kindle_comic` 具名导入；这里保留 glob 供 `kindle_tests` 使用。
+#[cfg(test)]
 use kindle_comic::*;
 #[path = "kindle_read.rs"]
 mod kindle_read;
