@@ -7,7 +7,10 @@
 //! 写路径只有两处：`search_start` 写 running 行，任务收尾写最终快照；
 //! 运行期不逐秒刷库，避免把低配设备的 WAL 打满。
 
-use super::*;
+use sqlx::SqlitePool;
+
+use super::books_search_api::is_budget_skip;
+use super::books_search_job::{unix_ms, JobCounters, JobMeta, SearchJob};
 
 /// 数据库中的任务行（列表与结果回退共用）。
 #[derive(Debug, Clone, sqlx::FromRow)]

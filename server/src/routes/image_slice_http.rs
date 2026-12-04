@@ -1,6 +1,25 @@
 //! 图片代理的 slice_http 部分（move-only 从 image.rs 拆出）。
 
-use super::*;
+use std::time::Instant;
+
+use axum::http::{header, HeaderMap, HeaderName, HeaderValue, StatusCode};
+use axum::response::Response;
+
+use crate::entities::BookSource;
+use crate::{image_cache, req};
+
+use super::image_body::collect_image_body;
+use super::image_config::{image_budget, CACHE_ITEM_MAX};
+use super::image_meta::{map_open_error, source_referer};
+use super::image_response::{
+    image_format_of, not_modified, serve_bytes, serve_slice_response, slice_key_pairs,
+};
+use super::image_serve::{error_body, etag_of, variant_key};
+use super::image_slice::{
+    plan_get, plan_put, slice_plan_key, slice_variant_key, transcode_slice, SliceParams,
+};
+use super::image_transcode::{cache_lookup, matching_key_etag};
+use super::{EinkConfig, EncodeProfile, ImageQ};
 
 /// 长条页切片：`slice=1&i=<k>` 的完整路径（缓存 → 回源 → 解码 → 切点 → 裁片 → 编码）。
 ///
