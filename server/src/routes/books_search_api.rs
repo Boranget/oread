@@ -1,6 +1,31 @@
 //! books 路由的 search_api 部分（move-only 从 books.rs 拆出）。
 
-use super::*;
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use axum::extract::{Query, State};
+use axum::Json;
+use serde::Deserialize;
+use serde_json::json;
+use sqlx::SqlitePool;
+
+use crate::auth::{AuthUser, UserDb};
+use crate::entities::SearchBook;
+use crate::error::{AppError, AppResult};
+use crate::routes::sources::load_sources;
+use crate::state::AppState;
+use crate::web_book;
+
+use super::{
+    active_jobs_for_user, agg_cache, db_delete, db_get, db_list, find_job, job_counters,
+    job_registry, next_job_id, order_by_health, parse_source_ids, persist_started, prune_cache,
+    prune_jobs, remove_job, resolve_search_sources, run_search_job, truthy, unix_ms, user_jobs,
+    AggEntry, CuratedMissingFallback, JobCounters, JobMeta, JobResultQ, SearchJob, SearchJobRow,
+    SearchJobState, SearchQ, SearchSourcePlan, AGG_MAX_BOOKS, AGG_TTL_SECS, DEFAULT_PAGE_SIZE,
+    SEARCH_JOB_DB_KEEP, SEARCH_JOB_MAX_ACTIVE_PER_USER,
+};
 
 pub(super) fn search_phase(pending: usize) -> &'static str {
     if pending == 0 {

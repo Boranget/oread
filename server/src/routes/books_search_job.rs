@@ -7,7 +7,19 @@
 //!   到顶后停止取新源，已发出的请求照常收尾；
 //! - 结果边搜边落库（`books_search_books`），内存只保留计数。
 
-use super::*;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use futures::StreamExt;
+use sqlx::SqlitePool;
+
+use crate::entities::SearchBook;
+use crate::source_health;
+use crate::web_book;
+
+use super::{AGG_MAX_QUERIES, AGG_TTL_SECS};
 
 pub(super) struct AggEntry {
     pub(super) key: String,

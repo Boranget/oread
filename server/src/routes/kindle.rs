@@ -25,11 +25,13 @@
 use axum::{
     body::Body,
     extract::Request,
-    http::{header::SET_COOKIE, HeaderMap, HeaderValue, Method, StatusCode},
+    http::{HeaderMap, Method, StatusCode},
     middleware::Next,
     routing::get,
     Router,
 };
+#[cfg(test)]
+use axum::http::{header::SET_COOKIE, HeaderValue};
 
 use serde::Deserialize;
 
@@ -37,10 +39,13 @@ use serde::Deserialize;
 type Response = axum::http::Response<Body>;
 
 use crate::auth::AuthUser;
+#[cfg(test)]
 use crate::entities::BookChapter;
 #[cfg(test)]
 use crate::entities::BookImage;
+#[cfg(test)]
 use crate::error::AppError;
+#[cfg(test)]
 use crate::models::BookshelfItem;
 use crate::routes::books::load_book_meta;
 #[cfg(test)]

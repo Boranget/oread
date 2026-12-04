@@ -1,6 +1,15 @@
 //! /k 的 pages 部分（move-only 从 kindle.rs 拆出）。
 
-use super::*;
+use axum::http::{header::SET_COOKIE, HeaderMap, HeaderValue, StatusCode};
+
+use crate::entities::BookChapter;
+use crate::error::AppError;
+use crate::models::BookshelfItem;
+
+use super::kindle_vp::{
+    k_vp_js, para_gap_px, toc_page_size, FsSpec, ShelfGrid, K_GUARD_JS, K_PROBE_JS,
+};
+use super::{ReadQ, Response, K_FS_COOKIE, SAFE_BOTTOM, Vp};
 
 // ---------------- HTML 工具 ----------------
 

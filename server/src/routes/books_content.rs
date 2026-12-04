@@ -1,10 +1,26 @@
 //! books 路由的 content 部分（move-only 从 books.rs 拆出）。
 
-use super::*;
+use std::collections::HashSet;
+use std::time::{Duration, Instant};
 
+use axum::extract::{Json, Query, State};
+use futures::stream::{self, StreamExt};
+use serde::Deserialize;
+use serde_json::json;
+use sqlx::SqlitePool;
+
+use crate::auth::{AuthUser, UserDb};
+use crate::entities::BookChapter;
+use crate::error::{AppError, AppResult};
 use crate::library;
 use crate::library_store::read as store_read;
+use crate::routes::replace;
+use crate::routes::sources::load_source;
 use crate::service::ingest::{content_is_empty, decode_cached_images, save_text_prefer_dir};
+use crate::state::AppState;
+use crate::web_book;
+
+use super::{book_name_of, resolve_use_replace, ContentQ};
 
 /// 正文：命中缓存（TTL 内）直接返回；否则抓取、落库、按总量上限淘汰最久未读的章节，
 /// 最后统一应用用户替换规则（标题/正文分别受 scope_title / scope_content 控制）。

@@ -1,26 +1,50 @@
 use axum::{
-    extract::{Query, State},
     routing::{get, post},
-    Json, Router,
+    Router,
 };
+#[cfg(test)]
+use axum::{
+    extract::{Query, State},
+    Json,
+};
+#[cfg(test)]
 use futures::stream::{self, StreamExt};
 use serde::Deserialize;
+#[cfg(test)]
 use serde_json::json;
 use sqlx::SqlitePool;
+#[cfg(test)]
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+#[cfg(test)]
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+#[cfg(test)]
+use std::sync::atomic::AtomicI64;
+#[cfg(test)]
+use std::sync::{Arc, Mutex};
+#[cfg(test)]
+use std::sync::OnceLock;
+#[cfg(test)]
 use std::time::{Duration, Instant};
 
+#[cfg(test)]
 use crate::auth::{AuthUser, UserDb};
-use crate::entities::{BookChapter, SearchBook};
+#[cfg(test)]
+use crate::entities::SearchBook;
+#[cfg(test)]
+use crate::entities::BookChapter;
 #[cfg(test)]
 use crate::entities::Book;
+#[cfg(test)]
 use crate::error::{AppError, AppResult};
 use crate::routes::replace;
-use crate::routes::sources::{load_source, load_sources};
+#[cfg(test)]
+use crate::routes::sources::load_sources;
+#[cfg(test)]
+use crate::routes::sources::load_source;
 use crate::state::AppState;
+#[cfg(test)]
 use crate::source_health;
+#[cfg(test)]
 use crate::web_book;
 
 pub fn routes() -> Router<AppState> {
