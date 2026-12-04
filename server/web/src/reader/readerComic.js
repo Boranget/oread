@@ -65,8 +65,6 @@ export function createComicController({
   setLoadedNaturalW,
   clearPageState,
   // 视图协作：DOM 侧的事全交给组件，本模块不碰 document/window
-  onImageShown = () => {},
-  onImageFailed = () => {},
   resetStageScroll = () => {},
   scrollToPage = () => {},
   ensureWindow = () => {},
@@ -210,7 +208,6 @@ export function createComicController({
     if (cached) {
       setCurrentImg({ ...cached, sourceUrl: src });
       setImageLoading(false);
-      onImageShown({ rec: cached, src });
       saveProgress();
       prefetchNext();
       return;
@@ -232,12 +229,10 @@ export function createComicController({
       }
       imageCache.put(src, rec);
       setCurrentImg({ ...rec, sourceUrl: src });
-      onImageShown({ rec, src });
     } catch (e) {
       if (my !== reqId) return;
       const msg = imageErrorText(e);
       setImageError(msg);
-      onImageFailed(msg);
     } finally {
       if (my === reqId) setImageLoading(false);
     }
