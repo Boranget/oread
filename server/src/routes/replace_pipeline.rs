@@ -1,6 +1,8 @@
 //! 替换规则路由的替换规则执行（move-only 从 replace.rs 拆出）。
 
-use super::*;
+use sqlx::SqlitePool;
+
+use crate::entities::ReplaceRule;
 
 // ---------------- 替换规则在正文输出时生效 ----------------
 

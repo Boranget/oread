@@ -1,17 +1,14 @@
 use axum::{
-    extract::State,
     routing::{delete, get, post},
-    Json, Router,
+    Router,
 };
-use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
-use sqlx::SqlitePool;
-use std::time::Instant;
+use serde::Deserialize;
 
-use crate::auth::AuthUser;
+#[cfg(test)]
 use crate::entities::ReplaceRule;
-use crate::error::{AppError, AppResult};
 use crate::state::AppState;
+#[cfg(test)]
+use sqlx::SqlitePool;
 
 pub fn routes() -> Router<AppState> {
     Router::new()

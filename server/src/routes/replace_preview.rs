@@ -1,6 +1,18 @@
 //! 替换规则路由的规则试跑预览（move-only 从 replace.rs 拆出）。
 
-use super::*;
+use std::time::Instant;
+
+use axum::{extract::State, Json};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::auth::AuthUser;
+use crate::entities::ReplaceRule;
+use crate::error::{AppError, AppResult};
+use crate::state::AppState;
+
+use super::import::{import_items, normalize_import_rule};
+use super::pipeline::scope_hit;
 
 // ---------------- 规则试跑预览 ----------------
 
