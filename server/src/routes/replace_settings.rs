@@ -1,6 +1,14 @@
 //! 替换规则路由的阅读设置（move-only 从 replace.rs 拆出）。
 
-use super::*;
+use axum::{extract::State, Json};
+use serde_json::json;
+use sqlx::SqlitePool;
+
+use crate::auth::{AuthUser, UserDb};
+use crate::error::{AppError, AppResult};
+use crate::state::AppState;
+
+use super::{SettingsQ, SETTINGS_DEFAULTS};
 
 /// 一次性归一化标记：每个用户桶只执行一次（记录存在即视为已迁移）。
 pub(crate) const DEFAULTS_MIGRATED_KEY: &str = "defaults_migrated_v1";

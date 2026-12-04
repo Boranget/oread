@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use sqlx::SqlitePool;
 use std::time::Instant;
 
-use crate::auth::{AuthUser, UserDb};
+use crate::auth::AuthUser;
 use crate::entities::ReplaceRule;
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;

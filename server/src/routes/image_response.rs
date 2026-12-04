@@ -1,6 +1,15 @@
 //! 图片代理的 response 部分（move-only 从 image.rs 拆出）。
 
-use super::*;
+use std::time::Duration;
+
+use axum::body::Body;
+use axum::http::{header, HeaderMap, HeaderName, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
+
+use super::image_body::{parse_dims, Dims};
+use super::image_serve::{candidate_qualities, error_body, etag_of, variant_key};
+use super::image_slice::{slice_variant_key, SliceOutcome, SliceParams};
+use super::EinkConfig;
 
 pub(super) fn build_etag_headers(
     builder: axum::http::response::Builder,

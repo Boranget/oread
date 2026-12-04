@@ -1,6 +1,13 @@
 //! sources 路由的导入体检请求与报告（move-only 从 sources.rs 拆出）。
 
-use super::*;
+use std::time::Instant;
+
+use serde::Deserialize;
+use serde_json::{json, Value};
+use sqlx::SqlitePool;
+
+use crate::entities::BookSource;
+use crate::source_health;
 
 #[derive(Deserialize, Default)]
 pub struct ProbeQ {
