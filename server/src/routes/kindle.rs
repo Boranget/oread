@@ -31,7 +31,7 @@ use axum::{
     Router,
 };
 #[cfg(test)]
-use axum::http::{header::SET_COOKIE, HeaderValue};
+use axum::http::header::SET_COOKIE;
 
 use serde::Deserialize;
 
@@ -43,8 +43,6 @@ use crate::auth::AuthUser;
 use crate::entities::BookChapter;
 #[cfg(test)]
 use crate::entities::BookImage;
-#[cfg(test)]
-use crate::error::AppError;
 #[cfg(test)]
 use crate::models::BookshelfItem;
 use crate::routes::books::load_book_meta;
