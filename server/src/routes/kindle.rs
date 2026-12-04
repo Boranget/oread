@@ -38,13 +38,13 @@ use sqlx::SqlitePool;
 type Response = axum::http::Response<Body>;
 
 use crate::auth::{self, AuthUser, UserDb};
-use crate::entities::{BookChapter, BookContent, BookSource};
+use crate::entities::{BookChapter, BookSource};
 #[cfg(test)]
 use crate::entities::BookImage;
 use crate::error::{AppError, AppResult};
 use crate::models::BookshelfItem;
 use crate::routes::books::load_book_meta;
-use crate::routes::bookshelf::{dedup_shelf, record_progress, SHELF_LIST_SQL};
+use crate::routes::bookshelf::{dedup_shelf, SHELF_LIST_SQL};
 #[cfg(test)]
 use crate::routes::image;
 use crate::state::AppState;
@@ -287,7 +287,6 @@ mod kindle_read;
 use kindle_read::*;
 #[path = "kindle_comic_read.rs"]
 mod kindle_comic_read;
-use kindle_comic_read::*;
 #[path = "kindle_search.rs"]
 mod kindle_search;
 use kindle_search::*;
