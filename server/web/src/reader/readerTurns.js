@@ -51,7 +51,7 @@ export function createTurnController({
   progress,
   stats,
   showToast,
-  plainChars,
+  blocksPlainChars,
   autoStop,
   openChapter,
   onTurnChange = () => {},
@@ -175,7 +175,7 @@ export function createTurnController({
       setContentLoading(false);
       setContentError('');
       setRestored(true);
-      stats.addChapter(target.chapterIndex, plainChars(target.data && target.data.content));
+      stats.addChapter(target.chapterIndex, blocksPlainChars(target.data && target.data.blocks));
     }
     setPages(target.pages);
     const count = countForPages(target.pages);

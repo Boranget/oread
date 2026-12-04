@@ -1,6 +1,8 @@
 // 阅读器正文空态判定（与后端 /api/book/content 的响应形态对齐）。
 // 抽成纯函数便于 node --test 回归：空正文不能再以“只有标题+目录”的白屏呈现。
 
+import { blocksPlainChars } from './readerHtml.js';
+
 const CN_NUM = '0-9零〇一二三四五六七八九十百千两';
 
 export function isVolumeTitle(title) {
@@ -18,10 +20,6 @@ export function isEmptyChapter(data) {
   if (String(data.content_type || 'text') === 'image') {
     return !(Array.isArray(data.images) ? data.images.length : 0);
   }
-  const text = String(data.content || '')
-    .replace(/<[^>]*>/g, ' ')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  return text.length === 0;
+  // 正文 JSON 只有 blocks，不再返回 HTML：空章按语义块的可见字符判。
+  return blocksPlainChars(data.blocks) === 0;
 }

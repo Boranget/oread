@@ -4,7 +4,7 @@
 export function createChapterController({
   api,
   describeFailure,
-  plainChars,
+  blocksPlainChars,
   tick,
   getBook,
   getInfo,
@@ -120,7 +120,7 @@ export function createChapterController({
       );
       if (myReq !== reqId) return;
       setCurrent(data);
-      stats.addChapter(pos, plainChars(data && data.content));
+      stats.addChapter(pos, blocksPlainChars(data && data.blocks));
       await tick();
       viewport.measureViewport();
       await viewport.paginateNow();

@@ -1,11 +1,34 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { absImg, blocksToParas, plainChars } from './readerHtml.js';
+import { absImg, blocksPlainChars, blocksToParas, plainChars } from './readerHtml.js';
 
 test('plainChars 去掉标签与空白后计数', () => {
   assert.equal(plainChars(''), 0);
   assert.equal(plainChars('<p>你好 世界</p>'), 4);
   assert.equal(plainChars(null), 0);
+});
+
+test('blocksPlainChars 只统计语义块的可见字符', () => {
+  assert.equal(blocksPlainChars([]), 0);
+  assert.equal(blocksPlainChars(null), 0);
+  assert.equal(
+    blocksPlainChars([
+      { type: 'heading', level: 2, text: '章 名' },
+      { type: 'paragraph', text: '你好 世界' },
+      { type: 'divider' },
+      { type: 'image', src: 'a.jpg', alt: '图注' },
+    ]),
+    6
+  );
+  assert.equal(
+    blocksPlainChars([
+      { type: 'list', items: [{ level: 0, text: '一' }, { level: 1, text: '甲' }] },
+      { type: 'code', text: 'fn main() {\n  ok();\n}' },
+      { type: 'table', caption: '表', rows: [{ cells: [{ text: '甲 乙' }] }] },
+      { type: 'math', text: 'x^2' },
+    ]),
+    '一甲fnmain(){ok();}表甲乙x^2'.length
+  );
 });
 
 test('absImg 只接受可解析的 http/https 地址', () => {

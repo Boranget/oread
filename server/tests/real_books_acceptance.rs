@@ -243,6 +243,31 @@ async fn fetch_blocks(
     Some(body["blocks"].as_array().cloned().unwrap_or_default())
 }
 
+/// 正文可见文本的 UTF-8 字节数（`content` 字段已移除，改按 blocks 累计）。
+fn blocks_word_bytes(blocks: &[Value]) -> usize {
+    let mut n = 0usize;
+    for b in blocks {
+        for key in ["text", "caption"] {
+            if let Some(s) = b[key].as_str() {
+                n += s.len();
+            }
+        }
+        for it in b["items"].as_array().cloned().unwrap_or_default() {
+            if let Some(s) = it["text"].as_str() {
+                n += s.len();
+            }
+        }
+        for row in b["rows"].as_array().cloned().unwrap_or_default() {
+            for cell in row["cells"].as_array().cloned().unwrap_or_default() {
+                if let Some(s) = cell["text"].as_str() {
+                    n += s.len();
+                }
+            }
+        }
+    }
+    n
+}
+
 #[tokio::test]
 #[ignore = "需要 BORANLIB_BOOKS_DIR 指向真实 EPUB 目录"]
 async fn real_books_import_and_read() {
@@ -607,9 +632,9 @@ async fn real_books_import_and_read() {
                 continue;
             }
             totals.sampled += 1;
-            let content = body["content"].as_str().unwrap_or("");
-            totals.word_bytes += content.len();
+            // content 字段已移除：字数按 blocks 的可见文本累计。
             let blocks = body["blocks"].as_array().cloned().unwrap_or_default();
+            totals.word_bytes += blocks_word_bytes(&blocks);
             if blocks.is_empty() {
                 totals.empty_blocks += 1;
             }
@@ -661,7 +686,7 @@ async fn real_books_import_and_read() {
                 println!(
                     "    [{idx}] {} bytes={} blocks={} types={:?}",
                     url,
-                    content.len(),
+                    blocks_word_bytes(&blocks),
                     blocks.len(),
                     types,
                 );

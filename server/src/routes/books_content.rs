@@ -142,7 +142,6 @@ pub(super) async fn content(
             "book_url": c.book_url,
             "url": c.url,
             "title": c.title,
-            "content": c.content.unwrap_or_default(),
             "chapter_index": c.chapter_index,
             "content_type": "image",
             "images": images,
@@ -183,7 +182,6 @@ pub(super) async fn content(
         "book_url": c.book_url,
         "url": c.url,
         "title": c.title,
-        "content": c.content,
         "blocks": blocks,
         "chapter_index": c.chapter_index,
         "content_type": "text",
@@ -196,7 +194,7 @@ pub(super) async fn content(
     })))
 }
 
-/// 归一化正文 HTML → 前端语义块。`content` 继续保留给 `/k` 与旧客户端。
+/// 归一化正文 HTML → 前端语义块。正文只经 `blocks` 下发，`content` 不再出现在响应里。
 fn blocks_json(html: &str) -> serde_json::Value {
     use boranlib_ebook::html::{to_blocks, Block};
     let items: Vec<serde_json::Value> = to_blocks(html)

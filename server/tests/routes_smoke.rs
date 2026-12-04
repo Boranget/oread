@@ -989,13 +989,17 @@ async fn toc_and_content_routes_with_injected_fetcher() {
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK, "正文路由");
     let content = body_json(resp).await;
-    let text = content["content"].as_str().unwrap_or_default();
+    assert!(
+        content.get("content").is_none(),
+        "正文响应不再返回 content 字段: {content}"
+    );
+    let blocks = content["blocks"].as_array().expect("正文应返回 blocks");
+    assert!(!blocks.is_empty(), "blocks 不应为空: {content}");
+    let text = blocks_text(&content);
     assert!(
         text.contains("正文一"),
         "正文应包含 fixture 内容: {content}"
     );
-    let blocks = content["blocks"].as_array().expect("正文应返回 blocks");
-    assert!(!blocks.is_empty(), "blocks 不应为空: {content}");
 
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -1073,10 +1077,14 @@ async fn concurrent_content_requests_share_one_fetch() {
             let resp = app.oneshot(authed_get(&uri, &token)).await.unwrap();
             assert_eq!(resp.status(), StatusCode::OK, "并发正文请求");
             let body = body_json(resp).await;
-            let text = body["content"].as_str().unwrap_or_default();
-            assert!(text.contains("正文一"), "正文内容: {body}");
+            assert!(
+                body.get("content").is_none(),
+                "正文响应不再返回 content 字段: {body}"
+            );
             let blocks = body["blocks"].as_array().expect("正文应返回 blocks");
             assert!(!blocks.is_empty(), "blocks 不应为空: {body}");
+            let text = blocks_text(&body);
+            assert!(text.contains("正文一"), "正文内容: {body}");
         }));
     }
     for h in handles {
@@ -1089,6 +1097,30 @@ async fn concurrent_content_requests_share_one_fetch() {
     );
 
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// 从正文响应拼出可见文本：`content` 字段已移除，断言一律走 `blocks`。
+fn blocks_text(body: &serde_json::Value) -> String {
+    let mut out = String::new();
+    let push = |out: &mut String, v: &serde_json::Value| {
+        if let Some(s) = v.as_str() {
+            out.push_str(s);
+            out.push('\n');
+        }
+    };
+    for b in body["blocks"].as_array().cloned().unwrap_or_default() {
+        push(&mut out, &b["text"]);
+        push(&mut out, &b["caption"]);
+        for it in b["items"].as_array().cloned().unwrap_or_default() {
+            push(&mut out, &it["text"]);
+        }
+        for row in b["rows"].as_array().cloned().unwrap_or_default() {
+            for cell in row["cells"].as_array().cloned().unwrap_or_default() {
+                push(&mut out, &cell["text"]);
+            }
+        }
+    }
+    out
 }
 
 async fn response_text(resp: Response) -> String {

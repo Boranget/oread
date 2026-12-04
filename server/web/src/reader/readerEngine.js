@@ -13,7 +13,7 @@ import { createBootWiring } from './readerBootWiring.js';
 import { createReaderCommands, READ_MODES } from './readerCommands.js';
 import { packPages, pageForPara } from './readerPaginate.js';
 import { parasFor } from './readerContentModel.js';
-import { plainChars } from './readerHtml.js';
+import { blocksPlainChars } from './readerHtml.js';
 import { clamp, clamp01, isReadable } from './readerMath.js';
 import {
   FONT_STACKS,
@@ -143,7 +143,7 @@ export function createReaderEngine(d) {
     applyPageScroll: () => viewport.applyPageScroll(),
     progress,
     stats,
-    plainChars,
+    blocksPlainChars,
     showToast: (m) => cmds.showToast(m),
     autoStop: () => auto.stop(),
     openChapter: (pos, opts) => chapters.openChapter(pos, opts),
@@ -185,7 +185,7 @@ export function createReaderEngine(d) {
   const chapters = createChapterController({
     api: d.api,
     describeFailure: d.describeFailure,
-    plainChars,
+    blocksPlainChars,
     tick: d.tick,
     getBook: () => d.getBook(),
     getInfo: () => d.getInfo(),

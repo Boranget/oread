@@ -38,7 +38,7 @@ function makeCtl(overrides = {}) {
     content: async (sourceId, chapterUrl, bookUrl, title) => {
       st.contentCalls.push({ chapterUrl, bookUrl, title });
       if (overrides.content) return overrides.content(chapterUrl, st.contentCalls.length);
-      return { title, url: chapterUrl, content: '正文'.repeat(20), content_type: 'text', images: [] };
+      return { title, url: chapterUrl, blocks: [{ type: 'paragraph', text: '正文'.repeat(20) }], content_type: 'text', images: [] };
     },
   };
   const viewport = {
@@ -50,7 +50,7 @@ function makeCtl(overrides = {}) {
   const ctl = createChapterController({
     api,
     describeFailure: (e, what) => `${what}失败`,
-    plainChars: (s) => String(s || '').length,
+    blocksPlainChars: (b) => (Array.isArray(b) ? b.length : 0),
     tick: () => Promise.resolve(),
     getBook: () => ({ bookUrl: 'bk-1', sourceId: 'src', name: '书' }),
     getInfo: () => ({ name: '书', book_url: '' }),
@@ -119,7 +119,7 @@ test('fetchContent 遇到 missing_book_url 时用本地 book_id 重试一次', a
         e.data = { error: 'missing_book_url' };
         throw e;
       }
-      return { title: 't', url: chapterUrl, content: 'x', content_type: 'text', images: [] };
+      return { title: 't', url: chapterUrl, blocks: [{ type: 'paragraph', text: 'x' }], content_type: 'text', images: [] };
     },
   });
   st.chapters[1] = { title: '第一章', url: 'c1', is_volume: false };
@@ -153,7 +153,7 @@ test('openChapter 旧请求晚返回时不覆盖新章节', async () => {
   const { st, ctl } = makeCtl({
     content: async (chapterUrl) => {
       if (chapterUrl === 'c1') await gate;
-      return { title: chapterUrl, url: chapterUrl, content: 'x', content_type: 'text', images: [] };
+      return { title: chapterUrl, url: chapterUrl, blocks: [{ type: 'paragraph', text: 'x' }], content_type: 'text', images: [] };
     },
   });
   const first = ctl.openChapter(1);

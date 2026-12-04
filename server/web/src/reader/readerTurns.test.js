@@ -110,7 +110,7 @@ function makeTurns(overrides = {}) {
     },
     stats: { addChapter: () => {} },
     showToast: (m) => st.toasts.push(m),
-    plainChars: () => 0,
+    blocksPlainChars: () => 0,
     autoStop: () => {},
     openChapter: async (pos, opts) => {
       st.opened.push({ pos, opts });

@@ -7,6 +7,30 @@ export function plainChars(s) {
     .replace(/\s/g, '').length;
 }
 
+// 语义块的可见字符数：与 plainChars 同口径（去掉标签与空白），
+// 但只走 blocks——正文 JSON 不再带 HTML，统计与空章判定都以 blocks 为准。
+export function blocksPlainChars(blocks) {
+  let n = 0;
+  const add = (s) => {
+    n += String(s || '').replace(/\s/g, '').length;
+  };
+  for (const b of Array.isArray(blocks) ? blocks : []) {
+    if (!b) continue;
+    const type = String(b.type || '');
+    if (type === 'heading' || type === 'paragraph' || type === 'code' || type === 'math') {
+      add(b.text);
+    } else if (type === 'list') {
+      for (const it of Array.isArray(b.items) ? b.items : []) add(it && it.text);
+    } else if (type === 'table') {
+      add(b.caption);
+      for (const row of Array.isArray(b.rows) ? b.rows : []) {
+        for (const cell of Array.isArray(row && row.cells) ? row.cells : []) add(cell && cell.text);
+      }
+    }
+  }
+  return n;
+}
+
 // 相对地址按章节页归并为绝对地址（图片代理只接 http/https）
 export function absImg(raw, base) {
   const s = String(raw || '').trim();

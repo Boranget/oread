@@ -2,13 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { isEmptyChapter, isVolumeTitle } from './readerContent.js';
 
-test('空正文/纯空白/仅标签都判定为空', () => {
+test('无可见文字的 blocks 判定为空章', () => {
   assert.equal(isEmptyChapter(null), false);
-  assert.equal(isEmptyChapter({ content: '' }), true);
-  assert.equal(isEmptyChapter({ content: '   \n\t' }), true);
-  assert.equal(isEmptyChapter({ content: '<p></p><br>' }), true);
-  assert.equal(isEmptyChapter({ content: '&nbsp;' }), true);
-  assert.equal(isEmptyChapter({ content: '<p>正文</p>' }), false);
+  assert.equal(isEmptyChapter({ blocks: [] }), true);
+  assert.equal(isEmptyChapter({ blocks: undefined }), true);
+  assert.equal(isEmptyChapter({ blocks: [{ type: 'paragraph', text: '   \n\t' }] }), true);
+  assert.equal(isEmptyChapter({ blocks: [{ type: 'divider' }] }), true);
+  assert.equal(isEmptyChapter({ blocks: [{ type: 'image', src: 'a.jpg', alt: '图' }] }), true);
+  assert.equal(isEmptyChapter({ blocks: [{ type: 'paragraph', text: '正文' }] }), false);
+  assert.equal(isEmptyChapter({ blocks: [{ type: 'heading', level: 1, text: '标题' }] }), false);
 });
 
 test('图片章节按图片数量判定', () => {
