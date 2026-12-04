@@ -24,7 +24,7 @@
 
 use axum::{
     body::Body,
-    extract::{Query, Request, State},
+    extract::Request,
     http::{header::SET_COOKIE, HeaderMap, HeaderValue, Method, StatusCode},
     middleware::Next,
     routing::get,
@@ -32,12 +32,11 @@ use axum::{
 };
 
 use serde::Deserialize;
-use sqlx::SqlitePool;
 
 /// axum 0.7 里 `http::Response` 是结构体（无默认泛型），本地起个别名省得到处写 <Body>
 type Response = axum::http::Response<Body>;
 
-use crate::auth::{AuthUser, UserDb};
+use crate::auth::AuthUser;
 use crate::entities::BookChapter;
 #[cfg(test)]
 use crate::entities::BookImage;

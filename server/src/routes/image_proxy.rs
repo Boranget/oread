@@ -1,7 +1,37 @@
 //! 图片代理的 proxy 部分（move-only 从 image.rs 拆出）。
 
-use super::*;
+use std::pin::Pin;
+use std::time::Instant;
+
+use axum::body::{Body, Bytes};
+use axum::extract::{Query, State};
+use axum::http::{header, HeaderMap, HeaderName, HeaderValue, StatusCode};
+use axum::response::Response;
+use futures::{Stream, StreamExt};
+
+use crate::auth::AuthUser;
+use crate::entities::BookSource;
 use crate::library_store::comic;
+use crate::routes::sources::load_source;
+use crate::state::AppState;
+use crate::{image_cache, req, web_book};
+
+use super::image_body::{collect_image_body, parse_dims, Dims};
+use super::image_config::{
+    eink_config, image_budget, EncodeProfile, CACHE_ITEM_MAX, PEEK_MAX,
+};
+use super::image_meta::{map_open_error, source_referer};
+use super::image_response::{
+    build_etag_headers, matches_if_none_match, not_modified, serve_bytes, serve_transcoded,
+};
+use super::image_serve::{
+    error_body, etag_of, is_eink_client, is_image_content_type, is_jpeg_content_type,
+    is_webp_content_type, variant_key, wants_webp_transcode,
+};
+use super::image_slice::{key_pairs, slice_requested, SliceParams};
+use super::image_slice_http::{handle_slice, slice_from_bytes};
+use super::image_transcode::{cache_lookup, matching_key_etag, transcode_jpeg_to_gray, transcode_to_jpeg};
+use super::ImageQ;
 
 /// 按魔数嗅探解码后的图片类型（加密源上游常返回 application/octet-stream）。
 pub(crate) fn sniff_image_mime(bytes: &[u8]) -> &'static str {

@@ -11,9 +11,10 @@ use crate::auth::AuthUser;
 use crate::entities::BookSource;
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
+use crate::source_ledger;
 
 use super::{
-    load_source, load_sources, normalize_source, source_ledger, store_source, UrlQ,
+    load_source, load_sources, normalize_source, store_source, UrlQ,
 };
 
 /// 导出过滤：`tier=preferred|observing|all`（默认 all，保持旧行为）。

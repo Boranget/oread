@@ -1,9 +1,10 @@
 //! 图片代理的 body 部分（move-only 从 image.rs 拆出）。
 
 use axum::http::StatusCode;
+use axum::response::Response;
 use futures::StreamExt;
 
-use super::{error_body, Response};
+use super::image_serve::error_body;
 
 /// 把整段响应体读入内存（受单图上限约束），仅转码路径使用。
 // 返回 Err 时直接复用 axum 的 `Response`（几百字节），调用点无需再包一层错误类型；

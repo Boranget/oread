@@ -15,23 +15,18 @@
 //! 也走「解码 → Luma8 → 重编码 JPEG」，质量沿用 `BORANLIB_EINK_JPEG_QUALITY`；
 //! 缓存变体用 `#jpegsrc-w1200-gq78` 独立后缀，彩色端始终原图直出、不会命中灰度图。
 
-use std::pin::Pin;
-use std::time::Instant;
 #[cfg(test)]
 use std::time::Duration;
 
-use axum::body::{Body, Bytes};
-use axum::extract::{Query, State};
-use axum::http::{header, HeaderMap, HeaderName, HeaderValue, StatusCode};
-use axum::response::Response;
-use futures::{Stream, StreamExt};
+#[cfg(test)]
+use axum::http::{header, HeaderMap, HeaderName, HeaderValue};
 use serde::Deserialize;
 
-use crate::auth::AuthUser;
+#[cfg(test)]
 use crate::entities::BookSource;
-use crate::routes::sources::load_source;
 use crate::state::AppState;
-use crate::{image_cache, req, web_book};
+#[cfg(test)]
+use crate::req;
 
 /// 单张图片回源上限（字节）；流式读取按块累计，实际判定用 `CACHE_ITEM_MAX`，本常量仅单测引用。
 #[allow(dead_code)]
@@ -76,26 +71,26 @@ mod image_config;
 use image_config::*;
 #[path = "image_serve.rs"]
 mod image_serve;
+#[cfg(test)]
 use image_serve::*;
 #[path = "image_slice.rs"]
 mod image_slice;
+#[cfg(test)]
 use image_slice::*;
 pub use image_slice::{
     plan_cuts, slice_count_window, slice_display_heights, slice_ranges, worth_slicing, SliceParams,
 };
 #[path = "image_transcode.rs"]
 mod image_transcode;
+#[cfg(test)]
 use image_transcode::*;
 #[path = "image_body.rs"]
 mod image_body;
-use image_body::*;
 pub use image_body::{parse_dims, Dims};
 #[path = "image_response.rs"]
 mod image_response;
-use image_response::*;
 #[path = "image_slice_http.rs"]
 mod image_slice_http;
-use image_slice_http::*;
 #[path = "image_meta.rs"]
 mod image_meta;
 use image_meta::*;

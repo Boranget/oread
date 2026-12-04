@@ -4,9 +4,22 @@
 //! `/k/search?job=...`，之后进度页/结果页都从任务快照读取。这样翻页不再
 //! 重新搜索，离开页面任务也会继续跑，进程重启后仍能读数据库快照。
 
-use super::*;
+use axum::body::Body;
+use axum::extract::{Query, State};
+use axum::http::{HeaderMap, StatusCode};
+use sqlx::SqlitePool;
 
+use crate::auth::{AuthUser, UserDb};
 use crate::entities::SearchBook;
+use crate::state::AppState;
+
+use super::kindle_pages::{
+    cycle_fs, err_to_page, esc, nav_link, notice_page, outline_button, page, page_refresh, pager_bar,
+    qenc, qlink, remember_fs, resolve_fs, top_bar, with_fs, with_vp,
+};
+use super::kindle_vp::{search_page_size_extra, FS_SPECS};
+use super::{k_scope, vp_of, Response, SearchQ, Vp, SAFE_BOTTOM};
+
 use crate::routes::books::{
     advance_freeze, count, filtered_books, freeze, load_job_lookup, load_page_at,
     start_kindle_search_job, JobLookup, JobMeta,

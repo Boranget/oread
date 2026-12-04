@@ -1,6 +1,22 @@
 //! sources 路由的单条保存与批量导入（move-only 从 sources.rs 拆出）。
 
-use super::*;
+use std::time::Instant;
+
+use axum::extract::{Json, Query, State};
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use crate::auth::AuthUser;
+use crate::entities::BookSource;
+use crate::error::{AppError, AppResult};
+use crate::source_ledger::LibraryState;
+use crate::state::AppState;
+use crate::{source_health, source_ledger, source_quality};
+
+use super::{
+    load_sources, merge_probe, normalize_source, prepare_import, probe_report, store_source,
+    suggest_comic_type, ProbeQ,
+};
 
 pub async fn upsert(
     State(s): State<AppState>,

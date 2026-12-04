@@ -1,6 +1,13 @@
 //! 图片代理的 slice 部分（move-only 从 image.rs 拆出）。
 
-use super::*;
+use crate::image_cache;
+
+use super::image_body::Dims;
+use super::image_config::{EinkConfig, EncodeProfile};
+use super::image_serve::{candidate_qualities, etag_of, variant_key};
+use super::image_transcode::{
+    resize_lanczos_linear, transcode_target_size, transcode_to_jpeg, usm_luma,
+};
 
 // ---------------- 长条页切片（墨水屏） ----------------
 

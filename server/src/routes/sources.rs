@@ -1,19 +1,20 @@
 use axum::{
-    extract::{Query, State},
     routing::{delete, get, post},
-    Json, Router,
+    Router,
 };
-use serde::Deserialize;
-use serde_json::{json, Value};
-use std::time::Instant;
 
-use crate::auth::AuthUser;
-use crate::entities::BookSource;
-use crate::error::{AppError, AppResult};
 use crate::state::AppState;
-use crate::source_health;
-use crate::source_ledger::{self, LibraryState};
-use crate::source_quality;
+
+#[cfg(test)]
+use axum::extract::{Query, State};
+#[cfg(test)]
+use axum::Json;
+#[cfg(test)]
+use serde_json::json;
+#[cfg(test)]
+use crate::auth::AuthUser;
+#[cfg(test)]
+use crate::entities::BookSource;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
