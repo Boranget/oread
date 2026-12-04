@@ -3,33 +3,31 @@
   import { api, describeFailure, getRole } from '../lib/api.js';
   import BookEditor from '../lib/BookEditor.svelte';
   import { clamp, sibling } from './readerMath.js';
-  import { createToastTimer, createProgressSaver, keyAction, resolveStartChapter } from './readerSession.js';
+  import { createToastTimer, createProgressSaver, keyAction } from './readerSession.js';
   import { createComicImageCache } from './readerComicImages.js';
+  import { createComicController, imageErrorText } from './readerComic.js';
 
   export let book; // { bookUrl, sourceId, name, author, bookType }
   const dispatch = createEventDispatcher();
   const isAdmin = getRole() === 'admin';
 
-  let chapters = [];
-  let currentPos = -1;
-  let tocLoading = true;
-  let tocError = '';
-  let images = [];
-  let imgIndex = 0;
-  let chapterLoading = false;
-  let chapterError = '';
-  let imageLoading = false;
-  let imageError = '';
-  let currentImg = null;
-  let showToc = false;
-  let showEditor = false;
-  let editorSaved = false;
-  let toast = '';
+  let chapters = [],
+    currentPos = -1,
+    images = [],
+    imgIndex = 0,
+    toast = '';
+  let tocLoading = true,
+    tocError = '',
+    chapterLoading = false,
+    chapterError = '';
+  let imageLoading = false,
+    imageError = '',
+    currentImg = null;
+  let showToc = false,
+    showEditor = false,
+    editorSaved = false;
   const toastCtl = createToastTimer({ set: (m) => (toast = m), duration: 1800 });
-  const progressSaver = createProgressSaver({
-    save: (payload, keepalive) => api.setProgress(payload, keepalive),
-  });
-  let reqId = 0;
+  const progressSaver = createProgressSaver({ save: (p, k) => api.setProgress(p, k) });
   // 阅读模式：单页 / 连续滚动；缩放用 CSS 宽度（不用 transform，兼容老内核）
   let viewMode = 'page';
   let zoom = 1;
@@ -100,27 +98,11 @@
     viewMode === 'page' && fitMode === 'free' ? freeZoom <= 0.05 : zoom <= 1;
   $: zoomPlusDisabled = viewMode === 'page' && fitMode === 'free' ? freeZoom >= 8 : zoom >= 3;
 
-  const CODE_MSG = {
-    upstream_not_found: '源站 404：这张图不存在或已失效',
-    not_an_image: '源站返回了网页/非图片内容，已拦截（避免把 HTML 错误页当图片）',
-    image_too_large: '图片超过单图大小上限，已拒绝',
-    upstream_forbidden: '源站拒绝访问（防盗链/需要 Referer 或登录）',
-    unsupported_image_format: '源站返回 WebP，墨水屏无法显示',
-    upstream_timeout: '图片回源超时，请重试这张图',
-    private_address: '图片地址指向内网，已拦截',
-    invalid_url: '图片地址无效',
-  };
-
   // 当前页在书目录里的相对路径（`oread-img://<book_id>/<href>` 去掉前缀）。
   function currentPageHref() {
     const url = (images[imgIndex] && images[imgIndex].url) || '';
     const m = /^oread-img:\/\/[^/]+\/(.+)$/.exec(url);
     return m ? m[1] : '';
-  }
-
-  function imageErrorText(e) {
-    if (e && e.code && CODE_MSG[e.code]) return CODE_MSG[e.code];
-    return (e && e.message) || '图片加载失败';
   }
 
   // ---------- 连续滚动 / 缩放 ----------
@@ -241,16 +223,16 @@
     if (fitMode === 'free' && !freeZoomUserSet) fitFreeToWidth(w);
   }
 
-  function clearPageState() {
-    for (const rec of Object.values(pageState)) {
-      if (rec && rec.objectUrl) {
-        try {
-          URL.revokeObjectURL(rec.objectUrl);
-        } catch {
-          /* ignore */
-        }
-      }
+  const revokeUrl = (url) => {
+    try {
+      if (url) URL.revokeObjectURL(url);
+    } catch {
+      /* ignore */
     }
+  };
+
+  function clearPageState() {
+    for (const rec of Object.values(pageState)) revokeUrl(rec && rec.objectUrl);
     pageState = {};
   }
 
@@ -265,11 +247,7 @@
       .comicImage(book.sourceId || '', src, chapterUrl, book.bookUrl)
       .then((rec) => {
         if (!images.some((im) => im.url === src)) {
-          try {
-            URL.revokeObjectURL(rec.objectUrl);
-          } catch {
-            /* ignore */
-          }
+          revokeUrl(rec.objectUrl);
           return;
         }
         pageState = {
@@ -342,13 +320,11 @@
   function pageBoxStyle(im) {
     const w = Number(im && im.width) || 0;
     const h = Number(im && im.height) || 0;
-    const pct = w > 0 && h > 0 ? (h / w) * 100 : 140;
-    return `padding-bottom:${clamp(pct, 20, 400)}%`;
+    return `padding-bottom:${clamp(w > 0 && h > 0 ? (h / w) * 100 : 140, 20, 400)}%`;
   }
 
   function scrollToPage(i) {
-    if (!stageEl) return;
-    const el = stageEl.querySelector(`[data-page="${i}"]`);
+    const el = stageEl && stageEl.querySelector(`[data-page="${i}"]`);
     if (el) stageEl.scrollTop = el.offsetTop;
   }
 
@@ -371,205 +347,48 @@
     });
   }
 
-  function nextReadable(from, dir) {
-    return sibling(from, dir, chapters);
-  }
+  const rw = (n, get, set) => ({ ['get' + n]: get, ['set' + n]: (v) => set(v) });
+  const comic = createComicController({
+    api,
+    describeFailure,
+    book,
+    seed,
+    tick,
+    clamp,
+    imageCache: blobCache,
+    toast: (m) => toastCtl.show(m),
+    progressSaver,
+    clearPageState,
+    scrollToPage,
+    ensureWindow,
+    scrollPageBy,
+    onClose: () => dispatch('close'),
+    // DOM 侧的滚动与缩放由组件实现，编排层只负责发起
+    resetStageScroll: () => {
+      if (stageEl && viewMode === 'page') { stageEl.scrollTop = 0; stageEl.scrollLeft = 0; }
+    },
+    ...rw('ViewMode', () => viewMode, (v) => (viewMode = v)),
+    ...rw('ChapterLoading', () => chapterLoading, (v) => (chapterLoading = v)),
+    ...rw('Chapters', () => chapters, (v) => (chapters = v)),
+    ...rw('CurrentPos', () => currentPos, (v) => (currentPos = v)),
+    ...rw('Images', () => images, (v) => (images = v)),
+    ...rw('ImgIndex', () => imgIndex, (v) => (imgIndex = v)),
+    ...rw('TocLoading', () => tocLoading, (v) => (tocLoading = v)),
+    ...rw('TocError', () => tocError, (v) => (tocError = v)),
+    ...rw('ChapterError', () => chapterError, (v) => (chapterError = v)),
+    ...rw('ImageLoading', () => imageLoading, (v) => (imageLoading = v)),
+    ...rw('ImageError', () => imageError, (v) => (imageError = v)),
+    ...rw('CurrentImg', () => currentImg, (v) => (currentImg = v)),
+    ...rw('ShowToc', () => showToc, (v) => (showToc = v)),
+    ...rw('Zoom', () => zoom, (v) => (zoom = v)),
+    ...rw('FreeZoom', () => freeZoom, (v) => (freeZoom = v)),
+    ...rw('FreeZoomUserSet', () => freeZoomUserSet, (v) => (freeZoomUserSet = v)),
+    ...rw('LoadedNaturalW', () => loadedNaturalW, (v) => (loadedNaturalW = v)),
+  });
 
-  function showToast(msg) {
-    toastCtl.show(msg);
-  }
-
-  function imageRatio() {
-    if (images.length <= 1) return 0;
-    return imgIndex / (images.length - 1);
-  }
-
-  function saveProgress(force = false, keepalive = false) {
-    if (!book.bookUrl || currentPos < 0) return;
-    progressSaver.save(
-      {
-        book_id: book.bookUrl,
-        chapter_index: currentPos,
-        position: imageRatio(),
-        total_chapters: chapters.length,
-      },
-      { force, keepalive }
-    );
-  }
-
-  async function loadChapter(pos, mode) {
-    if (pos < 0 || pos >= chapters.length) return;
-    if (chapters[pos].is_volume) {
-      pos = nextReadable(pos, 1);
-      if (pos < 0) return;
-    }
-    const my = ++reqId;
-    currentPos = pos;
-    chapterLoading = true;
-    chapterError = '';
-    imageError = '';
-    imageLoading = false;
-    currentImg = null;
-    clearPageState();
-    zoom = 1;
-    freeZoom = 1;
-    freeZoomUserSet = false;
-    loadedNaturalW = 0;
-    images = [];
-    imgIndex = 0;
-    showToc = false;
-    try {
-      const res = await api.comicChapter(
-        book.sourceId || '',
-        book.bookUrl,
-        chapters[pos].url,
-        pos + 1
-      );
-      if (my !== reqId) return;
-      const list = (res && res.images) || [];
-      if (!list.length) {
-        chapterError = res && res.placeholder_suspected
-          ? '本章疑似付费/会员占位图，未解析到可用图片。'
-          : '本章没有解析到图片（目录规则或正文规则可能失效）。';
-        return;
-      }
-      images = list;
-      let target = 0;
-      if (mode === 'last') target = images.length - 1;
-      else if (mode && typeof mode.ratio === 'number') {
-        target = Math.round(clamp(mode.ratio, 0, 1) * (images.length - 1));
-      }
-      if (res && res.truncated) showToast(`本章图片超过上限，仅显示前 ${images.length} 张`);
-      if (viewMode === 'scroll') {
-        imgIndex = target;
-        // 先结束 loading 分支，页表才会渲染出来，tick 后才能定位。
-        chapterLoading = false;
-        await tick();
-        scrollToPage(target);
-        ensureWindow(target);
-      } else {
-        await showImage(target);
-      }
-      saveProgress(true);
-    } catch (e) {
-      if (my !== reqId) return;
-      chapterError = describeFailure(e, '加载漫画章节');
-    } finally {
-      if (my === reqId) chapterLoading = false;
-    }
-  }
-
-  async function showImage(i) {
-    if (i < 0 || i >= images.length) return;
-    imgIndex = i;
-    imageError = '';
-    loadedNaturalW = 0;
-    if (stageEl && viewMode === 'page') {
-      stageEl.scrollTop = 0;
-      stageEl.scrollLeft = 0;
-    }
-    const src = images[i].url;
-    const cached = blobCache.get(src);
-    if (cached) {
-      currentImg = { ...cached, sourceUrl: src };
-      imageLoading = false;
-      saveProgress();
-      prefetchNext();
-      return;
-    }
-    const my = reqId;
-    imageLoading = true;
-    currentImg = null;
-    try {
-      const rec = await api.comicImage(
-        book.sourceId || '',
-        src,
-        currentChapter ? currentChapter.url : '',
-        book.bookUrl
-      );
-      if (my !== reqId) {
-        try {
-          URL.revokeObjectURL(rec.objectUrl);
-        } catch {
-          /* ignore */
-        }
-        return;
-      }
-      blobCache.put(src, rec);
-      currentImg = { ...rec, sourceUrl: src };
-    } catch (e) {
-      if (my !== reqId) return;
-      imageError = imageErrorText(e);
-    } finally {
-      if (my === reqId) imageLoading = false;
-    }
-    saveProgress();
-    prefetchNext();
-  }
-
-  // 预取后面两张：单页模式翻页更顺，内存仍只保留少量 objectURL
-  function prefetchNext() {
-    if (viewMode !== 'page') return;
-    const chapterUrl = currentChapter ? currentChapter.url : '';
-    for (let n = imgIndex + 1; n <= Math.min(images.length - 1, imgIndex + 2); n++) {
-      const src = images[n].url;
-      if (blobCache.has(src)) continue;
-      api
-        .comicImage(book.sourceId || '', src, chapterUrl, book.bookUrl)
-        .then((rec) => {
-          if (blobCache.has(src) || !images.some((im) => im.url === src)) {
-            try {
-              URL.revokeObjectURL(rec.objectUrl);
-            } catch {
-              /* ignore */
-            }
-            return;
-          }
-          blobCache.put(src, rec);
-        })
-        .catch(() => {});
-    }
-  }
-
-  function retryImage() {
-    const src = images[imgIndex] && images[imgIndex].url;
-    if (src) blobCache.delete(src);
-    showImage(imgIndex);
-  }
-
-  function nextPage() {
-    if (chapterLoading) return;
-    if (viewMode === 'scroll') {
-      scrollPageBy(1);
-      return;
-    }
-    if (imgIndex + 1 < images.length) showImage(imgIndex + 1);
-    else goChapter(1, 'first');
-  }
-
-  function prevPage() {
-    if (chapterLoading) return;
-    if (viewMode === 'scroll') {
-      scrollPageBy(-1);
-      return;
-    }
-    if (imgIndex > 0) showImage(imgIndex - 1);
-    else goChapter(-1, 'last');
-  }
-
-  function goChapter(dir, mode) {
-    const p = nextReadable(currentPos, dir);
-    if (p < 0) {
-      showToast(dir > 0 ? '已经是最后一章' : '已经是第一章');
-      return;
-    }
-    loadChapter(p, mode);
-  }
-
-  function jumpChapter(pos) {
-    if (pos !== currentPos) loadChapter(pos, 'first');
-    else showToc = false;
-  }
+  const {
+    loadToc, loadChapter, showImage, retryImage, nextPage, prevPage, goChapter, jumpChapter, saveProgress, onPageHide, close,
+  } = comic;
 
   function onKeydown(e) {
     const action = keyAction(e.key);
@@ -581,42 +400,6 @@
     else if (action === 'prev') prevPage();
     else if (showToc) showToc = false;
     else close();
-  }
-
-  function onPageHide() {
-    saveProgress(true, true);
-  }
-
-  function close() {
-    saveProgress(true, true);
-    dispatch('close');
-  }
-
-  async function loadToc() {
-    tocLoading = true;
-    tocError = '';
-    try {
-      const list = await api.toc(book.sourceId || '', book.bookUrl, seed);
-      let prog = null;
-      try {
-        prog = await api.progress(book.bookUrl);
-      } catch {
-        /* 进度读取失败不影响阅读 */
-      }
-      const resolved = resolveStartChapter(list, prog, { skipVolume: true });
-      chapters = resolved.chapters;
-      if (!chapters.length) {
-        tocError = '目录为空：这本书可能没有可读章节，请联系管理员重新导入或稍后重试。';
-        return;
-      }
-      // 先退出“加载目录”分支，章节页才能渲染并定位到进度页。
-      tocLoading = false;
-      await loadChapter(resolved.start, resolved.ratio > 0 ? { ratio: resolved.ratio } : 'first');
-    } catch (e) {
-      tocError = describeFailure(e, '读取目录');
-    } finally {
-      tocLoading = false;
-    }
   }
 
   onMount(() => {
@@ -862,15 +645,7 @@
   /* 基础布局只用块级 / inline-block / float / position:fixed，
      全程不出现 flex/grid/transform/transition/animation/calc/vw/vh，
      因此 KPW3 墨水屏不会因声明被静默丢弃而错位。 */
-  .cm-root {
-    position: fixed;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    left: 0;
-    background: #111;
-    color: #eee;
-  }
+  .cm-root { position: fixed; top: 0; right: 0; bottom: 0; left: 0; background: #111; color: #eee; }
   .cm-top {
     position: fixed;
     top: 0;
@@ -884,12 +659,7 @@
     white-space: nowrap;
     overflow: hidden;
   }
-  .cm-back {
-    display: inline-block;
-    margin-right: 10px;
-    padding: 0 6px;
-    cursor: pointer;
-  }
+  .cm-back { display: inline-block; margin-right: 10px; padding: 0 6px; cursor: pointer; }
   .cm-title {
     display: inline-block;
     font-size: 13px;
@@ -924,57 +694,23 @@
     text-align: center;
     z-index: 1;
   }
-  .cm-img {
-    display: block;
-    width: 100%;
-    height: auto;
-    margin: 0 auto;
-  }
+  .cm-img { display: block; width: 100%; height: auto; margin: 0 auto; }
   .cm-img.zoomed {
     max-width: none;
   }
-  .cm-img-contain {
-    width: auto;
-    height: auto;
-    max-width: 100%;
-    max-height: 100%;
-  }
-  .cm-fitbox {
-    display: table;
-    width: 100%;
-  }
-  .cm-fitbox-cell {
-    display: table-cell;
-    vertical-align: middle;
-    text-align: center;
-  }
-  .cm-stage.fit-contain {
-    padding-top: 36px;
-    box-sizing: border-box;
-    overflow: hidden;
-  }
+  .cm-img-contain { width: auto; height: auto; max-width: 100%; max-height: 100%; }
+  .cm-fitbox { display: table; width: 100%; }
+  .cm-fitbox-cell { display: table-cell; vertical-align: middle; text-align: center; }
+  .cm-stage.fit-contain { padding-top: 36px; box-sizing: border-box; overflow: hidden; }
   .cm-stage.scroll-mode {
     text-align: left;
   }
   .cm-pages {
     padding: 40px 0 8px;
   }
-  .cm-page {
-    display: block;
-    margin: 0 auto;
-  }
-  .cm-scroll-img {
-    display: block;
-    width: 100%;
-    height: auto;
-  }
-  .cm-page-ph {
-    position: relative;
-    display: block;
-    width: 100%;
-    background: #1c1c1c;
-    border-bottom: 1px solid #333;
-  }
+  .cm-page { display: block; margin: 0 auto; }
+  .cm-scroll-img { display: block; width: 100%; height: auto; }
+  .cm-page-ph { position: relative; display: block; width: 100%; background: #1c1c1c; border-bottom: 1px solid #333; }
   .cm-page-ph span {
     position: absolute;
     top: 50%;
@@ -996,10 +732,7 @@
     font-size: 13px;
     cursor: pointer;
   }
-  .cm-end {
-    padding: 16px 0 24px;
-    text-align: center;
-  }
+  .cm-end { padding: 16px 0 24px; text-align: center; }
   .cm-fit {
     position: fixed;
     left: 8px;
@@ -1025,11 +758,7 @@
     cursor: pointer;
     vertical-align: middle;
   }
-  .cm-fitbtn.active {
-    background: #eee;
-    color: #111;
-    border-color: #eee;
-  }
+  .cm-fitbtn.active { background: #eee; color: #111; border-color: #eee; }
   .cm-zoom {
     position: fixed;
     right: 8px;
@@ -1055,14 +784,8 @@
     cursor: pointer;
     vertical-align: middle;
   }
-  .cm-zbtn:disabled {
-    opacity: 0.45;
-    cursor: default;
-  }
-  .cm-zbtn-wide {
-    width: 40px;
-    font-size: 12px;
-  }
+  .cm-zbtn:disabled { opacity: 0.45; cursor: default; }
+  .cm-zbtn-wide { width: 40px; font-size: 12px; }
   .cm-zval {
     display: inline-block;
     min-width: 42px;
@@ -1079,26 +802,10 @@
     font-size: 14px;
     line-height: 1.7;
   }
-  .cm-hint {
-    margin: 6px 0 12px;
-    color: #999;
-    font-size: 13px;
-  }
-  .cm-hit {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    z-index: 2;
-    cursor: pointer;
-  }
-  .cm-hit-prev {
-    left: 0;
-    width: 50%;
-  }
-  .cm-hit-next {
-    left: 50%;
-    right: 0;
-  }
+  .cm-hint { margin: 6px 0 12px; color: #999; font-size: 13px; }
+  .cm-hit { position: absolute; top: 0; bottom: 0; z-index: 2; cursor: pointer; }
+  .cm-hit-prev { left: 0; width: 50%; }
+  .cm-hit-next { left: 50%; right: 0; }
   .cm-bar {
     position: fixed;
     left: 0;
@@ -1136,10 +843,7 @@
     cursor: pointer;
     vertical-align: top;
   }
-  .cm-btn:disabled {
-    opacity: 0.45;
-    cursor: default;
-  }
+  .cm-btn:disabled { opacity: 0.45; cursor: default; }
   .cm-toc {
     position: fixed;
     top: 0;
@@ -1172,21 +876,9 @@
     text-overflow: ellipsis;
     vertical-align: top;
   }
-  .cm-toc-list {
-    padding-top: 48px;
-    padding-bottom: 12px;
-  }
-  .cm-toc-row {
-    display: block;
-    padding: 10px 12px;
-    border-bottom: 1px solid #ddd;
-    font-size: 14px;
-    cursor: pointer;
-  }
-  .cm-toc-row.active {
-    background: #111;
-    color: #fff;
-  }
+  .cm-toc-list { padding-top: 48px; padding-bottom: 12px; }
+  .cm-toc-row { display: block; padding: 10px 12px; border-bottom: 1px solid #ddd; font-size: 14px; cursor: pointer; }
+  .cm-toc-row.active { background: #111; color: #fff; }
   .cm-toc-row.volume {
     color: #777;
   }
@@ -1208,10 +900,7 @@
   :global(html[data-vp='lg']) .cm-img {
     max-width: 960px;
   }
-  :global(html[data-vp='lg']) .cm-scroll-img {
-    max-width: 960px;
-    margin: 0 auto;
-  }
+  :global(html[data-vp='lg']) .cm-scroll-img { max-width: 960px; margin: 0 auto; }
   :global(html[data-vp='lg']) .cm-hit-prev {
     width: 30%;
   }
@@ -1220,17 +909,10 @@
   }
 
   /* 墨水屏主题：纯黑白（只改配色，不动布局） */
-  :global(html[data-theme='eink']) .cm-root {
-    background: #fff;
-    color: #000;
-  }
+  :global(html[data-theme='eink']) .cm-root { background: #fff; color: #000; }
   :global(html[data-theme='eink']) .cm-top,
   :global(html[data-theme='eink']) .cm-bar,
-  :global(html[data-theme='eink']) .cm-toast {
-    background: #fff;
-    color: #000;
-    border-color: #333;
-  }
+  :global(html[data-theme='eink']) .cm-toast { background: #fff; color: #000; border-color: #333; }
   :global(html[data-theme='eink']) .cm-title,
   :global(html[data-theme='eink']) .cm-count,
   :global(html[data-theme='eink']) .cm-state,
@@ -1238,36 +920,18 @@
     color: #000;
   }
   :global(html[data-theme='eink']) .cm-mode,
-  :global(html[data-theme='eink']) .cm-zbtn {
-    background: #fff;
-    color: #000;
-    border-color: #333;
-  }
-  :global(html[data-theme='eink']) .cm-zoom {
-    background: #fff;
-    border-color: #333;
-  }
+  :global(html[data-theme='eink']) .cm-zbtn { background: #fff; color: #000; border-color: #333; }
+  :global(html[data-theme='eink']) .cm-zoom { background: #fff; border-color: #333; }
   :global(html[data-theme='eink']) .cm-zval {
     color: #000;
   }
-  :global(html[data-theme='eink']) .cm-fit {
-    background: #fff;
-    border-color: #333;
-  }
+  :global(html[data-theme='eink']) .cm-fit { background: #fff; border-color: #333; }
   :global(html[data-theme='eink']) .cm-fitbtn {
     color: #000;
   }
-  :global(html[data-theme='eink']) .cm-fitbtn.active {
-    background: #000;
-    color: #fff;
-    border-color: #000;
-  }
+  :global(html[data-theme='eink']) .cm-fitbtn.active { background: #000; color: #fff; border-color: #000; }
   :global(html[data-theme='eink']) .cm-page-ph,
-  :global(html[data-theme='eink']) .cm-page-retry {
-    background: #fff;
-    color: #000;
-    border-color: #999;
-  }
+  :global(html[data-theme='eink']) .cm-page-retry { background: #fff; color: #000; border-color: #999; }
   :global(html[data-theme='eink']) .cm-page-ph span {
     color: #333;
   }
