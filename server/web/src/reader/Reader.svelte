@@ -24,6 +24,8 @@
   import { createGestures } from './readerGestures.js';
   import { packPages, pageForPara } from './readerPaginate.js';
   import { createTurnController } from './readerTurns.js';
+  import { createViewportController } from './readerViewport.js';
+  import { createChapterController } from './readerChapters.js';
   import { clamp, clamp01, isReadable, sibling } from './readerMath.js';
   import { applyTheme, currentTheme, THEMES, setTheme as persistTheme } from '../lib/theme.js';
   import {
@@ -130,16 +132,12 @@
   let pendingPos = -1;
   let pendingParas = [];
   let pendingBlocks = [];
-  let paginateTimer = null;
-  let paginateSeq = 0;
   let lastLayoutSig = '';
   let lastImgSig = '';
-  const chapterCache = new Map();
 
   let scrollEl = null;
 
   let resizeTimer = null;
-  let reqId = 0;
   let suppressScroll = false;
   let restored = false;
 
@@ -243,7 +241,7 @@
     getIsFade: () => isFade,
     getSpread: () => effSpread,
     getPageW: () => pageW,
-    loadChapterPages,
+    loadChapterPages: (pos) => chaptersCtl.loadChapterPages(pos),
     schedulePaginate,
     applyPageScroll,
     progress,
@@ -251,8 +249,84 @@
     showToast,
     plainChars,
     autoStop: () => auto.stop(),
-    openChapter,
+    openChapter: (pos, opts) => chaptersCtl.openChapter(pos, opts),
     onTurnChange: (v) => (turn = v),
+  });
+
+  // 视口/分页下沉到 readerViewport：pages、viewW/viewH、pending* 仍是组件状态，
+  // 防抖定时器与 paginateSeq 只在控制器内部。
+  const viewport = createViewportController({
+    tick,
+    getScrollEl: () => scrollEl,
+    getProbe: () => probe,
+    getPendingProbe: () => pendingProbe,
+    getViewW: () => viewW,
+    getViewH: () => viewH,
+    setViewW: (v) => (viewW = v),
+    setViewH: (v) => (viewH = v),
+    getPageBlocks: () => pageBlocks,
+    getPages: () => pages,
+    setPages: (v) => (pages = v),
+    getPageIndex: () => pageIndex,
+    setPageIndex: (v) => (pageIndex = v),
+    getPageCount: () => pageCount,
+    getPagesPerView: () => pagesPerView,
+    getIsPaged: () => isPaged,
+    getImgSig: () => imgSig,
+    getCurrent: () => current,
+    setSuppress: (v) => (suppressScroll = v),
+    setPendingData: (v) => (pendingData = v),
+    setPendingPos: (v) => (pendingPos = v),
+    packPages,
+    pageForPara,
+    progress,
+    cancelTurns: () => turns.cancelTurnQueue(),
+    getIsTurning: () => turns.isTurning(),
+    markPending: () => turns.markPaginatePending(),
+  });
+
+  // 章节加载/跳转/跨章预排版下沉到 readerChapters：请求令牌与章节缓存在控制器
+  // 内部，正文数据、页带与面板状态仍通过 getter/setter 注入。
+  const chaptersCtl = createChapterController({
+    api,
+    describeFailure,
+    plainChars,
+    tick,
+    getBook: () => book,
+    getInfo: () => info,
+    getChapters: () => chapters,
+    getZhMode: () => zhMode,
+    getLayoutSig: () => layoutSig,
+    getImgSig: () => imgSig,
+    getParas: () => paras,
+    getScrollEl: () => scrollEl,
+    getCurrent: () => current,
+    setCurrent: (v) => (current = v),
+    getCurrentPos: () => currentPos,
+    setCurrentPos: (v) => (currentPos = v),
+    getPages: () => pages,
+    setPages: (v) => (pages = v),
+    getPageIndex: () => pageIndex,
+    setPageIndex: (v) => (pageIndex = v),
+    getPageCount: () => pageCount,
+    getPagesPerView: () => pagesPerView,
+    getIsPaged: () => isPaged,
+    setContentLoading: (v) => (contentLoading = v),
+    setContentError: (v) => (contentError = v),
+    setPanel: (v) => (panel = v),
+    setSuppress: (v) => (suppressScroll = v),
+    setRestored: (v) => (restored = v),
+    imageLoader,
+    parasFor,
+    pageForPara,
+    isReadable,
+    clamp,
+    clamp01,
+    stats,
+    progress,
+    showToast,
+    cancelTurns: () => turns.cancelTurnQueue(),
+    viewport,
   });
 
   // 面板/弹窗打开、自动滚动时保持控制栏；其余时间按阅读节奏自动隐藏。
@@ -317,7 +391,7 @@
 
   onDestroy(() => {
     turns.cancelTurnQueue();
-    clearTimeout(paginateTimer);
+    viewport.dispose();
     clearTimeout(resizeTimer);
     toastCtl.clear();
     chromeAuto.clear();
@@ -486,67 +560,21 @@
     lastImgSig = imgSig;
     if (current && isPaged) schedulePaginate();
   }
+  // 视口、分页、锚点逻辑已下沉到 readerViewport，这里只保留组件侧薄包装。
   function measureViewport() {
-    if (!scrollEl) return;
-    viewW = scrollEl.clientWidth || viewW;
-    viewH = scrollEl.clientHeight || viewH;
+    viewport.measureViewport();
   }
 
-  function pageContentHeight() {
-    return Math.max(1, viewH - 36);
-  }
-
-  // 页数的唯一来源：当前 pages + 跨页模式。任何测量先更新 pages，
-  // pageCount 只由上面的响应式语句派生，不再命令式覆盖。
   function countForPages(list) {
-    return Math.max(1, Math.ceil(list.length / pagesPerView));
+    return viewport.countForPages(list);
   }
 
-  // 重新测量当前章并生成 pages[]。滚动模式只生成一整页连续流。
   async function paginateNow() {
-    const seq = ++paginateSeq;
-    if (!isPaged) {
-      pages = pageBlocks.length ? [{ fragments: pageBlocks }] : [];
-      return pages;
-    }
-    await tick();
-    if (seq !== paginateSeq) return pages;
-    if (!probe || !viewW || !viewH) return pages;
-    const metrics = probe.measure();
-    const packed = packPages({ metrics, pageHeight: pageContentHeight() });
-    if (seq !== paginateSeq) return pages;
-    pages = packed;
-    pageIndex = clamp(pageIndex, 0, countForPages(packed) - 1);
-    return pages;
+    return viewport.paginateNow();
   }
 
-  // 跨章预排版：把目标章渲染进第二份隐藏测量层，拿到 pages 后再启动动画。
-  // 测量期间图片可能刚好解码完成（imgSig 变化、占位高度失效），此时要等
-  // 测量层按真实尺寸重绘后再量一次；否则动画会拿占位高度分出的页去翻。
   async function paginateData(data, pos) {
-    pendingData = data;
-    pendingPos = pos;
-    try {
-      let sig = imgSig;
-      for (let attempt = 0; attempt < 4; attempt += 1) {
-        await tick();
-        if (!pendingProbe || !viewW || !viewH) return null;
-        const metrics = pendingProbe.measure();
-        if (sig !== imgSig) {
-          sig = imgSig;
-          continue;
-        }
-        const packed = packPages({ metrics, pageHeight: pageContentHeight() });
-        return { pages: packed };
-      }
-      // 图片持续变化：用最后一轮测量结果兜底，至少不会卡住翻页。
-      const metrics = pendingProbe ? pendingProbe.measure() : [];
-      const packed = packPages({ metrics, pageHeight: pageContentHeight() });
-      return { pages: packed };
-    } finally {
-      pendingData = null;
-      pendingPos = -1;
-    }
+    return viewport.paginateData(data, pos);
   }
 
   // 重排锚点：记录「当前视口左上角所在的段落」，而不是一个 0..1 的比例。
@@ -554,219 +582,44 @@
   // 如果视口顶部落在某段的续段上（段首在上一页/上方），就返回 -1 交给比例兜底，
   // 否则 pageForPara/querySelector 会把位置拉回段首，造成重排后向上跳一页。
   function captureAnchorPara() {
-    if (!scrollEl) return -1;
-    if (isPaged) {
-      if (!pages.length) return -1;
-      const start = pageIndex * pagesPerView;
-      for (let p = start; p < Math.min(pages.length, start + pagesPerView); p += 1) {
-        const f = pages[p].fragments.find((x) => x.paraIndex >= 0);
-        if (f) return f.first === false ? -1 : f.paraIndex;
-      }
-      return -1;
-    }
-    const host = scrollEl.getBoundingClientRect();
-    const nodes = scrollEl.querySelectorAll('[data-para]');
-    for (const el of nodes) {
-      const r = el.getBoundingClientRect();
-      if (r.bottom - host.top > 2) {
-        // 段首在视口上方：按段落定位会跳回段首，改用比例。
-        if (r.top - host.top < -2) return -1;
-        return Number(el.dataset.para);
-      }
-    }
-    return -1;
+    return viewport.captureAnchorPara();
   }
 
   function applyPageScroll() {
-    if (!scrollEl || !isPaged) return;
-    suppressScroll = true;
-    scrollEl.scrollLeft = pageIndex * Math.max(1, viewW);
-    setTimeout(() => {
-      suppressScroll = false;
-    }, 0);
+    viewport.applyPageScroll();
   }
 
   async function restoreAnchorPage(anchor, ratio) {
-    if (isPaged) {
-      // 页带宽度/页数可能刚变：等新 pages 挂到 DOM 后再设 scrollLeft，
-      // 否则会把页码设到旧页带的范围内（重排/模式切换后跳回第一页）。
-      await tick();
-      if (anchor >= 0) {
-        const p = pageForPara(pages, anchor);
-        if (p >= 0) {
-          pageIndex = clamp(Math.floor(p / pagesPerView), 0, pageCount - 1);
-          applyPageScroll();
-          return true;
-        }
-      }
-      progress.applyRatio(ratio);
-      return false;
-    }
-    await tick();
-    if (!scrollEl) return false;
-    if (anchor >= 0) {
-      const el = scrollEl.querySelector(`[data-para="${anchor}"]`);
-      if (el) {
-        suppressScroll = true;
-        const host = scrollEl.getBoundingClientRect();
-        const top = el.getBoundingClientRect().top - host.top + scrollEl.scrollTop;
-        scrollEl.scrollTop = Math.max(0, top - 6);
-        setTimeout(() => {
-          suppressScroll = false;
-        }, 0);
-        return true;
-      }
-    }
-    progress.applyRatio(ratio);
-    return false;
+    return viewport.restoreAnchorPage(anchor, ratio);
   }
 
-  // 真实视口/字号变化后的重排：先抓段落锚点，重排后用锚点定位。
   async function reflowKeepingPlace(mutate) {
-    if (!scrollEl) return;
-    const anchor = captureAnchorPara();
-    const keep = progress.currentRatio();
-    turns.cancelTurnQueue();
-    if (mutate) mutate();
-    await tick();
-    measureViewport();
-    await paginateNow();
-    await restoreAnchorPage(anchor, keep);
-    progress.recordRatio(progress.currentRatio());
+    await viewport.reflowKeepingPlace(mutate);
   }
 
   function schedulePaginate() {
-    clearTimeout(paginateTimer);
-    paginateTimer = setTimeout(async () => {
-      if (!current || !isPaged || !viewW || !viewH) return;
-      // 翻页动画进行中不要替换底层页带：等 pump 提交后再按最新图片尺寸重排。
-      if (turns.isTurning()) {
-        turns.markPaginatePending();
-        return;
-      }
-      const anchor = captureAnchorPara();
-      const keep = progress.currentRatio();
-      await paginateNow();
-      await restoreAnchorPage(anchor, keep);
-    }, 60);
+    viewport.schedulePaginate();
   }
 
   $: if (layoutSig !== lastLayoutSig) {
     lastLayoutSig = layoutSig;
-    chapterCache.clear();
+    chaptersCtl.clearCache();
     if (current && isPaged && viewW > 0 && viewH > 0) schedulePaginate();
   }
 
-  // 后端 /api/book/content 会三级回填 book_url；但若仍返回 400 missing_book_url，
-  // 用本地 book_id（书架 book_id / info.book_url）重试一次，重试也失败才提示。
-  function isMissingBookUrl(e) {
-    return !!(e && e.status === 400 && e.data && e.data.error === 'missing_book_url');
-  }
-
-  async function fetchContent(chapterUrl, bookUrl, title) {
-    try {
-      return await api.content(book.sourceId, chapterUrl, bookUrl, title, false);
-    } catch (e) {
-      if (!isMissingBookUrl(e)) throw e;
-      const localId = book.bookUrl || (info && info.book_url) || '';
-      if (!localId || localId === bookUrl) throw e;
-      return api.content(book.sourceId, chapterUrl, localId, title, false);
-    }
-  }
-
-  async function openChapter(pos, opts = {}) {
-    if (!isReadable(pos, chapters)) {
-      if (pos < 0) return;
-      // 点到分卷标题：自动进入它后面的第一段正文
-      let i = pos;
-      while (i < chapters.length && chapters[i].is_volume) i += 1;
-      if (i >= chapters.length) return;
-      pos = i;
-    }
-    if (!opts.initial) stats.flush();
-    turns.cancelTurnQueue();
-    // 手动跳章/重试可能对应正文已被编辑：清掉跨章预排版缓存，避免回翻时
-    // 继续用旧正文/旧分页。
-    chapterCache.clear();
-    const myReq = ++reqId;
-    currentPos = pos;
-    pages = [];
-    pageIndex = 0;
-    // 先渲染标题与加载态，正文接口返回后再填充：慢源（1–5s）下不再是整页空白。
-    current = {
-      title: chapters[pos].title,
-      url: chapters[pos].url,
-      content: '',
-      content_type: 'text',
-      images: [],
-    };
-    contentLoading = true;
-    contentError = '';
-    panel = '';
-    suppressScroll = true;
-    restored = false;
-    // book_url 三级回填（缓存 → 请求参数 → library_chapters 反查）由后端负责，
-    // 本地没地址也照发，不硬停；后端仍判 missing_book_url 时才用本地地址重试一次。
-    const contentBookUrl = book.bookUrl || (info && info.book_url) || '';
-    try {
-      const data = await fetchContent(
-        chapters[pos].url,
-        contentBookUrl,
-        (info && info.name) || book.name || chapters[pos].title || ''
-      );
-      if (myReq !== reqId) return;
-      current = data;
-      stats.addChapter(pos, plainChars(data && data.content));
-      await tick();
-      measureViewport();
-      await paginateNow();
-      if (myReq !== reqId) return;
-      const ratio = clamp01(opts.ratio || 0);
-      const hasPara = opts.para != null && opts.para >= 0;
-      if (isPaged) {
-        // 分页模式先在数据层定好页码，等页带挂载后再同步 scrollLeft，
-        // 否则加载态下没有页带，scrollLeft 会被忽略，首帧会停在第一页。
-        if (hasPara) {
-          const p = pageForPara(pages, opts.para);
-          if (p >= 0) pageIndex = clamp(Math.floor(p / pagesPerView), 0, pageCount - 1);
-          else progress.applyRatio(ratio);
-        } else {
-          progress.applyRatio(ratio);
-        }
-        contentLoading = false;
-        restored = true;
-        await tick();
-        applyPageScroll();
-      } else {
-        // 滚动模式必须等正文 DOM 挂载后才能按 scrollTop 定位。
-        contentLoading = false;
-        restored = true;
-        await tick();
-        if (hasPara) await jumpToParagraph(opts.para);
-        else progress.applyRatio(ratio);
-      }
-      if (!opts.initial) progress.saveNow(progress.currentRatio());
-      suppressScroll = false;
-    } catch (e) {
-      if (myReq !== reqId) return;
-      pages = [];
-      contentError = describeFailure(e, '加载正文');
-      contentLoading = false;
-      suppressScroll = false;
-    }
+  // 章节加载统一走 readerChapters，组件只留同名薄包装给模板/注入方。
+  function openChapter(pos, opts) {
+    return chaptersCtl.openChapter(pos, opts);
   }
 
   function retryChapter() {
-    if (currentPos >= 0) openChapter(currentPos, { ratio: progress.currentRatio() });
+    chaptersCtl.retryChapter();
   }
 
   function chooseChapter(pos) {
-    if (pos === currentPos) {
-      panel = '';
-      return;
-    }
-    openChapter(pos, { ratio: 0 });
+    chaptersCtl.chooseChapter(pos);
   }
+
 
   function toggleToc() {
     panel = nextPanel(panel, 'toc');
@@ -778,46 +631,8 @@
     panel = 'jump';
   }
 
-  async function gotoJump({ idx, ratio, para }) {
-    if (idx !== currentPos) {
-      await openChapter(idx, { ratio, para: para > 0 ? para - 1 : undefined });
-      return;
-    }
-    if (para > 0) {
-      await jumpToParagraph(para - 1);
-      return;
-    }
-    turns.cancelTurnQueue();
-    progress.applyRatio(ratio);
-    progress.saveNow(ratio);
-  }
-
-  async function jumpToParagraph(i) {
-    await tick();
-    if (!current || i >= paras.length) {
-      showToast(`本章只有 ${paras.length} 段`);
-      return;
-    }
-    if (isPaged) {
-      turns.cancelTurnQueue();
-      const p = pageForPara(pages, i);
-      if (p < 0) return;
-      pageIndex = clamp(Math.floor(p / pagesPerView), 0, pageCount - 1);
-      applyPageScroll();
-      progress.saveNow(progress.currentRatio());
-      return;
-    }
-    if (!scrollEl) return;
-    const el = scrollEl.querySelector(`[data-para="${i}"]`);
-    if (!el) return;
-    suppressScroll = true;
-    const host = scrollEl.getBoundingClientRect();
-    const top = el.getBoundingClientRect().top - host.top + scrollEl.scrollTop;
-    scrollEl.scrollTop = Math.max(0, top - 6);
-    setTimeout(() => {
-      suppressScroll = false;
-      progress.saveNow(progress.currentRatio());
-    }, 60);
+  async function gotoJump(detail) {
+    await chaptersCtl.gotoJump(detail);
   }
 
   // ---- 书签：位置沿用阅读进度同一套 0..1 章内比例 ----
@@ -830,18 +645,7 @@
   }
 
   async function gotoBookmark(bm) {
-    const idx = clamp(Number(bm.chapter_index) || 0, 0, Math.max(0, chapters.length - 1));
-    const ratio = clamp01(bm.position);
-    panel = '';
-    if (idx === currentPos && current) {
-      // 同章直接复用已有比例定位，不重新请求正文
-      turns.cancelTurnQueue();
-      progress.applyRatio(ratio);
-      progress.saveNow(ratio);
-      showToast('已跳到书签位置');
-      return;
-    }
-    await openChapter(idx, { ratio });
+    await chaptersCtl.gotoBookmark(bm);
   }
 
   // ---- 书内搜索：后端只检索已缓存正文，complete=false 要如实提示 ----
@@ -850,23 +654,7 @@
   }
 
   async function gotoSearchHit(hit) {
-    const idx = clamp(Number(hit.chapter_index) || 0, 0, Math.max(0, chapters.length - 1));
-    const q = String(hit.query || '').trim().toLowerCase();
-    panel = '';
-    await openChapter(idx, { ratio: 0 });
-    // 复用段落定位：找到第一个含关键词的段落再滚过去
-    if (!q) return;
-    const p = paras.findIndex(
-      (x) =>
-        (x.type === 'text' ||
-          x.type === 'li' ||
-          x.type === 'code' ||
-          x.type === 'table' ||
-          x.type === 'math') &&
-        String(x.text || '').toLowerCase().includes(q)
-    );
-    if (p < 0) return;
-    await jumpToParagraph(p);
+    await chaptersCtl.gotoSearchHit(hit);
   }
 
   // ---- 模式切换：保持当前阅读锚点 ----
@@ -894,50 +682,7 @@
   // 图片尺寸会影响页高，缓存里记下当时的 imgSig；图片加载完成后再用缓存的
   // 正文重新排版，避免把「占位图高度」算出来的旧分页直接拿去翻页。
   async function loadChapterPages(pos) {
-    const key = `${pos}|${layoutSig}`;
-    const cached = chapterCache.get(key);
-    if (cached) {
-      if (cached.imgSig === imgSig) return cached;
-      // 尺寸变了：先把缓存章节的图片重新排上队，再用真实尺寸重排。
-      imageLoader.queue(
-        parasFor(cached.data, pos, zhMode, chapters).filter((p) => p.type === 'image'),
-        chapters[pos].url
-      );
-      const reloaded = await paginateData(cached.data, pos);
-      if (!reloaded) return null;
-      const result = {
-        data: cached.data,
-        pages: reloaded.pages,
-        imgSig,
-      };
-      chapterCache.set(key, result);
-      return result;
-    }
-    stats.flush();
-    const contentBookUrl = book.bookUrl || (info && info.book_url) || '';
-    try {
-      const data = await fetchContent(
-        chapters[pos].url,
-        contentBookUrl,
-        (info && info.name) || book.name || chapters[pos].title || ''
-      );
-      // 翻页动画会用到目标章：先触发图片加载，避免整页停在占位图。
-      imageLoader.queue(
-        parasFor(data, pos, zhMode, chapters).filter((p) => p.type === 'image'),
-        chapters[pos].url
-      );
-      const loaded = await paginateData(data, pos);
-      if (!loaded) return null;
-      const result = { data, pages: loaded.pages, imgSig };
-      chapterCache.set(key, result);
-      while (chapterCache.size > 3) {
-        chapterCache.delete(chapterCache.keys().next().value);
-      }
-      return result;
-    } catch (e) {
-      showToast(describeFailure(e, '加载下一章'));
-      return null;
-    }
+    return chaptersCtl.loadChapterPages(pos);
   }
 
   // 组件侧薄包装：自动翻页、手势层与模板都走这三个入口，实现全在 readerTurns。
