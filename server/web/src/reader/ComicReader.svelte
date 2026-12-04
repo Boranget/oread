@@ -4,6 +4,7 @@
   import BookEditor from '../lib/BookEditor.svelte';
   import { clamp, sibling } from './readerMath.js';
   import { createToastTimer, createProgressSaver, keyAction, resolveStartChapter } from './readerSession.js';
+  import { createComicImageCache } from './readerComicImages.js';
 
   export let book; // { bookUrl, sourceId, name, author, bookType }
   const dispatch = createEventDispatcher();
@@ -52,7 +53,7 @@
     { id: 'free', label: '缩放', title: '手动缩放：100% = 原图像素，可调 5%–800%' },
   ];
   // 已下载图片的 objectURL 缓存（单页模式最多 6 张，超出按插入顺序回收，控制内存）
-  const blobCache = new Map();
+  const blobCache = createComicImageCache();
 
   const seed = {
     name: book.name || '',
@@ -162,7 +163,7 @@
       const src = images[imgIndex] && images[imgIndex].url;
       const rec = src && pageState[src];
       if (src && rec && rec.status === 'ok') {
-        putBlob(src, rec);
+        blobCache.put(src, rec);
         const next = { ...pageState };
         delete next[src];
         pageState = next;
@@ -378,21 +379,6 @@
     toastCtl.show(msg);
   }
 
-  function putBlob(src, rec) {
-    blobCache.set(src, rec);
-    while (blobCache.size > 6) {
-      const first = blobCache.keys().next().value;
-      if (first === src) break;
-      const old = blobCache.get(first);
-      blobCache.delete(first);
-      try {
-        URL.revokeObjectURL(old.objectUrl);
-      } catch {
-        /* ignore */
-      }
-    }
-  }
-
   function imageRatio() {
     if (images.length <= 1) return 0;
     return imgIndex / (images.length - 1);
@@ -509,7 +495,7 @@
         }
         return;
       }
-      putBlob(src, rec);
+      blobCache.put(src, rec);
       currentImg = { ...rec, sourceUrl: src };
     } catch (e) {
       if (my !== reqId) return;
@@ -539,7 +525,7 @@
             }
             return;
           }
-          putBlob(src, rec);
+          blobCache.put(src, rec);
         })
         .catch(() => {});
     }
@@ -658,13 +644,6 @@
     toastCtl.clear();
     if (scrollRaf) cancelAnimationFrame(scrollRaf);
     clearPageState();
-    for (const rec of blobCache.values()) {
-      try {
-        URL.revokeObjectURL(rec.objectUrl);
-      } catch {
-        /* ignore */
-      }
-    }
     blobCache.clear();
   });
 </script>
