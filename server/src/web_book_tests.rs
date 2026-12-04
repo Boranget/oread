@@ -239,7 +239,18 @@ async fn slow_source_is_cut_by_budget_and_fast_source_still_returns() {
     };
     let sources = vec![mk("slow", slow_addr), mk("fast", fast_addr)];
     let started = std::time::Instant::now();
-    let out = search_all_with_errors_budgeted(&sources, "书", 1, Duration::from_millis(300)).await;
+    let (out, _) = search_all_with_policy(
+        &sources,
+        "书",
+        1,
+        SearchPolicy {
+            scope: crate::req::SearchScope::Curated,
+            per_source: Some(Duration::from_millis(300)),
+            total: Some(Duration::from_millis(300)),
+            evidence: true,
+        },
+    )
+    .await;
     assert!(
         started.elapsed() < Duration::from_secs(2),
         "慢源不应拖住整体: {:?}",

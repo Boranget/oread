@@ -1005,7 +1005,7 @@ fn budget_skip_kinds_are_not_site_failures() {
     assert!(!is_budget_skip("engine"));
 }
 
-// 回归：legacy `/api/search` 走的 `search_all_with_errors_budgeted` 不做 tier 过滤，
+// 回归：legacy `/api/search` 走的 `search_all_with_policy`（Curated 预算）不做 tier 过滤，
 // 非 preferred 源照常参与并被解析（默认行为/返回结构不变）。
 #[tokio::test]
 async fn legacy_aggregate_path_keeps_all_sources() {
@@ -1042,8 +1042,18 @@ async fn legacy_aggregate_path_keeps_all_sources() {
     });
 
     // 没有健康行（等价于 observing）：legacy 路径仍要搜它
-    let out =
-        web_book::search_all_with_errors_budgeted(&[s], "书", 1, Duration::from_millis(800)).await;
+    let (out, _) = web_book::search_all_with_policy(
+        &[s],
+        "书",
+        1,
+        web_book::SearchPolicy {
+            scope: crate::req::SearchScope::Curated,
+            per_source: Some(Duration::from_millis(800)),
+            total: Some(Duration::from_millis(800)),
+            evidence: true,
+        },
+    )
+    .await;
     assert!(
         out.errors.is_empty(),
         "非 preferred 源不应被过滤: {:?}",

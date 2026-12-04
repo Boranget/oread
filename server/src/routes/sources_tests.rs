@@ -238,11 +238,16 @@ async fn disabled_column_wins_over_drifted_json() {
     assert_eq!(eligible[0].book_source_url, "https://on.example.com");
 
     // origin：把「加载后的全量」交给聚合搜索，停用源必须一次请求都不发。
-    let out = crate::web_book::search_all_with_errors_budgeted(
+    let (out, _) = crate::web_book::search_all_with_policy(
         &loaded,
         "test",
         1,
-        std::time::Duration::from_millis(800),
+        crate::web_book::SearchPolicy {
+            scope: crate::req::SearchScope::Curated,
+            per_source: Some(std::time::Duration::from_millis(800)),
+            total: Some(std::time::Duration::from_millis(800)),
+            evidence: true,
+        },
     )
     .await;
     assert!(
