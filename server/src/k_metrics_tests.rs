@@ -125,6 +125,7 @@ fn probe_summary_rejects_non_admin() {
                 crate::state::UserPoolCache::default(),
             )),
             fetcher: std::sync::Arc::new(crate::web_book::ReqFetcher::new()),
+            images: crate::image_fetch::default_image_fetcher(),
         };
         let user = AuthUser {
             id: 2,

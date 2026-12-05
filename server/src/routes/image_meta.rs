@@ -262,33 +262,7 @@ pub(super) async fn images_meta(
     Json(json!({"count": items.len(), "items": items})).into_response()
 }
 
-pub(crate) fn source_referer(
-    source: &BookSource,
-    chapter_url: Option<&str>,
-    book_url: Option<&str>,
-) -> HashMap<String, String> {
-    // 与正文请求一致：支持 JSON / 多行 / `@js:` 三种 header 形式
-    let mut h = req::source_headers(source, &source.book_source_url);
-    let referer = chapter_url
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && (s.starts_with("http://") || s.starts_with("https://")))
-        .or_else(|| {
-            book_url
-                .map(str::trim)
-                .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
-        });
-    if let Some(r) = referer {
-        h.insert("Referer".to_string(), r.to_string());
-    }
-    // 墨水屏只认 JPEG/PNG/GIF：显式声明偏好，部分 CDN 会据此返回 JPEG 而不是 WebP
-    if !h.keys().any(|k| k.eq_ignore_ascii_case("accept")) {
-        h.insert(
-            "Accept".to_string(),
-            "image/jpeg,image/png,image/gif,image/*;q=0.8,*/*;q=0.1".to_string(),
-        );
-    }
-    h
-}
+pub(crate) use crate::image_util::source_referer;
 
 /// 进程内图片尺寸缓存：`/k` 漫画一屏一页要一次拿到整章尺寸，同章重复打开不应重复回源。
 /// 只存「探测成功」的结果；失败不缓存，下次仍可重试。

@@ -94,11 +94,10 @@ mod image_slice_http;
 #[path = "image_meta.rs"]
 mod image_meta;
 use image_meta::*;
-pub(crate) use image_meta::{probe_dims, source_referer};
+pub(crate) use image_meta::probe_dims;
 #[path = "image_proxy.rs"]
 mod image_proxy;
 pub use image_proxy::allowed_content_type;
-pub(crate) use image_proxy::sniff_image_mime;
 use image_proxy::*;
 
 #[cfg(test)]

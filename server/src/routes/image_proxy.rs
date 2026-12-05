@@ -33,17 +33,7 @@ use super::image_slice_http::{handle_slice, slice_from_bytes};
 use super::image_transcode::{cache_lookup, matching_key_etag, transcode_jpeg_to_gray, transcode_to_jpeg};
 use super::ImageQ;
 
-/// 按魔数嗅探解码后的图片类型（加密源上游常返回 application/octet-stream）。
-pub(crate) fn sniff_image_mime(bytes: &[u8]) -> &'static str {
-    match image::guess_format(bytes) {
-        Ok(image::ImageFormat::Jpeg) => "image/jpeg",
-        Ok(image::ImageFormat::Png) => "image/png",
-        Ok(image::ImageFormat::Gif) => "image/gif",
-        Ok(image::ImageFormat::WebP) => "image/webp",
-        Ok(image::ImageFormat::Bmp) => "image/bmp",
-        _ => "application/octet-stream",
-    }
-}
+pub(crate) use crate::image_util::sniff_image_mime;
 
 /// `ContentRule.image_decode` 源：整图缓冲 → 规则解密 → 按真实格式直出。
 /// 解密失败时 `web_book::decode_image` 会回退原字节，不会让整章 502。

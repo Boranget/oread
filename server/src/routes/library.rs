@@ -22,7 +22,6 @@ use serde_json::json;
 use crate::auth::{ensure_admin, AuthUser};
 use crate::entities::Book;
 use crate::error::{AppError, AppResult};
-use crate::image_fetch;
 use crate::library::{self, LibraryBook};
 use crate::library_store::index::{self, IndexRow, Sort};
 use crate::library_store::{comic as store_comic, import, meta, Store};
@@ -751,8 +750,10 @@ async fn comic_estimate(
     let sizes: Vec<Option<u64>> =
         futures::stream::iter(probes.into_iter().map(|(chapter_url, url)| {
             let src = source.clone();
+            let images = s.images.clone();
             async move {
-                image_fetch::probe_size(&src, &url, Some(&chapter_url))
+                images
+                    .probe_size(&src, &url, Some(&chapter_url))
                     .await
                     .ok()
                     .flatten()

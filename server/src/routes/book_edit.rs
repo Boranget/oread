@@ -743,6 +743,20 @@ struct CoverBody {
     url: String,
 }
 
+/// 从网络下载封面（编辑路径；注入 `ImageFetcher` 便于测试）。
+async fn fetch_remote_cover(
+    images: &dyn crate::image_fetch::ImageFetcher,
+    url: &str,
+    book_url: &str,
+) -> AppResult<(String, Vec<u8>)> {
+    let source = crate::entities::BookSource::default();
+    let img = images
+        .fetch(&source, url, Some(book_url), MAX_IMAGE_BYTES)
+        .await
+        .map_err(|e| AppError::BadRequest(format!("封面下载失败：{e}")))?;
+    Ok((img.mime, img.data))
+}
+
 /// 换文字书封面：直接写书目录，封面地址由 OPF 派生。
 async fn save_cover(
     State(s): State<AppState>,
@@ -755,11 +769,7 @@ async fn save_cover(
         return Err(AppError::BadRequest("book_url 不能为空".into()));
     }
     let (mime, data) = if !q.url.trim().is_empty() {
-        let source = crate::entities::BookSource::default();
-        let img = crate::image_fetch::fetch(&source, q.url.trim(), Some(book_url), MAX_IMAGE_BYTES)
-            .await
-            .map_err(|e| AppError::BadRequest(format!("封面下载失败：{e}")))?;
-        (img.mime, img.data)
+        fetch_remote_cover(s.images.as_ref(), q.url.trim(), book_url).await?
     } else {
         if q.data.trim().is_empty() {
             return Err(AppError::BadRequest("请上传图片或填写图片网络地址".into()));
@@ -870,4 +880,47 @@ async fn save_page(
             "bytes": page.bytes,
         },
     })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::image_fetch::MockImageFetcher;
+    use std::sync::Arc;
+
+    #[tokio::test]
+    async fn fetch_remote_cover_uses_injected_fetcher() {
+        let mock = Arc::new(MockImageFetcher {
+            image: vec![9, 8, 7],
+            mime: "image/webp".into(),
+            ..Default::default()
+        });
+        let (mime, data) = fetch_remote_cover(
+            mock.as_ref(),
+            "https://img.test/cover.webp",
+            "https://a.test/book",
+        )
+        .await
+        .expect("mock cover");
+        assert_eq!(mime, "image/webp");
+        assert_eq!(data, vec![9, 8, 7]);
+        assert_eq!(mock.fetched.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn fetch_remote_cover_reports_fetcher_error() {
+        let mock = Arc::new(MockImageFetcher {
+            error: Some("boom".into()),
+            ..Default::default()
+        });
+        let err = fetch_remote_cover(
+            mock.as_ref(),
+            "https://img.test/cover.webp",
+            "https://a.test/book",
+        )
+        .await
+        .unwrap_err();
+        assert!(err.to_string().contains("封面下载失败"), "{err}");
+        assert_eq!(mock.fetched.lock().unwrap().len(), 1);
+    }
 }

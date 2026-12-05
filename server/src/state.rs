@@ -39,6 +39,8 @@ pub struct AppState {
     pub user_pools: Arc<Mutex<UserPoolCache>>,
     /// 抓取实现：生产用 ReqFetcher；路由冒烟测试可注入 fixture。
     pub fetcher: Arc<dyn crate::web_book::Fetcher>,
+    /// 图片回源实现：生产用 `ReqImageFetcher`；测试可注入 mock。
+    pub images: Arc<dyn crate::image_fetch::ImageFetcher>,
 }
 
 impl AppState {
@@ -62,5 +64,6 @@ pub fn app_state(
         cfg,
         user_pools: Arc::new(Mutex::new(UserPoolCache::default())),
         fetcher,
+        images: crate::image_fetch::default_image_fetcher(),
     }
 }

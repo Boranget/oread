@@ -1404,6 +1404,7 @@ async fn search_result_filters_by_title_at_response_boundary() {
             cfg: crate::config::Config::from_env(),
             user_pools: Default::default(),
             fetcher: std::sync::Arc::new(crate::web_book::ReqFetcher::new()),
+            images: crate::image_fetch::default_image_fetcher(),
         })
     };
     let owner = AuthUser {
@@ -1468,6 +1469,7 @@ async fn search_result_all_filtered_returns_empty_list() {
             cfg: crate::config::Config::from_env(),
             user_pools: Default::default(),
             fetcher: std::sync::Arc::new(crate::web_book::ReqFetcher::new()),
+            images: crate::image_fetch::default_image_fetcher(),
         })
     };
     let owner = AuthUser {
@@ -1508,6 +1510,7 @@ async fn search_result_rejects_other_users_job() {
             cfg: crate::config::Config::from_env(),
             user_pools: Default::default(),
             fetcher: std::sync::Arc::new(crate::web_book::ReqFetcher::new()),
+            images: crate::image_fetch::default_image_fetcher(),
         })
     };
     let q = |job_id: &str| {

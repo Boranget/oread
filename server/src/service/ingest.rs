@@ -190,13 +190,9 @@ async fn ingest_images(
                 let source = source.clone();
                 let chapter_url = chapter_url.to_string();
                 async move {
-                    let img = match crate::image_fetch::fetch(
-                        &source,
-                        &url,
-                        Some(&chapter_url),
-                        MAX_INLINE_IMAGE_BYTES,
-                    )
-                    .await
+                    let img = match crate::image_fetch::default_image_fetcher()
+                        .fetch(&source, &url, Some(&chapter_url), MAX_INLINE_IMAGE_BYTES)
+                        .await
                     {
                         Ok(v) => v,
                         Err(e) => {

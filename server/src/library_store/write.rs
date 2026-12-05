@@ -184,9 +184,9 @@ pub async fn ingest_cover(
 
     // 漫画目录优先：`oread.json` 的 cover 指向根目录图片，不走 EPUB 的 OPF。
     if store.open_comic(book_url).await?.is_some() {
-        let img =
-            crate::image_fetch::fetch(source, parsed.as_str(), Some(book_url), MAX_COVER_BYTES)
-                .await?;
+        let img = crate::image_fetch::default_image_fetcher()
+            .fetch(source, parsed.as_str(), Some(book_url), MAX_COVER_BYTES)
+            .await?;
         let ext = match cover_format(&img.data) {
             Ok((ext, _)) => ext,
             Err(e) => {
@@ -243,8 +243,9 @@ pub async fn ingest_cover(
     if opened.meta.cover.is_some() {
         return Ok(false);
     }
-    let img =
-        crate::image_fetch::fetch(source, parsed.as_str(), Some(book_url), MAX_COVER_BYTES).await?;
+    let img = crate::image_fetch::default_image_fetcher()
+        .fetch(source, parsed.as_str(), Some(book_url), MAX_COVER_BYTES)
+        .await?;
     if let Err(e) = cover_format(&img.data) {
         // 文字书封面格式不支持：跳过而不是让整本下载永远 partial。
         tracing::warn!(book = %book_url, error = %e, "text cover not JPEG/WebP; skipped");

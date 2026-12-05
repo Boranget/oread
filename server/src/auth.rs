@@ -1095,6 +1095,7 @@ mod tests {
             cfg: crate::config::Config::from_env(),
             user_pools: Default::default(),
             fetcher: std::sync::Arc::new(crate::web_book::ReqFetcher::new()),
+            images: crate::image_fetch::default_image_fetcher(),
         }
     }
 

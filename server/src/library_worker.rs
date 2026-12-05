@@ -521,15 +521,65 @@ async fn fetch_comic(
     }
 
     let max_body = state.cfg.image_max_body_bytes.max(1024);
+    let pages = fetch_comic_images(
+        state.images.clone(),
+        max_body,
+        source,
+        book_url,
+        chapter,
+        &mut imgs,
+    )
+    .await?;
+    match crate::library_store::write::save_comic_pages(
+        &state.store(),
+        book_url,
+        &chapter.url,
+        &pages,
+    )
+    .await
+    {
+        Ok(true) => {
+            // 页表已完整落盘，这一章离线可读；统计按目录重算。
+            if let Err(e) = crate::library_store::usage::refresh_rollup(
+                &state.library,
+                &state.store(),
+                book_url,
+            )
+            .await
+            {
+                tracing::warn!(book = %book_url, error = %e, "refresh comic usage failed");
+            }
+        }
+        // 书目录还没建（TOC 未同步）：图片只在内存里，下次任务重下。
+        Ok(false) => {
+            tracing::warn!(book = %book_url, chapter = %chapter.url, "book dir not ready; comic pages discarded")
+        }
+        Err(e) => {
+            tracing::warn!(book = %book_url, chapter = %chapter.url, error = %e, "write comic pages to dir failed")
+        }
+    }
+    Ok(())
+}
+
+/// 抓取本章图片清单对应的字节（worker 路径；注入 `ImageFetcher` 便于测试）。
+async fn fetch_comic_images(
+    images: std::sync::Arc<dyn crate::image_fetch::ImageFetcher>,
+    max_body: usize,
+    source: &crate::entities::BookSource,
+    book_url: &str,
+    chapter: &BookChapter,
+    imgs: &mut crate::web_book::ChapterImages,
+) -> anyhow::Result<Vec<crate::library_store::write::ComicPageInput>> {
     let referer = chapter.url.clone();
     let outcomes: Vec<(usize, anyhow::Result<Option<FetchedImage>>)> =
         stream::iter(imgs.images.iter().cloned().enumerate().map(|(i, img)| {
             let referer = referer.clone();
+            let images = images.clone();
             async move {
                 if img.url.trim().is_empty() {
                     return (i, Ok(None));
                 }
-                match crate::image_fetch::fetch(source, &img.url, Some(&referer), max_body).await {
+                match images.fetch(source, &img.url, Some(&referer), max_body).await {
                     Ok(f) => (
                         i,
                         Ok(Some(FetchedImage {
@@ -607,33 +657,89 @@ async fn fetch_comic(
             source_url: None,
         });
     }
-    match crate::library_store::write::save_comic_pages(
-        &state.store(),
-        book_url,
-        &chapter.url,
-        &pages,
-    )
-    .await
-    {
-        Ok(true) => {
-            // 页表已完整落盘，这一章离线可读；统计按目录重算。
-            if let Err(e) = crate::library_store::usage::refresh_rollup(
-                &state.library,
-                &state.store(),
-                book_url,
-            )
-            .await
-            {
-                tracing::warn!(book = %book_url, error = %e, "refresh comic usage failed");
-            }
-        }
-        // 书目录还没建（TOC 未同步）：图片只在内存里，下次任务重下。
-        Ok(false) => {
-            tracing::warn!(book = %book_url, chapter = %chapter.url, "book dir not ready; comic pages discarded")
-        }
-        Err(e) => {
-            tracing::warn!(book = %book_url, chapter = %chapter.url, error = %e, "write comic pages to dir failed")
+    Ok(pages)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entities::BookImage;
+    use crate::image_fetch::MockImageFetcher;
+    use crate::web_book::ChapterImages;
+    use std::sync::Arc;
+
+    fn source() -> crate::entities::BookSource {
+        crate::entities::BookSource::default()
+    }
+
+    fn chapter() -> BookChapter {
+        BookChapter {
+            url: "https://a.test/c1".into(),
+            ..Default::default()
         }
     }
-    Ok(())
+
+    #[tokio::test]
+    async fn fetch_comic_images_uses_injected_fetcher() {
+        let mock = Arc::new(MockImageFetcher {
+            image: vec![1, 2, 3],
+            mime: "image/png".into(),
+            ..Default::default()
+        });
+        let mut imgs = ChapterImages {
+            images: vec![BookImage {
+                url: "https://img.test/1.png".into(),
+                ..Default::default()
+            }],
+            truncated: false,
+        };
+        let pages = match fetch_comic_images(
+            mock.clone(),
+            1024,
+            &source(),
+            "https://a.test/book",
+            &chapter(),
+            &mut imgs,
+        )
+        .await
+        {
+            Ok(pages) => pages,
+            Err(e) => panic!("mock image pages: {e}"),
+        };
+        assert_eq!(pages.len(), 1);
+        assert_eq!(pages[0].data, vec![1, 2, 3]);
+        assert_eq!(pages[0].mime, "image/png");
+        assert_eq!(imgs.images[0].bytes, Some(3));
+        assert_eq!(mock.fetched.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn fetch_comic_images_propagates_fetcher_error() {
+        let mock = Arc::new(MockImageFetcher {
+            error: Some("boom".into()),
+            ..Default::default()
+        });
+        let mut imgs = ChapterImages {
+            images: vec![BookImage {
+                url: "https://img.test/1.png".into(),
+                ..Default::default()
+            }],
+            truncated: false,
+        };
+        let err = match fetch_comic_images(
+            mock.clone(),
+            1024,
+            &source(),
+            "https://a.test/book",
+            &chapter(),
+            &mut imgs,
+        )
+        .await
+        {
+            Ok(_) => panic!("fetch_comic_images should fail"),
+            Err(e) => e,
+        };
+        assert!(err.to_string().contains("图片下载失败"), "{err}");
+        assert_eq!(mock.fetched.lock().unwrap().len(), 1);
+    }
 }
