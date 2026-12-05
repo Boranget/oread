@@ -5,7 +5,7 @@
   import ReaderProbe from './ReaderProbe.svelte';
 
   // 阅读器外壳：负责 DOM 结构与主题 CSS 变量，不含任何阅读状态机。
-  // scrollEl / probe 实例靠双向绑定与回调上传，避免把 DOM 细节漏回 Reader。
+  // scrollEl / probe 实例都通过 Svelte 双向绑定交给父组件，避免把 DOM 细节漏回 Reader。
   export let theme = 'light';
   export let session = {};
   export let view = {};
@@ -15,22 +15,21 @@
   export let pendingProbeProps = {};
   export let showPendingProbe = false;
   export let scrollEl = null;
+  export let probeEl = null;
+  export let pendingProbeEl = null;
   export let onChromePointer = () => {};
   export let onChromeWheel = () => {};
-  export let onProbeMount = () => {};
-  export let onPendingProbeMount = () => {};
 
   const dispatch = createEventDispatcher();
 
-  let probeEl = null;
-  let pendingProbeEl = null;
-
-  // 测量层实例由本组件持有，父组件通过回调拿到同一个实例。
-  // 契约：这两行响应式语句在本组件内唯一负责把 probe 实例上传给 Reader，
-  // 语义是「probeEl / pendingProbeEl 变了就通知一次」（含首次 null → 实例）。
-  // 不要在父组件或 Reader.svelte 里另外写 onProbeMount 调用，否则会重复 setProbe。
-  $: onProbeMount(probeEl);
-  $: onPendingProbeMount(pendingProbeEl);
+  // 测量层实例由本组件通过 bind:this 持有，父组件用 bind:probeEl /
+  // bind:pendingProbeEl 拿到同一个实例。
+  //
+  // 注意：不要改回「响应式语句 + 回调」上报（例如 `$: onProbeMount(probeEl)`）。
+  // 父组件传入的内联箭头每次渲染都是新引用，而 Svelte 4 的 safe_not_equal 对
+  // 对象/函数恒为 true，会形成「通知 → 父组件 setProbe → 父组件重渲染 → 新回调
+  // → 再通知」的跨组件无限更新循环（分页模式下 probe 挂载后必现）。
+  // bind: 通道在 $set 期间由 skip_bound 保护，不会把父→子的更新回声给父组件。
 </script>
 
 <div

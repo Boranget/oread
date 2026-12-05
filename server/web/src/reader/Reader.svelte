@@ -130,8 +130,8 @@
     getPageCount: () => pageCount, getPagesPerView: () => pagesPerView,
     getPageBlocks: () => pageBlocks, getPageW: () => pageW,
     getTurn: () => turn, setTurn: (v) => (turn = v),
-    getProbe: () => probe, setProbe: (v) => (probe = v),
-    getPendingProbe: () => pendingProbe, setPendingProbe: (v) => (pendingProbe = v),
+    getProbe: () => probe,
+    getPendingProbe: () => pendingProbe,
     getPendingData: () => pendingData, setPendingData: (v) => (pendingData = v),
     getPendingPos: () => pendingPos, setPendingPos: (v) => (pendingPos = v),
     getParas: () => paras, getScrollEl: () => scrollEl,
@@ -259,10 +259,10 @@
   pendingProbeProps={p.pendingProbeProps}
   showPendingProbe={p.showPendingProbe}
   bind:scrollEl
+  bind:probeEl={probe}
+  bind:pendingProbeEl={pendingProbe}
   onChromePointer={commands.onChromePointer}
   onChromeWheel={commands.noteChromeActivity}
-  onProbeMount={(v) => (probe = v)}
-  onPendingProbeMount={(v) => (pendingProbe = v)}
   on:turnend={turns.onTurnEnd}
 >
   <ReaderPanels
