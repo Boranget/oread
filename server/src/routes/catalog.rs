@@ -21,6 +21,7 @@ use crate::error::{AppError, AppResult};
 use crate::library::{self, LibraryBook};
 use crate::library_store::index::{self, IndexRow};
 use crate::library_store::{comic as store_comic, meta, Store};
+use crate::library_query::LibraryRepo;
 use crate::routes::bookshelf::progress_percent;
 use crate::state::AppState;
 
@@ -221,20 +222,23 @@ fn row_json(row: &CatalogRow, user: &UserState, tags: &[String]) -> serde_json::
     })
 }
 
-async fn tags_for(pool: &SqlitePool, urls: &[String]) -> AppResult<HashMap<String, Vec<String>>> {
-    Ok(crate::library_query::load_tags_by_urls(pool, urls).await?)
+async fn tags_for(
+    repo: &dyn LibraryRepo,
+    urls: &[String],
+) -> AppResult<HashMap<String, Vec<String>>> {
+    Ok(repo.tags_by_urls(urls).await?)
 }
 
 /// 批量取馆藏状态（来源、占用、时间）；书目字段来自索引。
 async fn load_status_by_urls(
-    pool: &SqlitePool,
+    repo: &dyn LibraryRepo,
     urls: &[String],
 ) -> AppResult<HashMap<String, LibraryBook>> {
-    Ok(crate::library_query::load_books_by_urls(pool, urls).await?)
+    Ok(repo.books_by_urls(urls).await?)
 }
 
 /// 当前馆藏的全部行：索引提供书目/排序，`library.db` 提供状态。
-async fn catalog_rows(store: &Store, lib: &SqlitePool) -> AppResult<Vec<CatalogRow>> {
+async fn catalog_rows(store: &Store, repo: &dyn LibraryRepo) -> AppResult<Vec<CatalogRow>> {
     let index = index::shared(store.root())
         .await
         .map_err(|e| AppError::Internal(format!("打开索引失败：{e}")))?;
@@ -243,7 +247,7 @@ async fn catalog_rows(store: &Store, lib: &SqlitePool) -> AppResult<Vec<CatalogR
         .await
         .map_err(|e| AppError::Internal(format!("读取索引失败：{e}")))?;
     let urls = rows.iter().map(|r| r.book_url.clone()).collect::<Vec<_>>();
-    let dbs = load_status_by_urls(lib, &urls).await?;
+    let dbs = load_status_by_urls(repo, &urls).await?;
     Ok(rows
         .iter()
         .map(|r| CatalogRow::from_index(r, dbs.get(&r.book_url)))
@@ -253,14 +257,14 @@ async fn catalog_rows(store: &Store, lib: &SqlitePool) -> AppResult<Vec<CatalogR
 /// 按 `book_url` 批量取行，保持入参顺序。
 async fn load_rows_by_urls(
     store: &Store,
-    lib: &SqlitePool,
+    repo: &dyn LibraryRepo,
     urls: &[String],
 ) -> AppResult<HashMap<String, CatalogRow>> {
     let mut out = HashMap::new();
     if urls.is_empty() {
         return Ok(out);
     }
-    let dbs = load_status_by_urls(lib, urls).await?;
+    let dbs = load_status_by_urls(repo, urls).await?;
     let Ok(index) = index::shared(store.root()).await else {
         return Ok(out);
     };
@@ -335,7 +339,7 @@ async fn catalog(
     let publisher = non_empty(q.publisher.as_deref());
     let language = non_empty(q.language.as_deref());
 
-    let mut rows = catalog_rows(&s.store(), &s.library).await?;
+    let mut rows = catalog_rows(&s.store(), &*s.library_repo).await?;
     rows.retain(|row| row.tier == "collection");
     if term.is_some()
         || author.is_some()
@@ -345,7 +349,7 @@ async fn catalog(
         || language.is_some()
     {
         let urls = rows.iter().map(|r| r.book_url.clone()).collect::<Vec<_>>();
-        let tag_map = tags_for(&s.library, &urls).await?;
+        let tag_map = tags_for(&*s.library_repo, &urls).await?;
         let term_lc = term.as_deref().map(str::to_lowercase);
         rows.retain(|row| {
             if let Some(term_lc) = term_lc.as_deref() {
@@ -488,7 +492,7 @@ async fn catalog(
         .iter()
         .map(|r| r.book_url.clone())
         .collect::<Vec<_>>();
-    let tag_map = tags_for(&s.library, &urls).await?;
+    let tag_map = tags_for(&*s.library_repo, &urls).await?;
 
     let items = page_rows
         .iter()
@@ -641,13 +645,13 @@ fn facet_values(counts: HashMap<String, i64>) -> Vec<serde_json::Value> {
 }
 
 async fn facets(State(s): State<AppState>, _u: AuthUser) -> AppResult<Json<serde_json::Value>> {
-    let rows = catalog_rows(&s.store(), &s.library).await?;
+    let rows = catalog_rows(&s.store(), &*s.library_repo).await?;
     let rows: Vec<CatalogRow> = rows
         .into_iter()
         .filter(|r| r.tier == "collection")
         .collect();
     let urls = rows.iter().map(|r| r.book_url.clone()).collect::<Vec<_>>();
-    let tag_map = tags_for(&s.library, &urls).await?;
+    let tag_map = tags_for(&*s.library_repo, &urls).await?;
 
     let mut authors: HashMap<String, i64> = HashMap::new();
     let mut series: HashMap<String, i64> = HashMap::new();
@@ -701,7 +705,7 @@ async fn home(
 ) -> AppResult<Json<serde_json::Value>> {
     let user = load_user_state(&db.0).await?;
 
-    let all_rows = catalog_rows(&s.store(), &s.library).await?;
+    let all_rows = catalog_rows(&s.store(), &*s.library_repo).await?;
     let mut recent_rows: Vec<CatalogRow> = all_rows
         .iter()
         .filter(|r| r.tier == "collection")
@@ -731,7 +735,7 @@ async fn home(
         .map(|(id, _, _, _)| id)
         .take(8)
         .collect();
-    let continue_rows = load_rows_by_urls(&s.store(), &s.library, &continue_ids).await?;
+    let continue_rows = load_rows_by_urls(&s.store(), &*s.library_repo, &continue_ids).await?;
     let continue_items: Vec<serde_json::Value> = continue_ids
         .iter()
         .filter_map(|id| continue_rows.get(id))
@@ -744,7 +748,7 @@ async fn home(
     )
     .fetch_all(&db.0)
     .await?;
-    let want_rows = load_rows_by_urls(&s.store(), &s.library, &want_ids).await?;
+    let want_rows = load_rows_by_urls(&s.store(), &*s.library_repo, &want_ids).await?;
     let want_items: Vec<serde_json::Value> = want_ids
         .iter()
         .filter_map(|id| want_rows.get(id))
@@ -873,5 +877,50 @@ mod tests {
         assert!(!status_matches("finished", "none"));
         assert!(status_matches("reading", "all"));
         assert!(status_matches("finished", "finished"));
+    }
+
+    #[tokio::test]
+    async fn tags_for_reads_through_injected_repo() {
+        use super::tags_for;
+        use crate::library_query::MockLibraryRepo;
+
+        let repo = MockLibraryRepo::new()
+            .with_tag("https://a/x", "科幻")
+            .with_tag("https://a/x", "连载");
+        let urls = vec!["https://a/x".to_string(), "https://a/y".to_string()];
+        let tags = tags_for(&repo, &urls).await.expect("tags_for");
+        assert_eq!(
+            tags.get("https://a/x"),
+            Some(&vec!["科幻".to_string(), "连载".to_string()])
+        );
+        assert!(tags.get("https://a/y").is_none(), "mock 未预置的 URL 不应出现");
+    }
+
+    #[tokio::test]
+    async fn load_status_by_urls_reads_through_injected_repo() {
+        use super::load_status_by_urls;
+        use crate::library_query::MockLibraryRepo;
+
+        let repo = MockLibraryRepo::new().with_book(crate::library::LibraryBook {
+            book_url: "https://a/x".into(),
+            tier: "collection".into(),
+            ..Default::default()
+        });
+        let urls = vec!["https://a/x".to_string(), "https://a/y".to_string()];
+        let got = load_status_by_urls(&repo, &urls).await.expect("status");
+        assert_eq!(got.get("https://a/x").map(|b| b.tier.as_str()), Some("collection"));
+        assert!(got.get("https://a/y").is_none(), "mock 未预置的 URL 不应出现");
+    }
+
+    #[tokio::test]
+    async fn load_status_by_urls_surfaces_repo_error() {
+        use super::load_status_by_urls;
+        use crate::library_query::MockLibraryRepo;
+
+        let repo = MockLibraryRepo::new().failing("library db down");
+        let err = load_status_by_urls(&repo, &["https://a/x".to_string()])
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("library db down"), "{err}");
     }
 }

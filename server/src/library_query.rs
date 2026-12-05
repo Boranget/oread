@@ -55,3 +55,178 @@ pub async fn load_tags_by_urls(
     }
     Ok(out)
 }
+
+// ---------------------------------------------------------------------------
+// 端口：列表 / 目录 / OPDS 只依赖 trait，不直接绑连接池，测试可注入 fixture。
+
+use std::future::Future;
+use std::pin::Pin;
+
+/// 批量查询端口：生产实现 [`DbLibraryRepo`]，测试实现 [`MockLibraryRepo`]。
+pub trait LibraryRepo: Send + Sync {
+    fn books_by_urls<'a>(
+        &'a self,
+        urls: &'a [String],
+    ) -> Pin<Box<dyn Future<Output = anyhow::Result<HashMap<String, LibraryBook>>> + Send + 'a>>;
+
+    fn tags_by_urls<'a>(
+        &'a self,
+        urls: &'a [String],
+    ) -> Pin<Box<dyn Future<Output = anyhow::Result<HashMap<String, Vec<String>>>> + Send + 'a>>;
+}
+
+/// 生产实现：直接查馆藏库连接池。
+#[derive(Clone)]
+pub struct DbLibraryRepo {
+    pub pool: SqlitePool,
+}
+
+impl DbLibraryRepo {
+    pub fn new(pool: SqlitePool) -> Self {
+        Self { pool }
+    }
+}
+
+impl LibraryRepo for DbLibraryRepo {
+    fn books_by_urls<'a>(
+        &'a self,
+        urls: &'a [String],
+    ) -> Pin<Box<dyn Future<Output = anyhow::Result<HashMap<String, LibraryBook>>> + Send + 'a>>
+    {
+        Box::pin(async move { load_books_by_urls(&self.pool, urls).await })
+    }
+
+    fn tags_by_urls<'a>(
+        &'a self,
+        urls: &'a [String],
+    ) -> Pin<Box<dyn Future<Output = anyhow::Result<HashMap<String, Vec<String>>>> + Send + 'a>>
+    {
+        Box::pin(async move { load_tags_by_urls(&self.pool, urls).await })
+    }
+}
+
+/// 测试替身：只返回预置的行（按入参 URL 过滤）；`error` 非空时两个方法都直接失败。
+#[cfg(test)]
+pub struct MockLibraryRepo {
+    pub books: HashMap<String, LibraryBook>,
+    pub tags: HashMap<String, Vec<String>>,
+    pub error: Option<String>,
+}
+
+#[cfg(test)]
+impl Default for MockLibraryRepo {
+    fn default() -> Self {
+        Self {
+            books: HashMap::new(),
+            tags: HashMap::new(),
+            error: None,
+        }
+    }
+}
+
+#[cfg(test)]
+impl MockLibraryRepo {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn with_book(mut self, book: LibraryBook) -> Self {
+        self.books.insert(book.book_url.clone(), book);
+        self
+    }
+
+    pub fn with_tag(mut self, book_url: &str, tag: &str) -> Self {
+        self.tags.entry(book_url.to_string()).or_default().push(tag.to_string());
+        self
+    }
+
+    pub fn failing(mut self, message: &str) -> Self {
+        self.error = Some(message.to_string());
+        self
+    }
+}
+
+#[cfg(test)]
+impl LibraryRepo for MockLibraryRepo {
+    fn books_by_urls<'a>(
+        &'a self,
+        urls: &'a [String],
+    ) -> Pin<Box<dyn Future<Output = anyhow::Result<HashMap<String, LibraryBook>>> + Send + 'a>>
+    {
+        let books = self.books.clone();
+        let error = self.error.clone();
+        Box::pin(async move {
+            if let Some(message) = error {
+                return Err(anyhow::anyhow!(message));
+            }
+            Ok(urls
+                .iter()
+                .filter_map(|url| books.get(url).map(|b| (url.clone(), b.clone())))
+                .collect())
+        })
+    }
+
+    fn tags_by_urls<'a>(
+        &'a self,
+        urls: &'a [String],
+    ) -> Pin<Box<dyn Future<Output = anyhow::Result<HashMap<String, Vec<String>>>> + Send + 'a>>
+    {
+        let tags = self.tags.clone();
+        let error = self.error.clone();
+        Box::pin(async move {
+            if let Some(message) = error {
+                return Err(anyhow::anyhow!(message));
+            }
+            Ok(urls
+                .iter()
+                .filter_map(|url| tags.get(url).map(|t| (url.clone(), t.clone())))
+                .collect())
+        })
+    }
+}
+
+#[cfg(test)]
+mod repo_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn mock_library_repo_returns_seeded_tags_only_for_asked_urls() {
+        let repo = MockLibraryRepo::new()
+            .with_tag("https://a/x", "科幻")
+            .with_tag("https://a/x", "连载");
+        let urls = vec!["https://a/x".to_string(), "https://a/none".to_string()];
+        let tags = repo.tags_by_urls(&urls).await.expect("mock tags");
+        assert_eq!(
+            tags.get("https://a/x").map(|v| v.as_slice()),
+            Some(["科幻".to_string(), "连载".to_string()].as_slice())
+        );
+        assert!(tags.get("https://a/none").is_none());
+    }
+
+    #[tokio::test]
+    async fn mock_library_repo_can_fail_on_demand() {
+        let repo = MockLibraryRepo::new().failing("library db down");
+        let urls = vec!["https://a/x".to_string()];
+        let books_err = match repo.books_by_urls(&urls).await {
+            Ok(_) => panic!("books_by_urls should fail"),
+            Err(e) => e,
+        };
+        assert!(books_err.to_string().contains("library db down"));
+        let tags_err = match repo.tags_by_urls(&urls).await {
+            Ok(_) => panic!("tags_by_urls should fail"),
+            Err(e) => e,
+        };
+        assert!(tags_err.to_string().contains("library db down"));
+    }
+
+    #[tokio::test]
+    async fn db_library_repo_short_circuits_empty_input() {
+        let pool = SqlitePool::connect("sqlite::memory:")
+            .await
+            .expect("in-memory sqlite");
+        let repo = DbLibraryRepo::new(pool);
+        let empty: Vec<String> = Vec::new();
+        assert!(repo.books_by_urls(&empty).await.expect("books").is_empty());
+        assert!(repo.tags_by_urls(&empty).await.expect("tags").is_empty());
+    }
+}

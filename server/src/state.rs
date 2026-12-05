@@ -43,6 +43,8 @@ pub struct AppState {
     pub images: Arc<dyn crate::image_fetch::ImageFetcher>,
     /// 书源读取端口：生产用 `DbSourceRegistry`；测试可注入 mock。
     pub sources: Arc<dyn crate::source_store::SourceRegistry>,
+    /// 批量馆藏查询端口：生产用 `DbLibraryRepo`；测试可注入 mock。
+    pub library_repo: Arc<dyn crate::library_query::LibraryRepo>,
 }
 
 impl AppState {
@@ -61,6 +63,7 @@ pub fn app_state(
     fetcher: Arc<dyn crate::web_book::Fetcher>,
 ) -> AppState {
     let sources = Arc::new(crate::source_store::DbSourceRegistry::new(shared.clone()));
+    let library_repo = Arc::new(crate::library_query::DbLibraryRepo::new(library.clone()));
     AppState {
         shared,
         library,
@@ -69,10 +72,16 @@ pub fn app_state(
         fetcher,
         images: crate::image_fetch::default_image_fetcher(),
         sources,
+        library_repo,
     }
 }
 
 /// 默认书源端口（按连接池直接查库），供构造 `AppState` 的调用点复用。
 pub fn default_sources(shared: &SqlitePool) -> Arc<dyn crate::source_store::SourceRegistry> {
     Arc::new(crate::source_store::DbSourceRegistry::new(shared.clone()))
+}
+
+/// 默认批量查询端口（按馆藏库连接池直接查），供构造 `AppState` 的调用点复用。
+pub fn default_library_repo(library: &SqlitePool) -> Arc<dyn crate::library_query::LibraryRepo> {
+    Arc::new(crate::library_query::DbLibraryRepo::new(library.clone()))
 }

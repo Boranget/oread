@@ -521,10 +521,10 @@ pub(super) async fn sync_meta_to_store(
 
 /// 一次取回当前页所有书目的数据库扩展字段（来源、占用、时间）。
 async fn load_books_by_urls(
-    pool: &sqlx::SqlitePool,
+    repo: &dyn crate::library_query::LibraryRepo,
     urls: &[String],
 ) -> AppResult<HashMap<String, LibraryBook>> {
-    Ok(crate::library_query::load_books_by_urls(pool, urls).await?)
+    Ok(repo.books_by_urls(urls).await?)
 }
 
 /// 馆藏浏览：排序与分页走 `index.db`（书名/作者，稳定且与访问行为无关），
@@ -579,7 +579,7 @@ async fn books(
         rows.truncate(limit as usize);
     }
     let urls = rows.iter().map(|r| r.book_url.clone()).collect::<Vec<_>>();
-    let dbs = load_books_by_urls(&s.library, &urls).await?;
+    let dbs = load_books_by_urls(&*s.library_repo, &urls).await?;
     let items: Vec<ListItem> = rows
         .iter()
         .map(|r| ListItem::from_index(r, dbs.get(&r.book_url), sort))
@@ -1360,6 +1360,30 @@ mod tests {
             .unwrap_err();
         assert!(matches!(err, AppError::BadRequest(_)), "{err:?}");
         assert!(err.to_string().contains("书源不可用"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn load_books_by_urls_reads_through_injected_repo() {
+        let repo = crate::library_query::MockLibraryRepo::new().with_book(
+            crate::library::LibraryBook {
+                book_url: "https://a/x".into(),
+                tier: "collection".into(),
+                ..Default::default()
+            },
+        );
+        let urls = vec!["https://a/x".to_string(), "https://a/y".to_string()];
+        let got = load_books_by_urls(&repo, &urls).await.expect("books");
+        assert_eq!(got.get("https://a/x").map(|b| b.tier.as_str()), Some("collection"));
+        assert!(got.get("https://a/y").is_none(), "mock 未预置的 URL 不应出现");
+    }
+
+    #[tokio::test]
+    async fn load_books_by_urls_surfaces_repo_error() {
+        let repo = crate::library_query::MockLibraryRepo::new().failing("library db down");
+        let err = load_books_by_urls(&repo, &["https://a/x".to_string()])
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("library db down"), "{err}");
     }
 
     #[test]

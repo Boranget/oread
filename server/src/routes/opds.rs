@@ -25,7 +25,7 @@ use axum::{
     Router,
 };
 use serde::Deserialize;
-use sqlx::SqlitePool;
+use crate::library_query::LibraryRepo;
 
 use crate::auth::AuthUser;
 use crate::ebook::format::txt::normalize_author;
@@ -252,10 +252,10 @@ impl OpdsRow {
 }
 
 async fn load_status_map(
-    pool: &SqlitePool,
+    repo: &dyn LibraryRepo,
     urls: &[String],
 ) -> AppResult<HashMap<String, LibraryBook>> {
-    Ok(crate::library_query::load_books_by_urls(pool, urls).await?)
+    Ok(repo.books_by_urls(urls).await?)
 }
 
 fn parse_cursor(raw: Option<&str>) -> AppResult<(i64, String)> {
@@ -296,7 +296,7 @@ async fn books(
         .iter()
         .map(|r| r.book_url.clone())
         .collect::<Vec<_>>();
-    let dbs = load_status_map(&s.library, &urls).await?;
+    let dbs = load_status_map(&*s.library_repo, &urls).await?;
     let mut rows: Vec<OpdsRow> = index_rows
         .iter()
         .filter_map(|r| dbs.get(&r.book_url).map(|db| OpdsRow::from_index(r, db)))
@@ -332,7 +332,7 @@ async fn books(
     };
 
     let urls: Vec<String> = page.iter().map(|b| b.book_url.clone()).collect();
-    let tags = load_tags(&s.library, &urls).await?;
+    let tags = load_tags(&*s.library_repo, &urls).await?;
     let base = request_base(&headers);
     let self_url = books_url(&base, kind, sort, limit, q.cursor.as_deref());
     let next_url = next_cursor
@@ -516,8 +516,8 @@ fn write_entry(x: &mut String, base: &str, b: &OpdsRow, tags: Option<&Vec<String
     x.push_str("</entry>\n");
 }
 
-async fn load_tags(pool: &SqlitePool, urls: &[String]) -> AppResult<HashMap<String, Vec<String>>> {
-    Ok(crate::library_query::load_tags_by_urls(pool, urls).await?)
+async fn load_tags(repo: &dyn LibraryRepo, urls: &[String]) -> AppResult<HashMap<String, Vec<String>>> {
+    Ok(repo.tags_by_urls(urls).await?)
 }
 
 // ---------------------------------------------------------------------------
@@ -779,5 +779,33 @@ mod tests {
             assert!(xml.contains("xmlns=\"http://www.w3.org/2005/Atom\""));
         }
         assert!(nav.contains("rel=\"subsection\""));
+    }
+
+    #[tokio::test]
+    async fn load_status_map_reads_through_injected_repo() {
+        use super::load_status_map;
+        use crate::library_query::MockLibraryRepo;
+
+        let repo = MockLibraryRepo::new().with_book(LibraryBook {
+            book_url: "https://a/x".into(),
+            tier: "collection".into(),
+            ..Default::default()
+        });
+        let urls = vec!["https://a/x".to_string(), "https://a/y".to_string()];
+        let got = load_status_map(&repo, &urls).await.expect("status map");
+        assert_eq!(got.get("https://a/x").map(|b| b.tier.as_str()), Some("collection"));
+        assert!(got.get("https://a/y").is_none(), "mock 未预置的 URL 不应出现");
+    }
+
+    #[tokio::test]
+    async fn load_status_map_surfaces_repo_error() {
+        use super::load_status_map;
+        use crate::library_query::MockLibraryRepo;
+
+        let repo = MockLibraryRepo::new().failing("library db down");
+        let err = load_status_map(&repo, &["https://a/x".to_string()])
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("library db down"), "{err}");
     }
 }

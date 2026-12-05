@@ -305,9 +305,11 @@ mod tests {
     use std::sync::Arc;
 
     fn test_state(sources: Arc<dyn crate::source_store::SourceRegistry>) -> AppState {
+        let library = sqlx::SqlitePool::connect_lazy("sqlite::memory:").unwrap();
         AppState {
             shared: sqlx::SqlitePool::connect_lazy("sqlite::memory:").unwrap(),
-            library: sqlx::SqlitePool::connect_lazy("sqlite::memory:").unwrap(),
+            library_repo: crate::state::default_library_repo(&library),
+            library,
             cfg: crate::config::Config::from_env(),
             user_pools: Default::default(),
             fetcher: Arc::new(crate::web_book::ReqFetcher::new()),
