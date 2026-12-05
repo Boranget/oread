@@ -435,7 +435,7 @@ pub async fn run_bench(
     let batch_seq = next_seq();
     let batch_id = format!("b{}-{}", started_at, batch_seq);
 
-    let all = crate::routes::sources::load_sources(pool).await?;
+    let all = crate::source_store::load_sources(pool).await?;
     let by_url: HashMap<String, BookSource> = all
         .iter()
         .cloned()

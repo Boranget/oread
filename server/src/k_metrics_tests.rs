@@ -119,13 +119,14 @@ fn probe_summary_rejects_non_admin() {
         let pool = sqlx::SqlitePool::connect_lazy("sqlite::memory:").unwrap();
         let state = AppState {
             shared: pool.clone(),
-            library: pool,
+            library: pool.clone(),
             cfg: crate::config::Config::from_env(),
             user_pools: std::sync::Arc::new(std::sync::Mutex::new(
                 crate::state::UserPoolCache::default(),
             )),
             fetcher: std::sync::Arc::new(crate::web_book::ReqFetcher::new()),
             images: crate::image_fetch::default_image_fetcher(),
+            sources: crate::state::default_sources(&pool),
         };
         let user = AuthUser {
             id: 2,

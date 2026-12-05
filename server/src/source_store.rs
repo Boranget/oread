@@ -72,3 +72,106 @@ pub async fn load_source(pool: &SqlitePool, id: &str) -> AppResult<BookSource> {
     src.enabled = enabled;
     Ok(src)
 }
+
+// ============ 书源读取端口 ============
+//
+// 为什么需要端口：`routes/library.rs` 曾反向依赖 `crate::routes::sources::load_source`，
+// 让下层服务依赖路由层，测试也无法注入固定书源。这里用 trait 把“读源”收成端口，
+// 生产实现只转发到上面的自由函数，不复制 SQL。
+
+use std::future::Future;
+use std::pin::Pin;
+
+pub type SourceResult<T> = Pin<Box<dyn Future<Output = AppResult<T>> + Send>>;
+
+/// 书源读取端口：路由与 worker 只依赖这个 trait。
+pub trait SourceRegistry: Send + Sync {
+    fn load(&self, id: &str) -> SourceResult<BookSource>;
+    fn load_all(&self) -> SourceResult<Vec<BookSource>>;
+}
+
+/// 生产实现：按 `book_sources` 表现查。
+#[derive(Clone)]
+pub struct DbSourceRegistry {
+    pub pool: SqlitePool,
+}
+
+impl DbSourceRegistry {
+    pub fn new(pool: SqlitePool) -> Self {
+        Self { pool }
+    }
+}
+
+impl SourceRegistry for DbSourceRegistry {
+    fn load(&self, id: &str) -> SourceResult<BookSource> {
+        let pool = self.pool.clone();
+        let id = id.to_string();
+        Box::pin(async move { load_source(&pool, &id).await })
+    }
+
+    fn load_all(&self) -> SourceResult<Vec<BookSource>> {
+        let pool = self.pool.clone();
+        Box::pin(async move { load_sources(&pool).await })
+    }
+}
+
+/// 测试替身：返回固定书源集合，并记录 `load` 的每次入参。
+#[cfg(test)]
+#[derive(Default)]
+pub struct MockSourceRegistry {
+    pub sources: Vec<BookSource>,
+    pub loads: std::sync::Mutex<Vec<String>>,
+}
+
+#[cfg(test)]
+impl SourceRegistry for MockSourceRegistry {
+    fn load(&self, id: &str) -> SourceResult<BookSource> {
+        self.loads.lock().unwrap().push(id.to_string());
+        let found = self
+            .sources
+            .iter()
+            .find(|s| s.book_source_url == id)
+            .cloned();
+        let id = id.to_string();
+        Box::pin(async move {
+            found.ok_or_else(|| AppError::NotFound(format!("source not found: {id}")))
+        })
+    }
+
+    fn load_all(&self) -> SourceResult<Vec<BookSource>> {
+        let all = self.sources.clone();
+        Box::pin(async move { Ok(all) })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn src(id: &str) -> BookSource {
+        BookSource {
+            book_source_url: id.to_string(),
+            book_source_name: id.to_string(),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn mock_source_registry_returns_seeded_source() {
+        let reg = MockSourceRegistry {
+            sources: vec![src("https://a.test"), src("https://b.test")],
+            ..Default::default()
+        };
+        let got = reg.load("https://b.test").await.unwrap();
+        assert_eq!(got.book_source_name, "https://b.test");
+        assert_eq!(reg.load_all().await.unwrap().len(), 2);
+        assert_eq!(reg.loads.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn mock_source_registry_errors_on_unknown_id() {
+        let reg = MockSourceRegistry::default();
+        let err = reg.load("https://missing.test").await.unwrap_err();
+        assert!(matches!(err, AppError::NotFound(_)), "got {err:?}");
+    }
+}

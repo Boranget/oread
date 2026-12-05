@@ -76,7 +76,7 @@ pub use sources_bench::{
     bench_curated, bench_run, bench_run_status, BenchCorpusIdQ, BenchCorpusInput,
     BenchCorpusUpdateReq, BenchRunReq, BenchToggleReq,
 };
-pub use sources_core::{list, load_source, load_sources, sort_sources, UrlQ};
+pub use sources_core::{list, sort_sources, UrlQ};
 pub use sources_export::{
     delete_one, export_all, get_one, set_enabled, validate, EnabledQ, ExportTierQ, ValidateReq,
 };

@@ -271,11 +271,12 @@ async fn import_test_state() -> AppState {
         .unwrap();
     AppState {
         shared: pool.clone(),
-        library: pool,
+        library: pool.clone(),
         cfg: crate::config::Config::from_env(),
         user_pools: std::sync::Arc::new(std::sync::Mutex::new(Default::default())),
         fetcher: std::sync::Arc::new(crate::web_book::ReqFetcher::new()),
         images: crate::image_fetch::default_image_fetcher(),
+        sources: crate::state::default_sources(&pool),
     }
 }
 
@@ -340,11 +341,12 @@ async fn shared_state() -> AppState {
     .unwrap();
     AppState {
         shared: pool.clone(),
-        library: pool,
+        library: pool.clone(),
         cfg: crate::config::Config::from_env(),
         user_pools: Default::default(),
         fetcher: std::sync::Arc::new(crate::web_book::ReqFetcher::new()),
         images: crate::image_fetch::default_image_fetcher(),
+        sources: crate::state::default_sources(&pool),
     }
 }
 

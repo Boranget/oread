@@ -41,6 +41,8 @@ pub struct AppState {
     pub fetcher: Arc<dyn crate::web_book::Fetcher>,
     /// 图片回源实现：生产用 `ReqImageFetcher`；测试可注入 mock。
     pub images: Arc<dyn crate::image_fetch::ImageFetcher>,
+    /// 书源读取端口：生产用 `DbSourceRegistry`；测试可注入 mock。
+    pub sources: Arc<dyn crate::source_store::SourceRegistry>,
 }
 
 impl AppState {
@@ -58,6 +60,7 @@ pub fn app_state(
     cfg: Config,
     fetcher: Arc<dyn crate::web_book::Fetcher>,
 ) -> AppState {
+    let sources = Arc::new(crate::source_store::DbSourceRegistry::new(shared.clone()));
     AppState {
         shared,
         library,
@@ -65,5 +68,11 @@ pub fn app_state(
         user_pools: Arc::new(Mutex::new(UserPoolCache::default())),
         fetcher,
         images: crate::image_fetch::default_image_fetcher(),
+        sources,
     }
+}
+
+/// 默认书源端口（按连接池直接查库），供构造 `AppState` 的调用点复用。
+pub fn default_sources(shared: &SqlitePool) -> Arc<dyn crate::source_store::SourceRegistry> {
+    Arc::new(crate::source_store::DbSourceRegistry::new(shared.clone()))
 }

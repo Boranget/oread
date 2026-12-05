@@ -213,11 +213,20 @@ async fn wait_for_disk(state: &AppState, job_id: &str) -> bool {
     }
 }
 
+/// 从书源端口读采购单的书源：worker 路径的唯一入口，便于测试注入。
+async fn load_job_source(
+    sources: &dyn crate::source_store::SourceRegistry,
+    id: &str,
+) -> anyhow::Result<crate::entities::BookSource> {
+    sources
+        .load(id)
+        .await
+        .map_err(|e| anyhow::anyhow!("书源不可用：{e}"))
+}
+
 /// 执行一张采购单，返回最终状态（`done` / `partial` / `cancelled`）。
 async fn run_job(state: &AppState, job: &JobRow) -> anyhow::Result<&'static str> {
-    let source = crate::source_store::load_source(&state.shared, &job.source)
-        .await
-        .map_err(|e| anyhow::anyhow!("书源不可用：{e}"))?;
+    let source = load_job_source(state.sources.as_ref(), &job.source).await?;
     // 入馆时可能只带了 source：把来源字段补进馆藏书目，列表与后续读取才有源可用。
     library::adopt_source(&state.library, &job.book_url, &source).await?;
 
@@ -741,5 +750,34 @@ mod tests {
         };
         assert!(err.to_string().contains("图片下载失败"), "{err}");
         assert_eq!(mock.fetched.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn load_job_source_uses_injected_registry() {
+        let registry = crate::source_store::MockSourceRegistry {
+            sources: vec![crate::entities::BookSource {
+                book_source_url: "https://src.test".into(),
+                book_source_name: "注入源".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let source = load_job_source(&registry, "https://src.test")
+            .await
+            .expect("mock source");
+        assert_eq!(source.book_source_name, "注入源");
+        assert_eq!(
+            registry.loads.lock().unwrap().as_slice(),
+            ["https://src.test".to_string()]
+        );
+    }
+
+    #[tokio::test]
+    async fn load_job_source_maps_registry_error() {
+        let registry = crate::source_store::MockSourceRegistry::default();
+        let err = load_job_source(&registry, "https://missing.test")
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("书源不可用"), "{err}");
     }
 }

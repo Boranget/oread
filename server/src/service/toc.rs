@@ -14,7 +14,6 @@ use crate::routes::books::{
     book_name_of, load_any_chapters, load_book_meta, load_cached_chapters, save_book_meta,
     save_chapters, sync_total_chapter_num,
 };
-use crate::routes::sources::load_source;
 use crate::state::AppState;
 use crate::web_book;
 
@@ -110,7 +109,7 @@ pub async fn load_toc(
         }
     }
 
-    let source = load_source(&state.shared, source_url).await?;
+    let source = state.sources.load(source_url).await?;
     let cached = if policy.fresh_cache_only {
         load_cached_chapters(&state.library, book_url, state.cfg.toc_ttl_secs).await?
     } else {
@@ -138,7 +137,7 @@ async fn dir_source(
     policy: &TocPolicy,
 ) -> BookSource {
     let comic = matches!(state.store().open_comic(book_url).await, Ok(Some(_)));
-    match load_source(&state.shared, source_url).await {
+    match state.sources.load(source_url).await {
         Ok(mut source) => {
             if policy.composite_dir_source {
                 source.book_source_type = if comic { 2 } else { 1 };
@@ -298,4 +297,65 @@ async fn apply_output_policy(
         enrich_volumes(&mut chapters);
     }
     chapters
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    fn test_state(sources: Arc<dyn crate::source_store::SourceRegistry>) -> AppState {
+        AppState {
+            shared: sqlx::SqlitePool::connect_lazy("sqlite::memory:").unwrap(),
+            library: sqlx::SqlitePool::connect_lazy("sqlite::memory:").unwrap(),
+            cfg: crate::config::Config::from_env(),
+            user_pools: Default::default(),
+            fetcher: Arc::new(crate::web_book::ReqFetcher::new()),
+            images: crate::image_fetch::default_image_fetcher(),
+            sources,
+        }
+    }
+
+    #[tokio::test]
+    async fn dir_source_uses_injected_registry() {
+        let registry = Arc::new(crate::source_store::MockSourceRegistry {
+            sources: vec![BookSource {
+                book_source_url: "https://toc-src.test".into(),
+                book_source_name: "注入源".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        let state = test_state(registry.clone());
+        let mut policy = TocPolicy::spa(false);
+        policy.composite_dir_source = false;
+        let source = dir_source(
+            &state,
+            "https://toc-src.test",
+            "https://toc-inject.test/book",
+            &policy,
+        )
+        .await;
+        assert_eq!(source.book_source_name, "注入源");
+        assert_eq!(
+            registry.loads.lock().unwrap().as_slice(),
+            ["https://toc-src.test".to_string()]
+        );
+    }
+
+    #[tokio::test]
+    async fn dir_source_falls_back_when_registry_has_no_source() {
+        let state = test_state(Arc::new(crate::source_store::MockSourceRegistry::default()));
+        let mut policy = TocPolicy::spa(false);
+        policy.composite_dir_source = false;
+        let source = dir_source(
+            &state,
+            "https://missing.test",
+            "https://toc-inject.test/book",
+            &policy,
+        )
+        .await;
+        assert_eq!(source.book_source_url, "https://missing.test");
+        assert_eq!(source.book_source_name, "馆藏");
+    }
 }

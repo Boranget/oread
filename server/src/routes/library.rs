@@ -691,9 +691,7 @@ async fn comic_estimate(
         }
     }
 
-    let source = crate::routes::sources::load_source(&s.shared, &source_id)
-        .await
-        .map_err(|e| AppError::BadRequest(format!("书源不可用：{e}")))?;
+    let source = load_estimate_source(s.sources.as_ref(), &source_id).await?;
     if source.book_source_type != 2 {
         return Ok(Json(json!({
             "ok": true,
@@ -1069,12 +1067,12 @@ async fn collect(
     if let Some(cover) = q.cover_url.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         if !source.is_empty() {
             let store = s.store();
-            let shared = s.shared.clone();
+            let sources = s.sources.clone();
             let book_url = book_url.clone();
             let source_url = source.clone();
             let cover = cover.to_string();
             tokio::spawn(async move {
-                match crate::routes::sources::load_source(&shared, &source_url).await {
+                match sources.load(&source_url).await {
                     Ok(src) => {
                         if let Err(e) = crate::library_store::write::ingest_cover(
                             &store,
@@ -1319,9 +1317,50 @@ async fn cancel_job(
     ))
 }
 
+/// 体积预估的书源读取：路由层唯一入口，便于测试注入。
+async fn load_estimate_source(
+    sources: &dyn crate::source_store::SourceRegistry,
+    id: &str,
+) -> AppResult<crate::entities::BookSource> {
+    sources
+        .load(id)
+        .await
+        .map_err(|e| AppError::BadRequest(format!("书源不可用：{e}")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn load_estimate_source_uses_injected_registry() {
+        let registry = crate::source_store::MockSourceRegistry {
+            sources: vec![crate::entities::BookSource {
+                book_source_url: "https://src.test".into(),
+                book_source_name: "预估源".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let source = load_estimate_source(&registry, "https://src.test")
+            .await
+            .expect("mock source");
+        assert_eq!(source.book_source_name, "预估源");
+        assert_eq!(
+            registry.loads.lock().unwrap().as_slice(),
+            ["https://src.test".to_string()]
+        );
+    }
+
+    #[tokio::test]
+    async fn load_estimate_source_maps_registry_error_to_bad_request() {
+        let registry = crate::source_store::MockSourceRegistry::default();
+        let err = load_estimate_source(&registry, "https://missing.test")
+            .await
+            .unwrap_err();
+        assert!(matches!(err, AppError::BadRequest(_)), "{err:?}");
+        assert!(err.to_string().contains("书源不可用"), "{err}");
+    }
 
     #[test]
     fn estimate_sampling_is_even_and_bounded() {

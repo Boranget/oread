@@ -100,11 +100,7 @@ pub async fn load_chapter(
                     let source = match req.source {
                         Some(source) => source,
                         None => {
-                            loaded = crate::routes::sources::load_source(
-                                &state.shared,
-                                req.source_url,
-                            )
-                            .await?;
+                            loaded = state.sources.load(req.source_url).await?;
                             &loaded
                         }
                     };
