@@ -152,7 +152,8 @@ fn abs_image_url(raw: &str, base: &str) -> Option<String> {
 
 /// 下载正文插图原图到 `OEBPS/images/`，按内容哈希去重，并改写块里的地址。
 ///
-/// 只收 JPEG / WebP；失败、超限或格式不支持的图保留远程地址，不阻塞正文落盘。
+/// 收常见位图（JPEG / PNG / WebP / GIF）；失败、超限或格式不支持的图保留远程地址，
+/// 不阻塞正文落盘。PNG 必须收：不少书源插图就是 PNG，漏掉后入馆只读本地会加载失败。
 async fn ingest_images(
     source: &BookSource,
     dir: &Path,
@@ -202,9 +203,11 @@ async fn ingest_images(
                     };
                     let (ext, mime) = match image::guess_format(&img.data) {
                         Ok(image::ImageFormat::Jpeg) => ("jpg", "image/jpeg"),
+                        Ok(image::ImageFormat::Png) => ("png", "image/png"),
                         Ok(image::ImageFormat::WebP) => ("webp", "image/webp"),
+                        Ok(image::ImageFormat::Gif) => ("gif", "image/gif"),
                         _ => {
-                            tracing::warn!(%url, "skip inline image: only JPEG/WebP accepted");
+                            tracing::warn!(%url, "skip inline image: unsupported format");
                             return None;
                         }
                     };
