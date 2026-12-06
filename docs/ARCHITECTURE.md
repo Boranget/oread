@@ -136,9 +136,9 @@ Bearer 访问 `/opds*`，便于调试。
 
 > **目录即书（已完成切换）**：每本书一个解压目录 + 可重建索引，见 §4.1。
 > `library_content` / `library_images` 已在迁移 `0004_drop_legacy_cache.sql` 中删除；
+> `library_chapters` 已在迁移 `0008_drop_legacy_toc.sql` 中删除。
 > 正文、目录与漫画图片的唯一副本都在书目录里，读写路径不再回退旧表。
 > 旧设备上的正文/图片缓存直接丢弃，不迁移；书重新打开时会按目录重新抓取。
-> `library_chapters` 暂时保留，只作为 TOC 缓存与 `chapter_url → book_url` 反查，后续再移除。
 
 ### 4.1 目标存储：目录即书
 
@@ -268,7 +268,7 @@ Bearer 访问 `/opds*`，便于调试。
 ### 4.2 数据库分工（现状）
 
 - **`shared.db`**：账户、书源、导入账本、体检语料。全局一份。
-- **`library.db`**：馆藏目录层，全局一份。`library_books`（`book_url`、`tier`、来源 `origin`/`origin_name`、`book_source_type`、查重指纹、用量与访问时间等运行状态）、`library_chapters`（TOC 缓存与 `chapter_url → book_url` 反查，后续移除）、`library_identifiers` / `library_tags`（从书目录刷新的派生缓存，供搜索/筛选）、`library_jobs`/`library_job_items`（采购单）。书目元数据与正文、漫画图片都不在库里，只存书目录。
+- **`library.db`**：馆藏目录层，全局一份。`library_books`（`book_url`、`tier`、来源 `origin`/`origin_name`、`book_source_type`、查重指纹、`checked_at` 目录刷新时间、用量与访问时间等运行状态）、`library_identifiers` / `library_tags`（从书目录刷新的派生缓存，供搜索/筛选）、`library_jobs`/`library_job_items`（采购单）。书目元数据、目录、正文与漫画图片都不在库里，只存书目录。
   - `tier=collection`：馆藏，永久保存，不自动淘汰；只有管理员能移出或删除。
   - `tier=temp`：临时缓存，按 `last_accessed_at` 做 TTL 回收（默认 30 天），每小时后台清理。
   - **不设容量上限**，只做占用监控；`/api/healthz` 与 `/api/library/stats` 暴露分层占用。

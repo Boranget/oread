@@ -274,10 +274,6 @@ pub struct Config {
     /// 单段 JS 规则的时间预算（毫秒，用于超时提示/统计）。
     /// 默认 [`DEFAULT_JS_TIMEOUT_MS`]，可用 `BORANLIB_JS_TIMEOUT_MS` 覆盖。
     pub js_timeout_ms: u64,
-    /// 目录缓存 TTL（秒）
-    pub toc_ttl_secs: i64,
-    /// 正文缓存 TTL（秒）
-    pub content_ttl_secs: i64,
     /// 同时打开的用户库连接池上限（LRU 关闭）
     pub db_max_open_users: usize,
     /// 是否允许把已有库一次性 `VACUUM` 转成增量回收模式（默认关闭，避免启动期长事务）
@@ -404,8 +400,6 @@ impl Config {
             kindle_vh: env_u64("KINDLE_VH", 1268).clamp(480, 2400) as u32,
             js_enabled: env_bool("JS_ENABLED", true),
             js_timeout_ms: resolve_js_timeout_ms(env_u64_opt("JS_TIMEOUT_MS")),
-            toc_ttl_secs: env_u64("TOC_TTL_SECS", 6 * 3600).clamp(60, 7 * 86400) as i64,
-            content_ttl_secs: env_u64("CONTENT_TTL_SECS", 7 * 86400).clamp(60, 30 * 86400) as i64,
             db_max_open_users: env_u64("DB_MAX_OPEN_USERS", 8).clamp(1, 32) as usize,
             db_vacuum_convert: env_bool("DB_VACUUM_CONVERT", false),
             db_backup_keep: env_u64("DB_BACKUP_KEEP", 5).clamp(1, 50) as usize,

@@ -2,7 +2,6 @@
 
 use super::*;
 
-use crate::routes::books::books_store::load_any_chapters;
 use crate::service::toc::enrich_volumes;
 
 use sqlx::sqlite::SqlitePoolOptions;
@@ -589,9 +588,9 @@ async fn chapters_pool() -> SqlitePool {
     mem_pool().await
 }
 
-// 目录元信息往返：is_volume / is_vip / update_time / word_count 落库并读回；分卷分组正确
+// 目录刷新只回写书目统计，目录内容由书目录承载。
 #[tokio::test]
-async fn chapter_meta_roundtrip_and_volume_grouping() {
+async fn record_toc_refresh_updates_book_stats() {
     let pool = chapters_pool().await;
     let book = "https://x/book";
     let chapters = vec![
@@ -601,17 +600,13 @@ async fn chapter_meta_roundtrip_and_volume_grouping() {
             book_url: Some(book.into()),
             is_volume: true,
             index: 0,
-            update_time: Some("2026-01-01 10:00".into()),
             ..Default::default()
         },
         BookChapter {
             url: "https://x/c1".into(),
             title: Some("第一章".into()),
             book_url: Some(book.into()),
-            is_vip: true,
-            is_pay: true,
             index: 1,
-            update_time: Some("2026-01-02".into()),
             ..Default::default()
         },
         BookChapter {
@@ -622,20 +617,41 @@ async fn chapter_meta_roundtrip_and_volume_grouping() {
             ..Default::default()
         },
     ];
-    save_chapters(&pool, book, &chapters).await.unwrap();
-    let mut loaded = load_cached_chapters(&pool, book, 0).await.unwrap().unwrap();
-    assert_eq!(loaded.len(), 3);
-    assert!(loaded[0].is_volume);
-    assert_eq!(loaded[0].update_time.as_deref(), Some("2026-01-01 10:00"));
-    assert!(loaded[1].is_vip);
-    assert!(loaded[1].is_pay, "is_pay 应随目录落库并读回");
-    assert!(!loaded[2].is_pay);
-    assert_eq!(loaded[2].word_count, 0);
+    record_toc_refresh(&pool, book, &chapters).await.unwrap();
 
-    enrich_volumes(&mut loaded);
-    assert_eq!(loaded[0].volume_title.as_deref(), Some("第一卷 风起"));
-    assert_eq!(loaded[1].volume_title.as_deref(), Some("第一卷 风起"));
-    assert_eq!(loaded[2].volume_title.as_deref(), Some("第一卷 风起"));
+    let (total, checked): (i64, i64) = sqlx::query_as(
+        "SELECT total_chapter_num, checked_at FROM library_books WHERE book_url = ?1",
+    )
+    .bind(book)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(total, 3, "总章节数应回写书目");
+    assert!(checked > 0, "checked_at 应记录目录刷新时间");
+}
+
+// 分卷分组是纯展示逻辑：分卷行用自己的标题，普通章节继承最近的前置分卷。
+#[tokio::test]
+async fn volume_grouping_inherits_previous_volume_title() {
+    let mut chapters = vec![
+        BookChapter {
+            title: Some("第一卷 风起".into()),
+            is_volume: true,
+            ..Default::default()
+        },
+        BookChapter {
+            title: Some("第一章".into()),
+            ..Default::default()
+        },
+        BookChapter {
+            title: Some("第二章".into()),
+            ..Default::default()
+        },
+    ];
+    enrich_volumes(&mut chapters);
+    assert_eq!(chapters[0].volume_title.as_deref(), Some("第一卷 风起"));
+    assert_eq!(chapters[1].volume_title.as_deref(), Some("第一卷 风起"));
+    assert_eq!(chapters[2].volume_title.as_deref(), Some("第一卷 风起"));
 }
 
 // 行表去重：同书多源只合并来源，分数与序号保持首次入库时的值。
@@ -1769,35 +1785,4 @@ fn result_response_exposes_status_and_cancel_counts() {
     assert_eq!(v["pending_sources"], 0, "任务结束后不再提示未排上的源");
     assert_eq!(v["total"], 1);
     assert_eq!(v["finished_at"], 42);
-}
-
-// 目录兜底：过期后 load_any_chapters 仍能拿到。
-#[tokio::test]
-async fn any_chapters_returns_expired_toc() {
-    let pool = mem_pool().await;
-    let book = "https://x/toc";
-    save_chapters(
-        &pool,
-        book,
-        &[BookChapter {
-            url: "https://x/toc1".into(),
-            title: Some("第一章".into()),
-            book_url: Some(book.into()),
-            index: 1,
-            ..Default::default()
-        }],
-    )
-    .await
-    .unwrap();
-    sqlx::query("UPDATE library_chapters SET updated_at = datetime('now','-30 days')")
-        .execute(&pool)
-        .await
-        .unwrap();
-
-    assert!(load_cached_chapters(&pool, book, 60)
-        .await
-        .unwrap()
-        .is_none());
-    let cached = load_any_chapters(&pool, book).await.unwrap().unwrap();
-    assert_eq!(cached.len(), 1);
 }

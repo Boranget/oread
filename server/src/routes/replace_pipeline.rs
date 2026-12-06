@@ -239,7 +239,7 @@ pub async fn active_rules(db: &SqlitePool) -> Vec<ReplaceRule> {
 }
 
 /// 目录标题净化：规则只加载一次，按 `scope_title` 逐章应用。
-/// 只影响返回给用户的标题，`library_chapters` 缓存保持原文，开关可随时切换。
+/// 只影响返回给用户的标题，书目录里的原始标题保持不变，开关可随时切换。
 /// 与正文一致，只作用于有在线书源的书；本地导入书直接跳过。
 pub async fn purify_titles(db: &SqlitePool, book: &str, origin: &str, titles: &mut [String]) {
     if origin.trim().is_empty() {

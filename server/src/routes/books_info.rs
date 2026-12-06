@@ -137,7 +137,7 @@ pub(super) async fn book_info(
     Ok(Json(book))
 }
 
-/// 目录：优先命中 `library_chapters` 的 TTL 缓存；过期或缺失时抓取并整本替换缓存。
+/// 目录：直接读书目录（OPF / `oread.json`）；缺失时回源并写入书目录。
 /// `use_replace` 与 `/api/book/content` 同名：显式开关覆盖账号设置，缺省沿用
 /// `use_replace_rule`；净化只作用于返回标题，缓存保留原文。
 pub(super) async fn toc(
@@ -326,22 +326,17 @@ pub(super) async fn toc_batch(
                     ..Default::default()
                 };
             }
-            // 保存前记录旧目录，用于计算新增/删除章节（总数变化之外的可核对增量）
-            let before_total: i64 =
-                sqlx::query_scalar("SELECT COUNT(*) FROM library_chapters WHERE book_url = ?1")
-                    .bind(&book_url)
-                    .fetch_optional(&lib)
-                    .await
-                    .unwrap_or(None)
-                    .unwrap_or(0);
-            let old_urls: HashSet<String> =
-                sqlx::query_scalar("SELECT url FROM library_chapters WHERE book_url = ?1")
-                    .bind(&book_url)
-                    .fetch_all(&lib)
-                    .await
-                    .unwrap_or_default()
-                    .into_iter()
-                    .collect();
+            // 保存前记录旧目录，用于计算新增/删除章节。
+            let old_dir = match crate::ebook_source::load_dir_toc(&store, &book_url).await {
+                Ok(Some(chapters)) => chapters,
+                Ok(None) => Vec::new(),
+                Err(err) => {
+                    tracing::warn!(book = %book_url, error = %err, "read dir toc before refresh failed");
+                    Vec::new()
+                }
+            };
+            let before_total = old_dir.len() as i64;
+            let old_urls: HashSet<String> = old_dir.into_iter().map(|c| c.url).collect();
             if let Err(e) =
                 crate::service::toc::save_toc(&lib, &store, &pool, &book_url, &chapters).await
             {

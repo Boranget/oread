@@ -211,8 +211,7 @@ pub(crate) use books_search_source::{
     is_searchable_source, order_by_health, resolve_search_sources, CuratedMissingFallback,
 };
 pub(crate) use books_store::{
-    book_name_of, load_any_chapters, load_book_meta, load_cached_chapters, save_book_meta,
-    save_chapters, sync_total_chapter_num,
+    book_name_of, load_book_meta, record_toc_refresh, save_book_meta, sync_total_chapter_num,
 };
 
 /// 启动时把上次进程遗留的 running 搜索任务标为 interrupted。

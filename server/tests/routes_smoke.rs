@@ -1001,6 +1001,20 @@ async fn toc_and_content_routes_with_injected_fetcher() {
         "正文应包含 fixture 内容: {content}"
     );
 
+    // 书籍地址是必需上下文：只传章节不再服务端反查，直接返回明确错误码。
+    let resp = app
+        .clone()
+        .oneshot(authed_get(
+            "/api/book/content?source=https%3A%2F%2Fmock.example\
+             &chapter_url=https%3A%2F%2Fmock.example%2Fc1&use_replace=0",
+            &token,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "缺少 book_url");
+    let err = body_json(resp).await;
+    assert_eq!(err["error"], "missing_book_url", "{err}");
+
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -1095,6 +1109,269 @@ async fn concurrent_content_requests_share_one_fetch() {
         1,
         "并发同章只应抓取一次"
     );
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// 试读只按需缓存：不排整本任务；读一章才落一章；入馆才排整本任务。
+#[tokio::test]
+async fn preview_caches_only_read_chapters() {
+    let dir = temp_dir("preview-on-demand");
+    let cfg = test_config(&dir);
+    let shared = db::init_shared(&cfg).await.expect("初始化共享库");
+    let library = db::init_library(&cfg).await.expect("初始化馆藏库");
+    let app = routes::build_router_with_fetcher(
+        shared.clone(),
+        library.clone(),
+        cfg,
+        std::sync::Arc::new(MockFetcher {
+            content_calls: Default::default(),
+        }),
+    );
+    let token = register_admin(&app, &shared, "grace").await;
+
+    let source = r#"{
+        "book_source_url":"https://mock.example",
+        "book_source_name":"Mock",
+        "rule_toc":{
+            "chapter_list":"class.c",
+            "chapter_name":"tag.a@text",
+            "chapter_url":"tag.a@href"
+        },
+        "rule_content":{"content":"id.content@html"}
+    }"#;
+    let resp = app
+        .clone()
+        .oneshot(authed_post("/api/sources", source, &token))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK, "导入书源");
+
+    let book_url = "https://mock.example/book/1";
+    let body = serde_json::json!({
+        "book_url": book_url,
+        "source": "https://mock.example",
+        "name": "按需试读书",
+    });
+    let resp = app
+        .clone()
+        .oneshot(authed_post(
+            "/api/library/preview",
+            &body.to_string(),
+            &token,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK, "试读路由");
+    let previewed = body_json(resp).await;
+    assert_eq!(previewed["tier"], "temp", "{previewed}");
+    assert_eq!(previewed["fill"], "on_demand", "{previewed}");
+    assert_eq!(previewed["queued"], false, "{previewed}");
+    assert!(previewed["job_id"].is_null(), "{previewed}");
+
+    let jobs: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM library_jobs WHERE book_url = ?1")
+        .bind(book_url)
+        .fetch_one(&library)
+        .await
+        .unwrap();
+    assert_eq!(jobs, 0, "试读不应排整本下载任务");
+
+    let cached: i64 =
+        sqlx::query_scalar("SELECT cached_chapters FROM library_books WHERE book_url = ?1")
+            .bind(book_url)
+            .fetch_one(&library)
+            .await
+            .unwrap();
+    assert_eq!(cached, 0, "试读本身不缓存正文");
+
+    // 打开目录：目录落进书目录，但不应写入正文。
+    let toc_uri = "/api/book/toc?source=https%3A%2F%2Fmock.example\
+        &book_url=https%3A%2F%2Fmock.example%2Fbook%2F1&use_replace=0";
+    let resp = app
+        .clone()
+        .oneshot(authed_get(toc_uri, &token))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK, "目录路由");
+
+    // 只读第一章：按需抓取并落盘，计数 +1。
+    let content_uri = "/api/book/content?source=https%3A%2F%2Fmock.example\
+        &chapter_url=https%3A%2F%2Fmock.example%2Fc1\
+        &book_url=https%3A%2F%2Fmock.example%2Fbook%2F1&use_replace=0";
+    let resp = app
+        .clone()
+        .oneshot(authed_get(content_uri, &token))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK, "正文路由");
+    let content = body_json(resp).await;
+    let text = blocks_text(&content);
+    assert!(text.contains("正文一"), "正文内容: {content}");
+
+    let cached: i64 =
+        sqlx::query_scalar("SELECT cached_chapters FROM library_books WHERE book_url = ?1")
+            .bind(book_url)
+            .fetch_one(&library)
+            .await
+            .unwrap();
+    assert_eq!(cached, 1, "读一章只缓存这一章");
+
+    let jobs: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM library_jobs WHERE book_url = ?1")
+        .bind(book_url)
+        .fetch_one(&library)
+        .await
+        .unwrap();
+    assert_eq!(jobs, 0, "按需阅读不应产生整本任务");
+
+    // 入馆：切 collection 并排整本任务。
+    let resp = app
+        .clone()
+        .oneshot(authed_post(
+            "/api/library/collect",
+            &serde_json::json!({
+                "book_url": book_url,
+                "source": "https://mock.example",
+                "name": "按需试读书",
+            })
+            .to_string(),
+            &token,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK, "入馆路由");
+    let collected = body_json(resp).await;
+    assert_eq!(collected["tier"], "collection", "{collected}");
+    assert_eq!(collected["fill"], "full", "{collected}");
+    assert_eq!(collected["queued"], true, "{collected}");
+    let jobs: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM library_jobs WHERE book_url = ?1")
+        .bind(book_url)
+        .fetch_one(&library)
+        .await
+        .unwrap();
+    assert_eq!(jobs, 1, "入馆应排一张整本任务");
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// 目录单一权威：详情页与整本缓存都直接使用书目录。
+#[tokio::test]
+async fn dir_toc_is_authoritative() {
+    let dir = temp_dir("dir-toc-authority");
+    let cfg = test_config(&dir);
+    let shared = db::init_shared(&cfg).await.expect("初始化共享库");
+    let library = db::init_library(&cfg).await.expect("初始化馆藏库");
+    let app = routes::build_router_with_fetcher(
+        shared.clone(),
+        library.clone(),
+        cfg,
+        std::sync::Arc::new(MockFetcher {
+            content_calls: Default::default(),
+        }),
+    );
+    let token = register_admin(&app, &shared, "heidi").await;
+
+    let source = r#"{
+        "book_source_url":"https://mock.example",
+        "book_source_name":"Mock",
+        "rule_toc":{
+            "chapter_list":"class.c",
+            "chapter_name":"tag.a@text",
+            "chapter_url":"tag.a@href"
+        },
+        "rule_content":{"content":"id.content@html"}
+    }"#;
+    let resp = app
+        .clone()
+        .oneshot(authed_post("/api/sources", source, &token))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK, "导入书源");
+
+    let book_url = "https://mock.example/book/1";
+    sqlx::query(
+        "INSERT INTO library_books (book_url, origin, tier, last_accessed_at) \
+         VALUES (?1, 'https://mock.example', 'collection', 1)",
+    )
+    .bind(book_url)
+    .execute(&library)
+    .await
+    .unwrap();
+    let store = Store::new(&dir);
+    seed_meta(
+        &store,
+        book_url,
+        boranlib::library_store::meta::Seed {
+            title: Some("目录权威".into()),
+            ..Default::default()
+        },
+    )
+    .await;
+    let chapters = vec![
+        BookChapter {
+            url: "https://mock.example/c1".into(),
+            title: Some("第一章".into()),
+            book_url: Some(book_url.into()),
+            index: 0,
+            ..Default::default()
+        },
+        BookChapter {
+            url: "https://mock.example/c2".into(),
+            title: Some("第二章".into()),
+            book_url: Some(book_url.into()),
+            index: 1,
+            ..Default::default()
+        },
+    ];
+    store_write::sync_toc(&library, &store, book_url, &chapters)
+        .await
+        .unwrap();
+
+    // 空目录不覆盖：书源解析失败（0 章）时不能把已有目录清空。
+    boranlib::service::toc::save_toc(&library, &store, &library, book_url, &[])
+        .await
+        .unwrap();
+    let kept = boranlib::ebook_source::load_dir_toc(&store, book_url)
+        .await
+        .unwrap()
+        .expect("目录仍在");
+    assert_eq!(kept.len(), 2, "空目录不得覆盖已有 TOC");
+
+    // 详情页目录来自书目录。
+    let uri = format!(
+        "/api/library/book?{}",
+        url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("book_url", book_url)
+            .finish()
+    );
+    let resp = app.clone().oneshot(authed_get(&uri, &token)).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let detail = body_json(resp).await;
+    assert_eq!(
+        detail["book"]["toc"].as_array().map(Vec::len),
+        Some(2),
+        "详情页目录应来自书目录: {detail}"
+    );
+
+    // 整本缓存也按书目录枚举章节（limit=1 只抓第一章）。
+    let resp = app
+        .clone()
+        .oneshot(authed_post(
+            "/api/book/cache-all",
+            &serde_json::json!({
+                "book_url": book_url,
+                "source": "https://mock.example",
+                "limit": 1,
+            })
+            .to_string(),
+            &token,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK, "书目录为空不应导致 400");
+    let cached = body_json(resp).await;
+    assert_eq!(cached["total_chapters"], 2, "{cached}");
+    assert_eq!(cached["attempted"], 1, "{cached}");
+    assert_eq!(cached["cached"], 1, "{cached}");
 
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -1427,6 +1704,63 @@ async fn library_browse_and_admin_actions() {
     assert_eq!(stats["temp"]["books"], 1, "{stats}");
     assert!(stats["disk"]["floor_bytes"].as_i64().unwrap_or(0) > 0);
 
+    // 按书占用要从书目录取真实书名，而不是回退成 book_url/哈希。
+    sqlx::query("UPDATE library_books SET content_bytes = ?2 WHERE book_url = ?1")
+        .bind("https://lib.test/a")
+        .bind(4096i64)
+        .execute(&library)
+        .await
+        .unwrap();
+    let resp = app
+        .clone()
+        .oneshot(authed_get("/api/healthz", &user))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let health = body_json(resp).await;
+    assert_eq!(
+        health["cache"]["books"][0]["name"], "测试书 1",
+        "占用榜应显示书名: {health}"
+    );
+    assert_eq!(health["cache"]["books"][0]["bytes"], 4096, "{health}");
+
+    // 书目录取不到书名时，用当前账号 book_meta 里的名字兜底，仍不显示 URL/哈希。
+    sqlx::query(
+        "INSERT INTO library_books (book_url, tier, content_bytes) \
+         VALUES ('https://lib.test/legacy', 'collection', 8192)",
+    )
+    .execute(&library)
+    .await
+    .unwrap();
+    let uid: i64 = sqlx::query_scalar("SELECT id FROM users WHERE username = 'libuser'")
+        .fetch_one(&shared)
+        .await
+        .unwrap();
+    let user_db = db::user_pool(&test_config(&dir), uid).await.unwrap();
+    sqlx::query("INSERT INTO book_meta (book_url, name) VALUES ('https://lib.test/legacy', '旧缓存书')")
+        .execute(&user_db)
+        .await
+        .unwrap();
+    let resp = app
+        .clone()
+        .oneshot(authed_get("/api/healthz", &user))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let health = body_json(resp).await;
+    assert_eq!(
+        health["cache"]["books"][0]["name"], "旧缓存书",
+        "书目录缺书名时应回退账号书库: {health}"
+    );
+    sqlx::query("DELETE FROM library_books WHERE book_url = 'https://lib.test/legacy'")
+        .execute(&library)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM book_meta WHERE book_url = 'https://lib.test/legacy'")
+        .execute(&user_db)
+        .await
+        .unwrap();
+
     let resp = app
         .clone()
         .oneshot(authed_post(
@@ -1487,6 +1821,43 @@ async fn library_browse_and_admin_actions() {
         .collect();
     assert_eq!(urls2, vec!["https://lib.test/c"], "临时书不能漏行");
     assert!(page2["next_cursor"].is_null(), "{page2}");
+
+    // 试读 = 临时入馆：普通账号可用，只留在 temp 层，不要求管理员。
+    let resp = app
+        .clone()
+        .oneshot(authed_post(
+            "/api/library/preview",
+            r#"{"book_url":"https://lib.test/preview","name":"试读测试"}"#,
+            &user,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK, "普通账号可以试读");
+    let previewed = body_json(resp).await;
+    assert_eq!(previewed["tier"], "temp", "{previewed}");
+    assert_eq!(previewed["already_collected"], false, "{previewed}");
+    assert_eq!(previewed["queued"], false, "没有书源不排队: {previewed}");
+    let tier: String = sqlx::query_scalar("SELECT tier FROM library_books WHERE book_url = ?1")
+        .bind("https://lib.test/preview")
+        .fetch_one(&library)
+        .await
+        .unwrap();
+    assert_eq!(tier, "temp", "试读不能把书切到馆藏");
+
+    // 已在馆藏的书再试读：只提示已入馆，不降级。
+    let resp = app
+        .clone()
+        .oneshot(authed_post(
+            "/api/library/preview",
+            r#"{"book_url":"https://lib.test/a"}"#,
+            &user,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let previewed = body_json(resp).await;
+    assert_eq!(previewed["tier"], "collection", "{previewed}");
+    assert_eq!(previewed["already_collected"], true, "{previewed}");
 
     // 管理员入馆：无书源时只标记馆藏，不排队下载。
     let resp = app
@@ -1878,13 +2249,6 @@ async fn comic_cbz_export_info_and_download() {
     sqlx::query(
         "INSERT INTO library_books (book_url, tier, last_accessed_at) \
          VALUES ('https://c.test/text', 'collection', 1)",
-    )
-    .execute(&library)
-    .await
-    .unwrap();
-    sqlx::query(
-        "INSERT INTO library_chapters (book_url, url, title, is_volume, \"index\") \
-         VALUES ('https://c.test/text', 'https://c.test/text/1', '第一章', 0, 0)",
     )
     .execute(&library)
     .await
@@ -2851,20 +3215,6 @@ async fn opds_requires_basic_and_exposes_collection() {
     sqlx::query(
         "INSERT INTO library_books (book_url, tier, last_accessed_at) \
          VALUES ('https://o.test/temp', 'temp', 300)",
-    )
-    .execute(&library)
-    .await
-    .unwrap();
-    sqlx::query(
-        "INSERT INTO library_chapters (book_url, url, title, is_volume, \"index\") \
-         VALUES ('https://o.test/text', 'https://o.test/text/1', '第一章', 0, 0)",
-    )
-    .execute(&library)
-    .await
-    .unwrap();
-    sqlx::query(
-        "INSERT INTO library_chapters (book_url, url, title, is_volume, \"index\") \
-         VALUES ('https://o.test/comic', 'https://o.test/comic/1', '第一话', 0, 0)",
     )
     .execute(&library)
     .await

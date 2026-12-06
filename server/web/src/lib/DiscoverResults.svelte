@@ -42,7 +42,7 @@
   export let skippedSources = [];
   export let retrying = false;
   export let retryNote = '';
-  export let shelfIds = new Set();
+  export let previewingUrl = '';
   export let lastSearchKey = '';
   export let hasKey = false;
   export let loading = false;
@@ -250,8 +250,9 @@
         <div class="author">{r.author || '未知作者'}{#if r.origin_name} · {r.origin_name}{/if}{#if r.retry} <span class="retry-tag">重试命中</span>{/if}</div>
         <div class="author muted clamp1 latest">{r.latest_chapter_title || ''}</div>
         <div class="row card-actions">
-          <button style="flex:1" on:click={() => dispatch('open', r)}>阅读</button>
-          <button class="ghost" disabled={shelfIds.has(r.book_url)} on:click={() => dispatch('addShelf', r)}>{shelfIds.has(r.book_url) ? '已加入' : '加入书架'}</button>
+          <button style="flex:1" disabled={previewingUrl === r.book_url} on:click={() => dispatch('preview', r)}>
+            {previewingUrl === r.book_url ? '试读中…' : '试读'}
+          </button>
           {#if isAdmin}
             <button
               class="ghost collect-btn"

@@ -229,106 +229,14 @@ pub(crate) async fn load_book_meta(
 
 // ---------------- 目录（馆藏） ----------------
 
-/// 目录缓存读取：TTL 内存在任意章节则整体命中（一次 SELECT 避免 N 次查询）。
+/// 目录刷新记录：只回写馆藏书目的 `total_chapter_num` / `checked_at`。
 ///
-/// 馆藏层（`tier=collection`）不按 TTL 过期：书源失效后，已入馆的书仍要能打开目录。
-pub(crate) async fn load_cached_chapters(
-    lib: &SqlitePool,
-    book_url: &str,
-    ttl_secs: i64,
-) -> anyhow::Result<Option<Vec<BookChapter>>> {
-    let fresh: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM library_chapters \
-         WHERE book_url = ?1 \
-           AND (updated_at >= datetime('now', ?2) \
-                OR EXISTS (SELECT 1 FROM library_books b \
-                           WHERE b.book_url = ?1 AND b.tier = 'collection'))",
-    )
-    .bind(book_url)
-    .bind(format!("-{ttl_secs} seconds"))
-    .fetch_one(lib)
-    .await?;
-    if fresh == 0 {
-        return Ok(None);
-    }
-    load_chapters(lib, book_url).await
-}
-
-/// 忽略 TTL 读取已缓存的目录：回源失败时作为兜底，避免书源失效就完全打不开。
-pub(crate) async fn load_any_chapters(
-    lib: &SqlitePool,
-    book_url: &str,
-) -> anyhow::Result<Option<Vec<BookChapter>>> {
-    let exists: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM library_chapters WHERE book_url = ?1")
-            .bind(book_url)
-            .fetch_one(lib)
-            .await?;
-    if exists == 0 {
-        return Ok(None);
-    }
-    load_chapters(lib, book_url).await
-}
-
-async fn load_chapters(
-    lib: &SqlitePool,
-    book_url: &str,
-) -> anyhow::Result<Option<Vec<BookChapter>>> {
-    let rows: Vec<BookChapter> = sqlx::query_as(
-        "SELECT url, title, is_volume, base_url, book_url, \"index\", is_vip, is_pay, \
-         resource_url, tag, start, \"end\", update_time, word_count FROM library_chapters \
-         WHERE book_url = ?1 ORDER BY \"index\"",
-    )
-    .bind(book_url)
-    .fetch_all(lib)
-    .await?;
-    library::touch_book(lib, book_url).await;
-    Ok(Some(rows))
-}
-
-/// 目录整本刷新：先清旧章节再写入，避免目录缩短后残留脏数据。
-///
-/// 同时回写馆藏书目的 `total_chapter_num` / `checked_at`，让列表页不必再聚合目录表。
-pub(crate) async fn save_chapters(
+/// 目录内容本身以书目录（OPF / oread.json）为唯一权威，馆藏库不存章节。
+pub(crate) async fn record_toc_refresh(
     lib: &SqlitePool,
     book_url: &str,
     chapters: &[BookChapter],
 ) -> anyhow::Result<()> {
-    // 整本替换放在一个事务里：抓取/解析中途失败时不会留下半份目录。
-    let mut tx = lib.begin().await?;
-    sqlx::query("DELETE FROM library_chapters WHERE book_url = ?")
-        .bind(book_url)
-        .execute(&mut *tx)
-        .await?;
-    for c in chapters {
-        sqlx::query(
-            "INSERT INTO library_chapters \
-             (book_url, url, title, is_volume, base_url, \"index\", is_vip, is_pay, resource_url, tag, start, \"end\", update_time, word_count, updated_at) \
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14, datetime('now')) \
-             ON CONFLICT(book_url, url) DO UPDATE SET title=excluded.title, \
-              is_volume=excluded.is_volume, base_url=excluded.base_url, \
-              \"index\"=excluded.\"index\", is_vip=excluded.is_vip, is_pay=excluded.is_pay, \
-              resource_url=excluded.resource_url, tag=excluded.tag, start=excluded.start, \
-              \"end\"=excluded.\"end\", update_time=excluded.update_time, \
-              word_count=excluded.word_count, updated_at=datetime('now')",
-        )
-        .bind(book_url)
-        .bind(&c.url)
-        .bind(&c.title)
-        .bind(c.is_volume)
-        .bind(&c.base_url)
-        .bind(c.index)
-        .bind(c.is_vip)
-        .bind(c.is_pay)
-        .bind(&c.resource_url)
-        .bind(&c.tag)
-        .bind(c.start)
-        .bind(c.end)
-        .bind(&c.update_time)
-        .bind(c.word_count)
-        .execute(&mut *tx)
-        .await?;
-    }
     let total = chapters.len() as i64;
     sqlx::query(
         "INSERT INTO library_books (book_url, total_chapter_num, checked_at, last_accessed_at) \
@@ -342,9 +250,8 @@ pub(crate) async fn save_chapters(
     .bind(book_url)
     .bind(total)
     .bind(library::now_ms())
-    .execute(&mut *tx)
+    .execute(lib)
     .await?;
-    tx.commit().await?;
     Ok(())
 }
 

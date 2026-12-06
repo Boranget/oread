@@ -298,7 +298,7 @@ fn chapter_id(is_volume: bool, seq: u32) -> String {
 
 /// 只补空字段：OPF 是权威，DB 只负责把书源刚提供的元数据带进来。
 fn fill_text_meta(meta: &mut OpfMeta, seed: &OpfMeta) {
-    // 目录只建了骨架时 title 还是 URL（`save_chapters` 先插了空书目行），
+    // 目录只建了骨架时 title 还是 URL（`ensure_book` 先插了空书目行），
     // 拿到真实书名后应该补上。
     if meta.title.trim().is_empty() || meta.title == meta.book_url {
         meta.title = seed.title.clone();

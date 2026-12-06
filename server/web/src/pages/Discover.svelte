@@ -122,14 +122,13 @@
   $: groupOptions = [...new Set(sources.map((s) => s.book_source_group).filter(Boolean))];
   $: pickSources = groupFilter === 'all' ? sources : sources.filter((s) => (s.book_source_group || '') === groupFilter);
 
-  // 书架状态（用于“已加入”标记）
-  let shelfIds = new Set();
-
   // 馆藏状态（用于搜索结果“入馆 / 已在馆藏”标记）；入馆只对管理员展示。
   const isAdmin = getRole() === 'admin';
   let collectedIds = new Set();
   let collectingUrl = '';
   let collectedSig = '';
+  // 试读（临时入馆）进行中的书；同一时间只处理一本，避免重复排队。
+  let previewingUrl = '';
 
   // 结果变化时批量查一次馆藏状态，避免每张卡片单发请求。
   $: if (isAdmin && results.length) refreshCollected(results);
@@ -148,6 +147,40 @@
       collectedIds = next;
     } catch {
       /* 馆藏状态查询失败不影响搜索 */
+    }
+  }
+
+  async function preview(r) {
+    if (!r || !r.book_url || previewingUrl) return;
+    const name = r.name || r.book_url;
+    previewingUrl = r.book_url;
+    error = '';
+    notice = '';
+    try {
+      // 试读 = 临时入馆：与入馆同一套准备流程，只是留在 temp 层，按 TTL 回收。
+      // 不排整本下载任务，正文由阅读链路按需缓存（读到哪章缓存哪章）。
+      const res = await api.libraryPreview(r.book_url, r.origin || '', {
+        name: r.name,
+        author: r.author,
+        coverUrl: r.cover_url,
+        intro: r.intro,
+        bookSourceType:
+          r.type === 'image' || r.kind === 'comic' ? 2 : undefined,
+        kind: r.kind || (r.type === 'image' ? 'comic' : undefined),
+      });
+      if (res && res.already_collected) {
+        notice = `《${name}》已在馆藏，直接阅读`;
+      } else if (res && res.queued) {
+        // 兼容旧服务端：新语义下试读不再排整本任务。
+        notice = `《${name}》已临时入馆，后台整本下载已排队`;
+      } else {
+        notice = `《${name}》已加入临时缓存，读到哪章缓存哪章`;
+      }
+      open(r);
+    } catch (e) {
+      error = describeFailure(e, '试读');
+    } finally {
+      previewingUrl = '';
     }
   }
 
@@ -232,12 +265,6 @@
       }
     } catch (e) {
       error = describeFailure(e, '读取书源列表');
-    }
-    try {
-      const list = await api.bookshelf();
-      shelfIds = new Set((list || []).map((b) => b.book_id));
-    } catch {
-      /* 书架读取失败不影响搜索 */
     }
     try {
       const c = await api.curatedSources();
@@ -917,23 +944,6 @@
     });
   }
 
-  async function addShelf(r) {
-    if (shelfIds.has(r.book_url)) return;
-    try {
-      await api.addToShelf({
-        book_id: r.book_url,
-        source_id: r.origin,
-        name: r.name,
-        author: r.author,
-        cover: r.cover_url,
-      });
-      shelfIds = new Set([...shelfIds, r.book_url]);
-      notice = `已加入书架：《${r.name || r.book_url}》`;
-    } catch (e) {
-      error = '加入书架失败：' + e.message;
-    }
-  }
-
   // 按链接打开：后端抓详情页并用书源规则解析，落库后直接进阅读页
   async function doImport() {
     const url = importUrl.trim();
@@ -946,7 +956,6 @@
     notice = '';
     try {
       const r = await api.importByUrl(importSourceId, url);
-      shelfIds = new Set([...shelfIds, r.book_url]);
       notice = r.created ? `已导入《${r.name}》，正在打开…` : `已打开已有书籍《${r.name}》`;
       importUrl = '';
       dispatch('open', {
@@ -1095,7 +1104,7 @@
   skippedSources={skippedSources}
   retrying={retrying}
   retryNote={retryNote}
-  shelfIds={shelfIds}
+  previewingUrl={previewingUrl}
   {isAdmin}
   {collectedIds}
   {collectingUrl}
@@ -1111,7 +1120,7 @@
   on:page={(e) => changePage(e.detail)}
   on:loadMore={() => loadMore()}
   on:open={(e) => open(e.detail)}
-  on:addShelf={(e) => addShelf(e.detail)}
+  on:preview={(e) => preview(e.detail)}
   on:collect={(e) => collect(e.detail)}
 />
 {/if}

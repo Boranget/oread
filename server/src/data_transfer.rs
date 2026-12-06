@@ -543,12 +543,9 @@ pub async fn stage_import(
         let _ = tokio::fs::remove_dir_all(&stage).await;
         return Err(e);
     }
-    if let Err(e) = verify_db(
-        &data.join("library.db"),
-        &["library_books", "library_chapters"],
-    )
-    .await
-    {
+    // 目录以书目录（OPF / oread.json）为权威，`library.db` 只要求书目表；
+    // 旧备份即使带已删除的表也能正常导入（多余表不报错）。
+    if let Err(e) = verify_db(&data.join("library.db"), &["library_books"]).await {
         let _ = tokio::fs::remove_dir_all(&stage).await;
         return Err(e);
     }

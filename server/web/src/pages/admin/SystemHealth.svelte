@@ -88,7 +88,7 @@
         <ul>
           {#each health.cache.books as b (b.book_url)}
             <li>
-              <span class="name">{b.name || b.book_url}</span>
+              <span class="name" title={b.book_url}>{b.name || '未命名书籍'}</span>
               <b>{fmtBytes(b.bytes)}</b>
             </li>
           {/each}

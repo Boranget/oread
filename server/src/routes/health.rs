@@ -3,6 +3,8 @@
 //! 不引入任何额外依赖：Linux 读 `/proc/self/statm`，Windows 走 kernel32 的
 //! `GetProcessMemoryInfo`（std FFI），其他平台返回 `null` 并在字段中标注。
 
+use std::collections::HashMap;
+
 use axum::{extract::State, Json};
 use serde_json::json;
 use sqlx::SqlitePool;
@@ -95,15 +97,41 @@ pub fn disk_write_bytes() -> Option<u64> {
 
 /// 按书占用（前 5 本），用于定位馆藏空间被谁占住。
 /// 直接读 `library_books` 的冗余统计，避免每次健康检查都扫整张正文表。
-async fn cache_usage_by_book(pool: &SqlitePool) -> Vec<(String, String, i64)> {
+/// 书名不在库里（目录即书），由调用方按 `book_url` 从书目录/索引补。
+async fn cache_usage_by_book(pool: &SqlitePool) -> Vec<(String, i64)> {
     sqlx::query_as(
-        "SELECT book_url, '' AS name, (content_bytes + image_bytes) AS total \
+        "SELECT book_url, (content_bytes + image_bytes) AS total \
          FROM library_books WHERE (content_bytes + image_bytes) > 0 \
          ORDER BY total DESC LIMIT 5",
     )
     .fetch_all(pool)
     .await
     .unwrap_or_default()
+}
+
+/// 用户库里记过的书名：书目录没有元数据时兜底（例如旧缓存只留了 OPF 占位标题）。
+async fn user_book_titles(pool: &SqlitePool, urls: &[String]) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    if urls.is_empty() {
+        return out;
+    }
+    let placeholders = vec!["?"; urls.len()].join(",");
+    let sql = format!(
+        "SELECT book_url, name FROM book_meta \
+         WHERE book_url IN ({placeholders}) AND name IS NOT NULL AND trim(name) <> ''"
+    );
+    let mut q = sqlx::query_as::<_, (String, String)>(&sql);
+    for url in urls {
+        q = q.bind(url);
+    }
+    if let Ok(rows) = q.fetch_all(pool).await {
+        for (url, name) in rows {
+            if !crate::library_store::meta::is_placeholder(&name, &url) {
+                out.insert(url, name);
+            }
+        }
+    }
+    out
 }
 
 fn base_metrics(state: &AppState) -> serde_json::Value {
@@ -193,10 +221,20 @@ pub async fn healthz(State(state): State<AppState>) -> Json<serde_json::Value> {
 pub async fn healthz_user(
     State(state): State<AppState>,
     u: AuthUser,
-    _db: UserDb,
+    db: UserDb,
 ) -> AppResult<Json<serde_json::Value>> {
     let stats = crate::library::stats(&state.library, state.cfg.library_temp_ttl_secs).await;
     let books = cache_usage_by_book(&state.library).await;
+    // 书名只存在书目录里（library.db 不存），批量取一次，避免逐本打开目录。
+    let book_urls: Vec<String> = books.iter().map(|(url, _)| url.clone()).collect();
+    let mut titles = crate::library_store::meta::titles(&state.store(), &book_urls).await;
+    // 书目录缺书名时再用当前账号书库里的名字兜底，避免占用榜回退成 URL/哈希。
+    let missing: Vec<String> = book_urls
+        .iter()
+        .filter(|url| !titles.contains_key(*url))
+        .cloned()
+        .collect();
+    titles.extend(user_book_titles(&db.0, &missing).await);
     // 正文 + 持久化漫画图片（进程内 LRU 单独列在 image_cache_bytes）
     let bytes = stats.total_bytes;
     let mut v = base_metrics(&state);
@@ -247,9 +285,9 @@ pub async fn healthz_user(
                 // 前 5 本按占用降序，便于定位空间被谁占住
                 "books": books
                     .iter()
-                    .map(|(url, name, bytes)| json!({
+                    .map(|(url, bytes)| json!({
                         "book_url": url,
-                        "name": name,
+                        "name": titles.get(url).cloned().unwrap_or_default(),
                         "bytes": bytes,
                     }))
                     .collect::<Vec<_>>(),

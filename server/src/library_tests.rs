@@ -176,10 +176,6 @@ async fn delete_book_removes_rows_and_cancels_active_jobs() {
     let p = pool().await;
     insert_book(&p, "b1", TIER_TEMP, None, now_ms()).await;
     insert_cached(&p, "b1", 1, 123, 456).await;
-    sqlx::query("INSERT INTO library_chapters (book_url, url, \"index\") VALUES ('b1', 'c1', 0)")
-        .execute(&p)
-        .await
-        .unwrap();
     let job = enqueue_job(&p, "b1", "src", 1).await.unwrap();
 
     let r = delete_book(&p, "b1").await.unwrap();

@@ -114,10 +114,10 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
 源码依据：
 
 - 目录解析时 `index: chaps.len() as i64`，第一项为 0（[web_book.rs](../server/src/web_book.rs#L223-L230)）。
-- 目录落库写入 `"index"` 列（[books.rs](../server/src/routes/books.rs#L421-L455)）。
+- 目录写入书目录（OPF spine / `oread.json`），顺序即 `"index"`（[books.rs](../server/src/routes/books.rs#L421-L455)）。
 - 进度默认值 0，`set_progress` 用 `chapter_index.max(0)`（[bookshelf.rs](../server/src/routes/bookshelf.rs#L371-L374)）。
 - 单本统计 `read_chapters = chapter_index + 1`，说明 `chapter_index` 是下标（[bookshelf.rs](../server/src/routes/bookshelf.rs#L412)，[stats.rs](../server/src/routes/stats.rs#L98)）。
-- 返回的 `BookChapter` 中唯一的 id 是 `url`（`library_chapters` 联合主键的一部分）；没有数值章节 id。
+- 返回的 `BookChapter` 中唯一的 id 是 `url`（书目录章节的稳定引用）；没有数值章节 id。
 
 前端必须遵守：
 
@@ -1393,7 +1393,7 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
 
 ## 6. 书籍与正文
 
-> 6.1~6.9 的内容层在馆藏库（`library.db`）的 `library_books`、`library_chapters`，以及每本书的解压目录（正文、漫画页、`content.opf` / `oread.json`）；`library_content` / `library_images` 已删除。个人状态（`bookmarks`、`user_settings`、书架、进度、书源登录态）仍在用户库（`users/{uid}.db`）。其中抓取类接口（详情/目录/目录批量/正文/整本缓存）的失败统一映射为 `400 {"error":"internal: ..."}`（`anyhow` → `AppError::BadRequest`，见 [error.rs](../server/src/error.rs#L61-L65)），不是 502/504；唯一例外是 6.7 书内搜索超过 5s 返回 `504`。
+> 6.1~6.9 的内容层以每本书的解压目录为权威（正文、漫画页、目录、`content.opf` / `oread.json`）；馆藏库（`library.db`）只存 `library_books` 状态与采购单；`library_chapters` 已在迁移 `0008` 删除，`library_content` / `library_images` 已删除。个人状态（`bookmarks`、`user_settings`、书架、进度、书源登录态）仍在用户库（`users/{uid}.db`）。其中抓取类接口（详情/目录/目录批量/正文/整本缓存）的失败统一映射为 `400 {"error":"internal: ..."}`（`anyhow` → `AppError::BadRequest`，见 [error.rs](../server/src/error.rs#L61-L65)），不是 502/504；唯一例外是 6.7 书内搜索超过 5s 返回 `504`。
 
 ### 6.1 `GET /api/book/info`
 
@@ -1557,11 +1557,10 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
 
 - 错误：缺参 → 400 纯文本；`404 source not found`（仅缓存未命中时才会加载书源）；`400 internal: ...`（目录抓取/解析失败）；`401`。
 - 行为：
-  - **缓存优先**：只要该 `book_url` 在 `library_chapters` 中有任意一行 `updated_at >= now - TOC_TTL_SECS`，**或该书 `tier=collection`（馆藏目录不按 TTL 过期）**，就直接返回全部缓存行，**不再访问网络，也忽略 `source` 参数**（[books_info.rs](../server/src/routes/books_info.rs)）。
-  - TTL 来自 `BORANLIB_TOC_TTL_SECS`（兼容旧前缀 `LEGADO_TOC_TTL_SECS`），默认 21600 秒（6 小时），启动时钳制到 60..604800（[config.rs](../server/crates/rule-core/src/config.rs#L40-L62)）。
-  - 未命中：读取 `library_books.toc_url`（若有）作为目录页，解析 `ruleToc`；支持 `nextTocUrl`，最多 10 页。
-  - **回源失败兜底**：抓取失败但库中仍有旧目录时，直接返回旧目录并记 warning；完全无缓存才把原错误返回前端。
-  - 落库策略：在单事务内先 `DELETE FROM library_chapters WHERE book_url=?` 再逐条插入（整本替换），失败不会留下半份目录。若解析结果为 0 章，会保存 0 行，下次仍会重新抓取。
+  - **书目录优先（唯一权威）**：只要该书目录（`content.opf` spine / `oread.json`）里已有章节，就直接返回，**不访问网络，也忽略 `source` 参数**。目录的刷新时间记录在 `library_books.checked_at`。
+  - 书目录没有 TOC 时：读取 `library_books.toc_url`（若有）作为目录页，解析 `ruleToc`；支持 `nextTocUrl`，最多 10 页。
+  - **回源失败**：直接返回错误，不再回退旧目录。
+  - 落库策略：目录写入书目录（OPF / `oread.json`），并更新 `library_books.total_chapter_num` / `checked_at`。若解析结果为 0 章，不会覆盖已有目录，下次仍会重新抓取。
   - **缓存按 `book_url` 而非 `source` 或 `origin`**：不同书源下的同名 URL 会共用同一份目录缓存。
   - `chapter_index` 使用返回数组下标（`index`），见 2.2。
   - **新字段来源**：`is_volume` / `is_vip` / `update_time` 由 `ruleToc.isVolume` / `isVip` / `updateTime` 解析；`update_time` 原样保存，**不保证是标准时间格式**，前端不要直接当时间戳解析。
@@ -1625,10 +1624,10 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
   - **并发 3**（`TOC_BATCH_CONCURRENCY = 3`）、单次最多 **100** 本（`TOC_BATCH_MAX = 100`）。
   - 输入逐项 `trim`；空串**静默忽略**；重复项不重复抓取，第二个及以后记 `status="skipped"`、`error="重复的 book_url"`。
   - 每本的源：请求 `source` 非空时统一用它；否则读 `library_books.origin`。两者都没有 → `skipped`（`缺少书源，且 library_books 未记录 origin`）；源不存在 → `skipped`（`书源不存在：...`）。
-  - 抓取目录失败 → `failed`（`抓取目录失败：...`）；目录为空 → `failed`（`目录为空`）；写库失败 → `failed`（`写入目录失败：...`）。
-  - 成功 → **整本替换** `library_chapters`（先删后插）、更新 `library_books.total_chapter_num`，状态 `updated`。
+  - 抓取目录失败 → `failed`（`抓取目录失败：...`）；目录为空 → `failed`（`目录为空`）；写书目录失败 → `failed`（`写入目录失败：...`）。
+  - 成功 → **整本写入书目录**（OPF / `oread.json`）、更新 `library_books.total_chapter_num` / `checked_at`，状态 `updated`。
   - **`results` 顺序不保证与输入一致**：重复项的 `skipped` 先写入结果，其余由 `buffer_unordered` 并发完成顺序决定。前端应按 `book_url` 对齐，不要按数组下标。
-  - 与 6.2 不同，本接口**不读 TOC TTL**，总是重新抓取并覆盖缓存。
+  - 与 6.2 不同，本接口总是重新抓取并覆盖书目录。
 
 ### 6.4 `GET /api/book/content`
 
@@ -1639,8 +1638,8 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
 |---|---|---|---|
 | `source` | string | 是 | 书源 ID（仅缓存未命中时使用） |
 | `chapter_url` | string | 是 | 章节 URL；也是缓存键。**不要传 6.2 的分卷行 URL（`volume:<book_url>#<index>`）**，它不是可抓取地址（见 6.2 警告） |
-| `book_url` | string | 否 | 所属书籍 URL；不传时服务端会反查（见下） |
-| `title` | string | 否 | 章节标题兜底；不传时服务端会反查（见下） |
+| `book_url` | string | 是 | 所属书籍 URL；缺失直接返回 `400 missing_book_url`（不再服务端反查） |
+| `title` | string | 否 | 章节标题兜底；目录命中的正文通常自带标题 |
 
 - 成功 `200`：`BookContent`（**snake_case**）：
 
@@ -1648,7 +1647,7 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
 |---|---|---|---|
 | `book_url` | string | 否 | 所属书籍 URL；**必定非空**（回填失败时整个请求返回 400） |
 | `url` | string | 否 | 章节 URL |
-| `title` | string | 是 | 章节标题；优先缓存值，其次请求参数 `title`，再按 `chapter_url` 反查 `library_chapters.title`；都拿不到才为 `null` |
+| `title` | string | 是 | 章节标题；优先目录/抓取结果，其次请求参数 `title`；都拿不到才为 `null` |
 | `blocks` | array | 否 | 语义块：`{type:"heading",level,text}` / `{type:"paragraph",text}` / `{type:"list",items:[{level,ordered,text}]}` / `{type:"code",text}` / `{type:"divider"}` / `{type:"image",src,alt}` / `{type:"table",caption,rows:[{header,cells:[{text,colspan,rowspan,header}]}]}` / `{type:"math",mathml,text}`；**响应不再返回 `content`，`blocks` 是唯一正文来源**。图片 `src` 可能是远程 http(s)，也可能是 `oread-img://<book_id>/OEBPS/images/<hash>` 本地地址，两者都交给 `/api/book/image` 代理。表格只收多行多列、无图片的真表格；独立公式的 `mathml` 是清理后的原始标记，`text` 是给 `/k`、TXT 导出与搜索的回退文本 |
 | `chapter_index` | integer | 否 | 章节下标；新抓取时恒 0（前端用目录数据补全） |
 | `resource_url` | string | 是 | 当前 null |
@@ -1677,8 +1676,8 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
   - 目录命中直接返回，并刷新书目 `last_accessed_at`（临时层 TTL 依据）：按 `book_url` 打开书目录，按 `chapter_url` 找章节文件；命中后不查缓存、不回源。
   - 目录未命中：同用户同章节并发只抓一次（等待者在闸门后重查目录）→ 加载书源（不在缓存中的源 → 404）→ 仅用 `url` 构造 `BookChapter`，再按下面的回填链补齐 `book_url` / `title` → 抓取。
   - **回源失败不再回退旧缓存**：抓取失败直接返回错误；已经落盘的章节不受影响。
-  - **`book_url` 回填链**（依次尝试，任一命中即用）：① 抓取结果自带；② 请求参数 `book_url`；③ `SELECT book_url FROM library_chapters WHERE url = chapter_url`。都为空 → 返回 `400 {"error":"missing_book_url","message":"缺少书籍地址，请从书架重新打开"}`，不再返回空 `book_url`。
-  - **`title` 回填链**：① 抓取结果；② 请求参数 `title`；③ 按 `chapter_url` 反查 `library_chapters.title`；都无则为 `null`。前端无需自行补 `book_url`，`title` 仅用于展示，缺失不影响正文。
+  - **`book_url` 是必填上下文**：请求缺 `book_url`（或为空）直接返回 `400 {"error":"missing_book_url","message":"缺少书籍地址，请从书架重新打开"}`。官方客户端（SPA、`/k`、漫画）都会带。
+  - **`title` 回填链**：① 目录命中的章节标题 / 抓取结果；② 请求参数 `title`；都无则为 `null`。`title` 仅用于展示，缺失不影响正文。
   - 正文抓取支持 `nextContentUrl` 拼接（最多 10 页）；`sourceRegex` → `replaceRegex` 先源清洗后可读性替换。
   - **阅读时默认不再执行用户替换规则**（`use_replace_rule` 缺省关闭）：广告/水印清理改为管理员在「在线书源 → 内容净化」里对已落库的 EPUB 章节显式扫描并写回（见 6.12.10.1）。请求仍可用 `use_replace=true` 显式开启，或账号设置 `use_replace_rule` 为开时沿用；本地导入的 EPUB / CBZ（`origin` 为空）始终跳过，避免误伤归一化后的正文。执行时按 `replace_rules.order,id` 应用：标题受 `scope_title` 控制，正文受 `scope_content` 控制；`scope`/`exclude_scope` 每行一个书名或书源域名，命中任一即生效（[replace_pipeline.rs](../server/src/routes/replace_pipeline.rs)）。
   - 书名取自书目录（`content.opf` / `oread.json`，经 `library_store::meta::read`），读时用当前账号的 `book_meta` 覆盖；回填成功（即响应 `book_url` 非空）时书名作用域规则可正常匹配，回填失败已直接 400，不会带着空书名执行规则。
@@ -1873,7 +1872,7 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
 | `ok` | boolean | 否 | 恒 true |
 | `book_url` / `source` | string | 否 | 回显/解析后的书籍 URL 与书源 ID |
 | `total_chapters` | integer | 否 | 目录中的章节总数（**含分卷行**） |
-| `already_cached` | integer | 否 | `total_chapters - pending.len()`：已缓存正文的章节（旧表或书目录）+ 被跳过的分卷行；**不是** `total_chapters - attempted`（`attempted` 已被 `limit` 截断） |
+| `already_cached` | integer | 否 | `total_chapters - pending.len()`：已缓存正文的章节 + 被跳过的分卷行；**不是** `total_chapters - attempted`（`attempted` 已被 `limit` 截断） |
 | `attempted` | integer | 否 | 本次实际尝试抓取的章节数（≤ `limit`） |
 | `cached` | integer | 否 | 本次成功写入的章节数 |
 | `failed` | integer | 否 | 本次失败数，= `failures.length` |
@@ -1894,7 +1893,7 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
   - `404 source not found`：`source` 不存在；`401`；`500`。
 - 行为：
   - 需要目录已缓存；否则先调 6.2。
-  - 跳过 `is_volume = true` 的分卷行；跳过旧表或书目录里已有正文的章节（文字书要求非占位章，漫画要求页表非空）。
+  - 跳过 `is_volume = true` 的分卷行；跳过书目录里已有正文的章节（文字书要求非占位章，漫画要求页表非空）。
   - **并发 3**；按 `index` 升序取前 `limit` 个待抓章节。
   - 馆藏不设容量上限，不再按预算跳过；写入使用与 6.4 相同的 upsert，并回填 `book_url`/`chapter_index`。
   - 文本正文同时写进书目录（与 6.4 一致）；漫画这里只有图片清单，图片字节仍由 worker 下载。
@@ -1935,7 +1934,7 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
 
 - 错误：JSON 非法 → 400/422 纯文本；`400 {"error":"该书已入馆，请先移出馆藏再清理正文"}`；`401`；`403`（非管理员）；`500`。
 - 行为：
-  - **只清书目录 + 归零 `library_books` 的冗余统计**，不动 `library_chapters`、书目行、书架/进度/统计；对应目录移进 `trash/`，读路径立刻失效、下次重新抓取。
+  - **只清书目录 + 归零 `library_books` 的冗余统计**，不动书目行、书架/进度/统计。对应目录移进 `trash/`，读路径立刻失效、下次重新抓取。
   - 按书清理时若该书仍在馆藏，直接 `400`；非管理员一律 `403`。全局临时缓存属于运维操作，不再对普通账号开放。
   - 删除不存在的书返回 `deleted=0`，仍 `ok:true`。
   - 清理后服务端会尝试回收 SQLite 空闲页，文件大小不保证立即下降。
@@ -2078,7 +2077,7 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
 ```
 
 - 规则：
-  - 章节按 `library_chapters."index"` 排序；标题为空时回落为 `第 N 章`。
+  - 章节按书目录（OPF spine / `oread.json`）顺序；标题为空时回落为 `第 N 章`。
   - **分卷行**（`is_volume=1` 或 `url` 以 `volume:` 开头）只写 `【分卷】<title>` 分隔，**不计入** `total`，也不占章节序号。
   - 正文按 `trim()` 后写入；只有空白的内容按“未缓存”处理。
   - **多本导出不提供 zip**：由调用方对每本书各请求一次本接口，得到多个独立 TXT；服务端没有批量打包接口。
@@ -2413,8 +2412,8 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
 - 错误：`400`（空补丁 / 数值非法 / 超长）；`403`（非管理员写入）；`404`（`GET` 时书不在馆藏）；`401`。
 - 行为：`GET` 只读书目与扩展表，不触发抓取；`POST` 不改变 `tier` / 入馆状态。
 - 目录同步：`POST` 在写 `library.db` 后，若书目录已存在，会把同一批字段写进 `content.opf`
-  （文字书）或 `oread.json` + `ComicInfo.xml`（漫画）；目录尚未建立时只写 DB，等首次
-  TOC 同步建目录时再补。目录写入失败会返回 500（DB 已更新，可重试）。
+  （文字书）或 `oread.json` + `ComicInfo.xml`（漫画）；目录尚未建立时只写 DB，等书目录
+  建立后再补。目录写入失败会返回 500（DB 已更新，可重试）。
 
 ### 6.12.4 `POST /api/library/comic/estimate`（管理员）
 
@@ -2495,13 +2494,31 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
 - 成功 `200`：
 
 ```json
-{ "ok": true, "book_url": "https://example.com/book/123", "newly_collected": true, "job_id": "lj1234-7", "queued": true }
+{ "ok": true, "book_url": "https://example.com/book/123", "tier": "collection", "fill": "full", "newly_collected": true, "job_id": "lj1234-7", "queued": true }
 ```
 
 - 行为：
   - 已有 `queued`/`running` 采购单时**不重复创建**，直接返回已有 `job_id`（幂等）。
   - 没记录书源且未传 `source` 时仍会入馆，但 `queued=false`、`job_id=null`。
   - 带 `source` 入馆会先补齐馆藏书目缺失的 `origin` / `origin_name` / `book_source_type`，再由 `library_worker` 后台下载，不依赖前端保持页面打开。
+
+### 6.12.5.1 `POST /api/library/preview`（登录）
+
+- 鉴权：登录（不要求 admin）
+- 用途：**试读**，即临时入馆。与入馆共用准备流程（补书目骨架、记封面），区别是书留在 `temp` 层，按 TTL 回收，不写入 `collected_at`，**也不排后台整本下载任务**。
+- 正文策略：完全按需。用户读到哪一章，阅读链路才抓取并落盘哪一章；试读本身不预缓存任何正文。
+- 请求体：与 [`POST /api/library/collect`](#6125-post-apilibrarycollect管理员) 相同（`book_url`、可选 `source` 与种子元数据）。
+- 成功 `200`：
+
+```json
+{ "ok": true, "book_url": "https://example.com/book/123", "tier": "temp", "fill": "on_demand", "job_id": null, "queued": false, "already_collected": false }
+```
+
+- 行为：
+  - 书已在馆藏时**不降级**，返回 `tier="collection"`、`already_collected=true`，可提示用户直接阅读。
+  - 已在 `temp` 层的书重复试读幂等：不重复建书目，只刷新访问时间。
+  - 试读不搬书目录，内容留在 `temp/`；入馆时才 `promote` 到 `collection/`。
+  - `queued` / `job_id` 字段保留以兼容旧客户端，但试读恒为 `false` / `null`。
 
 ### 6.12.6 `POST /api/library/release`（管理员）
 
@@ -2871,7 +2888,7 @@ OPF 改名为 `OEBPS/content.opf` 并重写 `container.xml`。只重写 OPF mani
 }
 ```
 
-- `toc` 最多返回 20000 章，按 `library_chapters."index"` 升序。
+- `toc` 最多返回 20000 章，按书目录顺序升序。
 - 错误：缺参 → `400`；书不存在 → `404`；`401`。
 
 #### `GET /api/library/facets`
@@ -3021,7 +3038,7 @@ token 无效/过期/文件已删除 → `401`（鉴权中间件）；token 在�
 - 只接受白名单路径（`users/*.db`、`library/collection|temp/**`），拒绝 `..`、绝对路径、
   符号链接与未知条目；
 - `shared.db` 必须有 `_sqlx_migrations`、`users` 表，`library.db` 必须有
-  `library_books`、`library_chapters` 表；
+  `library_books` 表（旧备份多出的已删除表会在迁移时清理）；
 - 解压总量上限 80 GiB，并按声明大小检查磁盘剩余空间。
 
 通过校验后写 `.restore/pending.json`，返回：
@@ -3858,7 +3875,7 @@ token 无效/过期/文件已删除 → `401`（鉴权中间件）；token 在�
 | `cache.books_total` | integer | 否 | 两层书目合计 |
 | `cache.image_cache_bytes` | integer | 否 | 进程级图片 LRU 占用（所有账号共享） |
 | `cache.total_bytes` | integer | 否 | `bytes + image_cache_bytes` |
-| `cache.books[]` | object[] | 否 | 占用最高的 5 本书：`book_url`、`name`（可能为空串）、`bytes` |
+| `cache.books[]` | object[] | 否 | 占用最高的 5 本书：`book_url`、`name`（书目录里的真实书名，缺失时回退当前账号 `book_meta`，仍取不到为空串，前端显示「未命名书籍」）、`bytes` |
 | `storage` | object | 是 | **仅管理员返回**。磁盘真实路径：`data_dir`、`library_dir`、`index_db`、`shared_db`、`users_dir`、`exports_dir` |
 
 - 错误：`401`；`500`（缓存查询失败被 `unwrap_or(0)` 吞掉，实际不会 500）。
@@ -3896,7 +3913,7 @@ token 无效/过期/文件已删除 → `401`（鉴权中间件）；token 在�
 | `/k/search` | — | `key`、`fs`、`sp`、`scope`（显式 `all`/`expanded`/`enhanced` 走全量，其余 curated）、`include_cooled`、`vw`、`vh`、`vmh` |
 
 - 目录优先：`/k/toc` 的章节列表先读书目录（OPF spine / `oread.json`），`/k/read` 的正文先读章节文件；
-  命中后不再看任何旧表缓存，也不回源。书源失效或不存在时按「馆藏」书源渲染；
+  命中后不再看任何缓存表，也不回源。书源失效或不存在时按「馆藏」书源渲染；
   未命中才回源抓取。管理员在 SPA 里改过的正文/元数据会直接反映到 Kindle。
 - `/k/search` 与 `/api/search`、`/api/search/aggregate` 共用同一份 60s 聚合缓存与书名过滤；缓存未命中时同样写源健康/查询类产出证据，命中缓存不重复计数。`scope=all` 的冷启动仍按整批预算跑满（无 anytime 早停）。
 - `fs`：字号档位 1..4；缺参回落 Cookie `k_fs`，再缺省 2。
@@ -4000,7 +4017,8 @@ token 无效/过期/文件已删除 → `401`（鉴权中间件）；token 在�
 | 59 | GET | `/api/library/stats` | JWT | 否 | — | `{ok,collection,temp,total,disk}` |
 | 60 | GET | `/api/library/books` | JWT | 否 | `tier?,sort?,q?,cursor?,limit?` | `{ok,tier,sort,limit,items[],next_cursor}` |
 | 60.1 | POST | `/api/library/status` | JWT | 否 | `book_urls`（别名 `book_ids`） | `{ok,items:{[book_url]:{tier,collected_at}}}` |
-| 61 | POST | `/api/library/collect` | JWT | **是** | `book_url`（别名 `book_id`）`,source?,name?,author?,cover_url?,intro?` | `{ok,book_url,newly_collected,job_id,queued}` |
+| 61 | POST | `/api/library/collect` | JWT | **是** | `book_url`（别名 `book_id`）`,source?,name?,author?,cover_url?,intro?` | `{ok,book_url,tier,fill,newly_collected,job_id,queued}` |
+| 61.1 | POST | `/api/library/preview` | JWT | 否 | 同 `/api/library/collect` | `{ok,book_url,tier,fill,job_id,queued,already_collected}`（试读/临时入馆，按需缓存） |
 | 62 | POST | `/api/library/release` | JWT | **是** | `book_url`（别名 `book_id`） | `{ok,book_url,released,tier}` |
 | 63 | POST | `/api/library/delete` | JWT | **是** | `book_url`（别名 `book_id`） | `{ok,book_url,deleted_books,deleted_chapters,deleted_contents,bytes_freed}` |
 | 64 | POST | `/api/library/temp/clean` | JWT | **是** | — | `{ok,books,chapters,contents,bytes_freed,ttl_days}` |
@@ -4082,8 +4100,6 @@ token 无效/过期/文件已删除 → `401`（鉴权中间件）；token 在�
 | `BORANLIB_HTTP_MAX_BODY_MB` | `LEGADO_HTTP_MAX_BODY_MB` | `5`（1..32） | 响应体截断上限 |
 | `BORANLIB_JS_ENABLED` | `LEGADO_JS_ENABLED` | `true` | 书源 JS 规则开关 |
 | `BORANLIB_JS_TIMEOUT_MS` | `LEGADO_JS_TIMEOUT_MS` | `3000`（20..5000） | JS 规则时间预算；脚本执行完后按墙钟耗时判定，超过则规则失败（非硬中断）。200ms 会把慢设备上的漫画图片规则（约 1.4s）误判超时 |
-| `BORANLIB_TOC_TTL_SECS` | `LEGADO_TOC_TTL_SECS` | `21600`（60..604800） | 目录缓存 TTL |
-| `BORANLIB_CONTENT_TTL_SECS` | `LEGADO_CONTENT_TTL_SECS` | `604800`（60..2592000） | 正文缓存 TTL |
 | `BORANLIB_DB_MAX_OPEN_USERS` | `LEGADO_DB_MAX_OPEN_USERS` | `8`（1..32） | 同时打开的用户库连接池上限 |
 | `BORANLIB_RUST_LOG` | `LEGADO_RUST_LOG` | `info` | 日志级别 |
 

@@ -41,38 +41,30 @@ pub(super) async fn content(
             "该条为分卷标题，请从目录选择章节".into(),
         ));
     }
-    // 目录即书：书目录里已有这一章就直接读磁盘，不查缓存、不回源。
-    let book_hint = match q
+    // 书籍地址是阅读链路的必需上下文：目录查找、替换规则、只读账号校验都依赖它。
+    // 官方客户端（SPA / `/k` / 漫画）都会带；缺失时给明确错误码，前端可据此重试。
+    let book_url = q
         .book_url
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-    {
-        Some(v) => Some(v.to_string()),
-        None => {
-            crate::service::chapter::book_url_for_chapter(&s.library, &q.chapter_url).await
-        }
-    };
+        .ok_or(AppError::MissingBookUrl)?
+        .to_string();
     // 只读账号只能读管理员分配到书架的书；即使直接拼 chapter_url 也不放行。
     if u.role == "readonly" {
-        let allowed = match book_hint.as_deref() {
-            Some(book_url) => {
-                sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM bookshelf WHERE book_id = ?")
-                    .bind(book_url)
-                    .fetch_one(&db.0)
-                    .await?
-                    > 0
-            }
-            None => false,
-        };
+        let allowed =
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM bookshelf WHERE book_id = ?")
+                .bind(&book_url)
+                .fetch_one(&db.0)
+                .await?
+                > 0;
         if !allowed {
             return Err(AppError::Forbidden);
         }
     }
     let chapter = BookChapter {
         url: q.chapter_url.clone(),
-        // 书籍地址用于按 book_key 预载跨请求变量/cache（老客户端可能不传）
-        book_url: book_hint.clone(),
+        book_url: Some(book_url.clone()),
         ..Default::default()
     };
     let mut c = match crate::service::chapter::load_chapter(
@@ -83,7 +75,7 @@ pub(super) async fn content(
             source_url: &q.source,
             source: None,
             chapter: &chapter,
-            book_url: book_hint.as_deref(),
+            book_url: Some(&book_url),
             chapter_url: &q.chapter_url,
             inflight_key: Some(format!("{}|{}|{}", u.id, q.source, q.chapter_url)),
         },
@@ -101,30 +93,10 @@ pub(super) async fn content(
         c.content_type = "text".into();
     }
     let is_image = c.content_type == "image";
-    // 验收 P2：content 只带 chapter_url 时 book_url/title 为空，导致按书名圈定的替换规则失效、
-    // 响应字段缺失。这里用请求参数兜底，并在净化前补齐 book_url。
-    if c.book_url.trim().is_empty() {
-        if let Some(bu) = q.book_url.as_deref().filter(|s| !s.trim().is_empty()) {
-            c.book_url = bu.to_string();
-        }
-    }
-    // 缓存书可能没存 book_url：用章节 URL 反查 library_chapters（其主键就是书籍 URL）。
-    if c.book_url.trim().is_empty() {
-        if let Some(bu) =
-            crate::service::chapter::book_url_for_chapter(&s.library, &q.chapter_url).await
-        {
-            c.book_url = bu;
-        }
-    }
+    // 响应里的 book_url 一律以请求参数为准，避免缓存缺字段导致替换规则失效。
+    c.book_url = book_url;
     if c.title.is_none() {
         c.title = q.title.clone().filter(|s| !s.trim().is_empty());
-    }
-    if c.title.is_none() {
-        c.title = crate::service::chapter::chapter_title(&s.library, &q.chapter_url).await;
-    }
-    // 仍拿不到书籍地址时给明确错误码，而不是让前端猜。
-    if c.book_url.trim().is_empty() {
-        return Err(AppError::MissingBookUrl);
     }
     // 替换规则开关：请求参数可显式覆盖，缺省沿用账号设置
     let use_replace = resolve_use_replace(q.use_replace.as_deref(), &db.0).await;
@@ -134,9 +106,8 @@ pub(super) async fn content(
     if is_image {
         // 图片章节不做正文净化/图片样式注入，避免把 <img> 列表当富文本改写
         let (images, truncated) = decode_cached_images(c.images_json.as_deref());
-        let (is_pay, is_vip) =
-            crate::service::chapter::chapter_flags(&s.library, &q.chapter_url).await;
-        let placeholder_suspected = !images.is_empty() && (is_pay || is_vip);
+        // 书目录不保存章节级付费标记，无法再判断「疑似付费占位图」。
+        let placeholder_suspected = false;
         let prefetch = images.len().min(3);
         return Ok(Json(json!({
             "book_url": c.book_url,
@@ -454,14 +425,16 @@ pub(super) async fn cache_all(
     if book_url.is_empty() {
         return Err(AppError::BadRequest("book_url 不能为空".into()));
     }
-    let chapters: Vec<BookChapter> = sqlx::query_as(
-        "SELECT url, title, is_volume, base_url, book_url, \"index\", is_vip, is_pay, \
-         resource_url, tag, start, \"end\", update_time, word_count FROM library_chapters \
-         WHERE book_url = ?1 ORDER BY \"index\"",
-    )
-    .bind(&book_url)
-    .fetch_all(&s.library)
-    .await?;
+    // 目录以书目录（OPF / oread.json）为唯一权威。
+    let chapters: Vec<BookChapter> =
+        match crate::ebook_source::load_dir_toc(&s.store(), &book_url).await {
+            Ok(Some(dir_chapters)) => dir_chapters,
+            Ok(None) => Vec::new(),
+            Err(err) => {
+                tracing::warn!(book = %book_url, error = %err, "read dir toc for cache_all failed");
+                Vec::new()
+            }
+        };
     if chapters.is_empty() {
         return Err(AppError::BadRequest(
             "目录未缓存，请先调用 GET /api/book/toc".into(),
@@ -513,12 +486,14 @@ pub(super) async fn cache_all(
     let src = source.clone();
     let bu = book_url.clone();
     let store = s.store();
+    let fetcher = s.fetcher.clone();
 
     let outcomes: Vec<CacheOutcome> = stream::iter(pending.into_iter().map(|ch| {
         let pool = pool.clone();
         let src = src.clone();
         let bu = bu.clone();
         let store = store.clone();
+        let fetcher = fetcher.clone();
         async move {
             let mut chapter = ch.clone();
             if chapter.book_url.as_deref().unwrap_or("").trim().is_empty() {
@@ -527,7 +502,7 @@ pub(super) async fn cache_all(
             let idx = chapter.index;
             let url = chapter.url.clone();
             let title = chapter.title.clone();
-            match web_book::chapter_content(&src, &chapter).await {
+            match web_book::chapter_content_book(fetcher.as_ref(), &src, &chapter, None).await {
                 Ok(mut c) => {
                     if c.book_url.trim().is_empty() {
                         c.book_url = bu.clone();

@@ -444,11 +444,6 @@ pub async fn delete_book(pool: &SqlitePool, book_url: &str) -> anyhow::Result<De
     .fetch_optional(&mut *tx)
     .await?;
     let (cached, content_bytes, image_bytes) = stats.unwrap_or_default();
-    let chapters = sqlx::query("DELETE FROM library_chapters WHERE book_url = ?1")
-        .bind(book_url)
-        .execute(&mut *tx)
-        .await?
-        .rows_affected();
     // 元数据扩展表没有外键，整本删除时显式清理，避免孤儿行长期堆积。
     sqlx::query("DELETE FROM library_identifiers WHERE book_url = ?1")
         .bind(book_url)
@@ -466,7 +461,7 @@ pub async fn delete_book(pool: &SqlitePool, book_url: &str) -> anyhow::Result<De
     tx.commit().await?;
     Ok(DeleteReport {
         books,
-        chapters,
+        chapters: cached.max(0) as u64,
         contents: cached.max(0) as u64,
         images: 0,
         bytes: content_bytes + image_bytes,

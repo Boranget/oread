@@ -473,8 +473,7 @@ export const api = {
         use_replace: useReplace === null || useReplace === undefined ? undefined : useReplace ? '1' : '0',
       })}`
     ),
-  // 正文：正常总带 book_url（书名圈定的替换规则才生效）；后端按 缓存 → 参数 → library_chapters 三级回填，
-  // 拿不到才回 400 {"error":"missing_book_url"}
+  // 正文：正常总带 book_url（书名圈定的替换规则才生效）；缺失时直接 400 {"error":"missing_book_url"}
   // useReplace: true/false 显式覆盖账号的替换规则开关；null/undefined 沿用账号设置
   content: (source, chapterUrl, bookUrl = '', title = '', useReplace = null) =>
     request(
@@ -660,6 +659,18 @@ export const api = {
       book_source_type: seed.bookSourceType,
       kind: seed.kind,
       ...(seed.allowDuplicate ? { allow_duplicate: true } : {}),
+    }),
+  // 试读：临时入馆（tier=temp），不排整本任务，正文按需缓存，按 TTL 回收。
+  libraryPreview: (bookUrl, source = '', seed = {}) =>
+    request('POST', '/library/preview', {
+      book_url: bookUrl,
+      ...(source ? { source } : {}),
+      name: seed.name,
+      author: seed.author,
+      cover_url: seed.coverUrl,
+      intro: seed.intro,
+      book_source_type: seed.bookSourceType,
+      kind: seed.kind,
     }),
   // 入馆前查重：只返回疑似已有的书，不落库、不排队。
   libraryCollectCheck: (bookUrl, seed = {}) =>

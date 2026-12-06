@@ -35,6 +35,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/library/comic/estimate", post(comic_estimate))
         .route("/api/library/status", post(book_statuses))
         .route("/api/library/collect", post(collect))
+        .route("/api/library/preview", post(preview))
         .route("/api/library/collect/check", post(check_collect))
         .route("/api/library/release", post(release))
         .route("/api/library/delete", post(delete))
@@ -836,16 +837,13 @@ async fn estimate_chapters(
     book_url: &str,
     meta: Option<&LibraryBook>,
 ) -> AppResult<Vec<crate::entities::BookChapter>> {
-    let rows: Vec<crate::entities::BookChapter> = sqlx::query_as(
-        "SELECT url, title, is_volume, base_url, book_url, \"index\", is_vip, is_pay, \
-         resource_url, tag, start, \"end\", update_time, word_count FROM library_chapters \
-         WHERE book_url = ?1 ORDER BY \"index\"",
-    )
-    .bind(book_url)
-    .fetch_all(&s.library)
-    .await?;
-    if !rows.is_empty() {
-        return Ok(rows.into_iter().filter(|c| !c.is_volume).collect());
+    // 目录以书目录（OPF / oread.json）为唯一权威。
+    match crate::ebook_source::load_dir_toc(&s.store(), book_url).await {
+        Ok(Some(chapters)) if !chapters.is_empty() => {
+            return Ok(chapters.into_iter().filter(|c| !c.is_volume).collect());
+        }
+        Ok(_) => {}
+        Err(err) => tracing::warn!(book = %book_url, error = %err, "read dir toc for estimate failed"),
     }
     let file = meta::read(&s.store(), book_url).await.ok().flatten();
     let book = Book {
@@ -992,34 +990,16 @@ async fn check_collect(
     Ok(Json(json!({ "ok": true, "duplicates": duplicates })))
 }
 
-/// 入馆：置为永久保存，并排一张后台整本下载任务。仅管理员。
-async fn collect(
-    State(s): State<AppState>,
-    u: AuthUser,
-    Json(q): Json<BookReq>,
-) -> AppResult<Json<serde_json::Value>> {
-    ensure_admin(&u)?;
+/// 试读/入馆共用的准备流程：补书目骨架、记录封面。
+///
+/// 只负责「让这本书可用」：建书目行、seed 元数据、下载封面。
+/// 不抓正文、不排整本任务——正文由阅读链路按需缓存。
+async fn prepare_book(s: &AppState, q: &BookReq) -> AppResult<(String, String)> {
     let book_url = q.book_url.trim().to_string();
     if book_url.is_empty() {
         return Err(AppError::BadRequest("book_url 不能为空".into()));
     }
-    if !q.allow_duplicate {
-        let duplicates =
-            duplicate_hits(&s, &book_url, q.name.as_deref(), q.author.as_deref()).await;
-        if !duplicates.is_empty() {
-            let names = duplicates
-                .iter()
-                .take(3)
-                .filter_map(|hit| hit.name.clone().or_else(|| Some(hit.book_url.clone())))
-                .collect::<Vec<_>>()
-                .join("、");
-            return Err(AppError::Conflict(format!(
-                "疑似已入馆：{names}。如仍要入馆，请在确认后带 allow_duplicate=true 重试"
-            )));
-        }
-    }
-    let created = library::collect(&s.library, &book_url).await?;
-    // 在线搜索直接入馆时，书目行还是空的；先把搜索结果里的元数据落成书目录骨架，
+    // 在线搜索直接试读/入馆时，书目行还是空的；先把搜索结果里的元数据落成书目录骨架，
     // 采购单与列表立刻就有真实书名，而不是网络地址。
     let is_comic = q.book_source_type == Some(2) || q.kind.as_deref() == Some("comic");
     library::seed_book_meta(
@@ -1045,14 +1025,6 @@ async fn collect(
             .execute(&s.library)
             .await;
     }
-    // 目录即书：整目录搬进 collection/。搬不动（Windows 占用等）就留标记，
-    // 后台维护循环重试；DB 已是 collection，读路径不受影响。
-    if let Err(e) = s.store().promote(&book_url).await {
-        tracing::warn!(book = %book_url, error = %e, "promote book dir failed; retry later");
-        if let Err(e2) = s.store().mark_promote_pending(&book_url).await {
-            tracing::warn!(book = %book_url, error = %e2, "write promote marker failed");
-        }
-    }
     let book = library::load_book(&s.library, &book_url).await?;
     let source = q
         .source
@@ -1062,9 +1034,14 @@ async fn collect(
         .map(str::to_string)
         .or_else(|| book.as_ref().and_then(|b| b.origin.clone()))
         .unwrap_or_default();
-    // 入馆即把书源封面下载进书目录（OPF / oread.json），书架随后就能用本地封面。
-    // 后台执行不阻塞入馆；已有封面时 ingest_cover 会跳过，管理员换过的封面不会被覆盖。
-    if let Some(cover) = q.cover_url.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    // 试读/入馆都把书源封面下载进书目录（OPF / oread.json），列表随后就能用本地封面。
+    // 后台执行不阻塞；已有封面时 ingest_cover 会跳过，管理员换过的封面不会被覆盖。
+    if let Some(cover) = q
+        .cover_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         if !source.is_empty() {
             let store = s.store();
             let sources = s.sources.clone();
@@ -1092,18 +1069,104 @@ async fn collect(
             });
         }
     }
-    let job_id = if source.is_empty() {
-        None
-    } else {
-        Some(library::enqueue_job(&s.library, &book_url, &source, u.id).await?)
-    };
+    Ok((book_url, source))
+}
+
+/// 入馆：切到 `collection` 并搬目录。不排任务。
+async fn retain_collection(s: &AppState, book_url: &str) -> AppResult<bool> {
+    let created = library::collect(&s.library, book_url).await?;
+    // 目录即书：整目录搬进 collection/。搬不动（Windows 占用等）就留标记，
+    // 后台维护循环重试；DB 已是 collection，读路径不受影响。
+    if let Err(e) = s.store().promote(book_url).await {
+        tracing::warn!(book = %book_url, error = %e, "promote book dir failed; retry later");
+        if let Err(e2) = s.store().mark_promote_pending(book_url).await {
+            tracing::warn!(book = %book_url, error = %e2, "write promote marker failed");
+        }
+    }
+    Ok(created)
+}
+
+/// 排后台整本补全任务；没有书源时返回 `None`。
+async fn enqueue_fill(
+    s: &AppState,
+    book_url: &str,
+    source: &str,
+    uid: i64,
+) -> AppResult<Option<String>> {
+    if source.trim().is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(
+        library::enqueue_job(&s.library, book_url, source, uid).await?,
+    ))
+}
+
+/// 入馆：置为永久保存，并排一张后台整本下载任务。仅管理员。
+async fn collect(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Json(q): Json<BookReq>,
+) -> AppResult<Json<serde_json::Value>> {
+    ensure_admin(&u)?;
+    let requested = q.book_url.trim().to_string();
+    if requested.is_empty() {
+        return Err(AppError::BadRequest("book_url 不能为空".into()));
+    }
+    if !q.allow_duplicate {
+        let duplicates =
+            duplicate_hits(&s, &requested, q.name.as_deref(), q.author.as_deref()).await;
+        if !duplicates.is_empty() {
+            let names = duplicates
+                .iter()
+                .take(3)
+                .filter_map(|hit| hit.name.clone().or_else(|| Some(hit.book_url.clone())))
+                .collect::<Vec<_>>()
+                .join("、");
+            return Err(AppError::Conflict(format!(
+                "疑似已入馆：{names}。如仍要入馆，请在确认后带 allow_duplicate=true 重试"
+            )));
+        }
+    }
+    let (book_url, source) = prepare_book(&s, &q).await?;
+    let created = retain_collection(&s, &book_url).await?;
+    let job_id = enqueue_fill(&s, &book_url, &source, u.id).await?;
+    let tier = library::load_book(&s.library, &book_url)
+        .await?
+        .map(|b| b.tier)
+        .unwrap_or_else(|| library::TIER_COLLECTION.to_string());
     Ok(Json(json!({
         "ok": true,
         "book_url": book_url,
+        "tier": tier,
+        "fill": "full",
         "newly_collected": created,
         "job_id": job_id,
         // 没记录书源时无法后台下载，前端可提示补 source 后重新入馆
         "queued": job_id.is_some(),
+    })))
+}
+
+/// 试读：临时入馆（tier=temp），只按用户实际阅读的章节缓存。任何登录账号可用。
+async fn preview(
+    State(s): State<AppState>,
+    _u: AuthUser,
+    Json(q): Json<BookReq>,
+) -> AppResult<Json<serde_json::Value>> {
+    let (book_url, _source) = prepare_book(&s, &q).await?;
+    // 试读即访问：刷新 TTL，避免刚试读的书马上被回收。
+    library::touch_book(&s.library, &book_url).await;
+    let tier = library::load_book(&s.library, &book_url)
+        .await?
+        .map(|b| b.tier)
+        .unwrap_or_else(|| library::TIER_TEMP.to_string());
+    Ok(Json(json!({
+        "ok": true,
+        "book_url": book_url,
+        "tier": tier,
+        "fill": "on_demand",
+        "job_id": null,
+        "queued": false,
+        "already_collected": tier == library::TIER_COLLECTION,
     })))
 }
 

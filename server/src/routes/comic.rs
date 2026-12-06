@@ -41,7 +41,7 @@ pub struct ChapterQ {
     /// 书源 id（Legado `bookSourceUrl`）
     pub source: Option<String>,
     pub book_url: Option<String>,
-    /// 章节地址；缺省时按 `index` 从 `library_chapters` 取
+    /// 章节地址；缺省时按 `index` 从书目录取
     pub chapter_url: Option<String>,
     /// 1-based 目录序号（与 `/api/book/toc` 返回数组顺序一致）
     pub index: Option<i64>,
@@ -74,30 +74,29 @@ async fn resolve_source_id(
     ))
 }
 
-const CHAPTER_SQL: &str =
-    "SELECT url, title, is_volume, base_url, book_url, \"index\", is_vip, is_pay, \
-     resource_url, tag, start, \"end\", update_time, word_count FROM library_chapters";
-
-/// 解析目标章节：优先 `chapter_url`；否则按 1-based `index` 取目录行。
+/// 解析目标章节：优先 `chapter_url`；否则按 1-based `index` 从书目录取。
 async fn resolve_chapter(
-    lib: &SqlitePool,
+    store: &crate::library_store::Store,
     book_url: &str,
     chapter_url: Option<&str>,
     index: Option<i64>,
 ) -> AppResult<BookChapter> {
+    let dir_toc = match crate::ebook_source::load_dir_toc(store, book_url).await {
+        Ok(Some(chapters)) => chapters,
+        Ok(None) => Vec::new(),
+        Err(err) => {
+            tracing::warn!(book = %book_url, error = %err, "read dir toc for comic failed");
+            Vec::new()
+        }
+    };
     if let Some(cu) = clean(chapter_url) {
         if cu.starts_with("volume:") {
             return Err(AppError::BadRequest(
                 "该条为分卷标题，请从目录选择章节".into(),
             ));
         }
-        let found: Option<BookChapter> =
-            sqlx::query_as::<_, BookChapter>(&format!("{CHAPTER_SQL} WHERE url = ?1 LIMIT 1"))
-                .bind(cu)
-                .fetch_optional(lib)
-                .await?;
-        if let Some(c) = found {
-            return Ok(c);
+        if let Some(c) = dir_toc.iter().find(|c| c.url == cu) {
+            return Ok(c.clone());
         }
         // 目录可能还没缓存：仍允许直接抓取该章节地址（标题由前端传入/章节页解析）
         return Ok(BookChapter {
@@ -107,30 +106,27 @@ async fn resolve_chapter(
         });
     }
     let idx = index.unwrap_or(1).max(1) - 1;
-    let row: Option<BookChapter> = sqlx::query_as::<_, BookChapter>(&format!(
-        "{CHAPTER_SQL} WHERE book_url = ?1 ORDER BY \"index\" LIMIT 1 OFFSET ?2"
-    ))
-    .bind(book_url)
-    .bind(idx)
-    .fetch_optional(lib)
-    .await?;
-    let c = row.ok_or_else(|| AppError::NotFound("目录尚未缓存或序号越界，请先打开目录".into()))?;
+    let c = dir_toc
+        .get(idx as usize)
+        .ok_or_else(|| AppError::NotFound("目录尚未缓存或序号越界，请先打开目录".into()))?;
     if c.is_volume {
         return Err(AppError::BadRequest(
             "该序号是分卷标题，请从目录选择章节".into(),
         ));
     }
-    Ok(c)
+    Ok(c.clone())
 }
 
 /// 章节目录序号（1-based）与总章节数；用于响应里的「第 n 章 / 共 m 章」。
-async fn chapter_position(lib: &SqlitePool, book_url: &str, chapter: &BookChapter) -> (i64, i64) {
-    let total: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM library_chapters WHERE book_url = ?1")
-            .bind(book_url)
-            .fetch_one(lib)
-            .await
-            .unwrap_or(0);
+async fn chapter_position(
+    store: &crate::library_store::Store,
+    book_url: &str,
+    chapter: &BookChapter,
+) -> (i64, i64) {
+    let total = match crate::ebook_source::load_dir_toc(store, book_url).await {
+        Ok(Some(chapters)) => chapters.len() as i64,
+        _ => 0,
+    };
     let ordinal = if chapter.index >= 0 {
         chapter.index + 1
     } else {
@@ -219,7 +215,13 @@ async fn chapter_images(
             source.book_source_type
         )));
     }
-    let chapter = resolve_chapter(&s.library, &book_url, q.chapter_url.as_deref(), q.index).await?;
+    let chapter = resolve_chapter(
+        &s.store(),
+        &book_url,
+        q.chapter_url.as_deref(),
+        q.index,
+    )
+    .await?;
 
     // 目录没有这一章的页表：按书源规则回源，不写任何缓存表。
     let parsed = web_book::chapter_images(&source, &chapter)
@@ -228,7 +230,7 @@ async fn chapter_images(
     let images = parsed.images;
     let truncated = parsed.truncated;
 
-    let (ordinal, total) = chapter_position(&s.library, &book_url, &chapter).await;
+    let (ordinal, total) = chapter_position(&s.store(), &book_url, &chapter).await;
     let placeholder_suspected = !images.is_empty() && (chapter.is_pay || chapter.is_vip);
     // 每张图附 `slices`：>1 表示该图超长条页、需要按屏切片翻页；0 表示整图一屏。
     // 只按源页面给的 width/height 预判（未知尺寸按 1 屏处理，交给 `/k` 打开时再算）。
