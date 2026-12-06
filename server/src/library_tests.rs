@@ -69,12 +69,23 @@ async fn insert_cached(
 #[tokio::test]
 async fn collect_and_release_are_idempotent() {
     let p = pool().await;
+    insert_book(&p, "b1", TIER_TEMP, None, now_ms()).await;
+    sqlx::query(
+        "UPDATE library_books SET origin = 'https://src.example', origin_name = '示例源' \
+         WHERE book_url = 'b1'",
+    )
+    .execute(&p)
+    .await
+    .unwrap();
+
     assert!(collect(&p, "b1").await.unwrap(), "首次入馆");
     assert!(!collect(&p, "b1").await.unwrap(), "重复入馆是幂等的");
 
     let b = load_book(&p, "b1").await.unwrap().expect("书目存在");
     assert_eq!(b.tier, TIER_COLLECTION);
     assert!(b.collected_at.is_some());
+    assert!(b.origin.is_none(), "入馆即本地：清空临时来源");
+    assert!(b.origin_name.is_none(), "入馆即本地：清空来源名");
 
     assert!(release(&p, "b1").await.unwrap(), "首次移出");
     assert!(!release(&p, "b1").await.unwrap(), "重复移出是幂等的");
@@ -333,8 +344,9 @@ fn empty_metadata_patch_is_detected() {
 }
 
 #[tokio::test]
-async fn adopt_source_fills_only_missing_fields() {
+async fn ensure_book_source_fills_only_missing_fields() {
     let p = pool().await;
+    // 旧馆藏 local_only=0：仍允许在线兜底，来源可以补齐。
     insert_book(&p, "b1", TIER_COLLECTION, Some(now_ms()), now_ms()).await;
     let source = crate::entities::BookSource {
         book_source_url: "https://src.example".into(),
@@ -342,7 +354,7 @@ async fn adopt_source_fills_only_missing_fields() {
         book_source_type: 2,
         ..Default::default()
     };
-    adopt_source(&p, "b1", &source).await.unwrap();
+    ensure_book_source(&p, "b1", &source).await.unwrap();
     let b = load_book(&p, "b1").await.unwrap().unwrap();
     assert_eq!(b.origin.as_deref(), Some("https://src.example"));
     assert_eq!(b.origin_name.as_deref(), Some("示例源"));
@@ -354,7 +366,7 @@ async fn adopt_source_fills_only_missing_fields() {
         book_source_type: 1,
         ..Default::default()
     };
-    adopt_source(&p, "b1", &other).await.unwrap();
+    ensure_book_source(&p, "b1", &other).await.unwrap();
     let b = load_book(&p, "b1").await.unwrap().unwrap();
     assert_eq!(
         b.origin.as_deref(),
@@ -362,6 +374,25 @@ async fn adopt_source_fills_only_missing_fields() {
         "不覆盖已有来源"
     );
     assert_eq!(b.book_source_type, 2);
+}
+
+#[tokio::test]
+async fn ensure_book_source_skips_strict_local_collection() {
+    let p = pool().await;
+    insert_book(&p, "local", TIER_COLLECTION, Some(now_ms()), now_ms()).await;
+    sqlx::query("UPDATE library_books SET local_only = 1 WHERE book_url = 'local'")
+        .execute(&p)
+        .await
+        .unwrap();
+    let source = crate::entities::BookSource {
+        book_source_url: "https://src.example".into(),
+        book_source_name: "示例源".into(),
+        ..Default::default()
+    };
+    ensure_book_source(&p, "local", &source).await.unwrap();
+    let b = load_book(&p, "local").await.unwrap().unwrap();
+    assert!(b.origin.is_none(), "严格本地馆藏不保留来源");
+    assert!(b.origin_name.is_none());
 }
 
 #[tokio::test]

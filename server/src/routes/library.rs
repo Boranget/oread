@@ -1034,6 +1034,19 @@ async fn prepare_book(s: &AppState, q: &BookReq) -> AppResult<(String, String)> 
         .map(str::to_string)
         .or_else(|| book.as_ref().and_then(|b| b.origin.clone()))
         .unwrap_or_default();
+    // 试读不再排整本任务，后台 worker 不会回填来源；这里先把书源落库，
+    // 否则刷新页面或从馆藏/详情打开时 sourceId 为空，目录与正文都取不到。
+    // 写入口统一走 `ensure_book_source`：严格本地馆藏不会保留来源。
+    if !source.is_empty() {
+        let src = match s.sources.load(&source).await {
+            Ok(src) => src,
+            Err(_) => crate::entities::BookSource {
+                book_source_url: source.clone(),
+                ..Default::default()
+            },
+        };
+        let _ = library::ensure_book_source(&s.library, &book_url, &src).await;
+    }
     // 试读/入馆都把书源封面下载进书目录（OPF / oread.json），列表随后就能用本地封面。
     // 后台执行不阻塞；已有封面时 ingest_cover 会跳过，管理员换过的封面不会被覆盖。
     if let Some(cover) = q

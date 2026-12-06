@@ -10,6 +10,7 @@
   import { sibling } from './readerMath.js';
   import { createReaderEngine } from './readerEngine.js';
   import { buildReaderProps } from './readerProps.js';
+  import { askCollect, confirmLeaveTemp, loadLibraryTier } from './readerLibrary.js';
   import { currentTheme } from '../lib/theme.js';
   import { readLocalLayout, syncLayoutSettings, widthPxFromId } from '../lib/readingPrefs.js';
 
@@ -47,6 +48,11 @@
   let editorSaved = false;
   let controlsVisible = true;
   let toast = '';
+
+  // 馆藏层：试读（temp）时工具栏显示「入馆」，离开前再询问一次。
+  let tier = book.tier || '';
+  let collecting = false;
+  $: isTemp = tier === 'temp';
 
   // 排版偏好：初始来自后端 user_settings，宽度/亮度/字形/速度仅存本机
   let font = 18;
@@ -98,6 +104,7 @@
     api, describeFailure, resolveStartChapter, syncLayoutSettings, dispatch, tick,
     getBook: () => book, getSeed: () => seed, getInfo: () => info,
     setInfo: (v) => (info = v), getChapters: () => chapters, setChapters: (v) => (chapters = v),
+    requestClose: () => requestClose(), collectBook: () => collectNow(),
     getTocLoading: () => tocLoading, setTocLoading: (v) => (tocLoading = v),
     getTocError: () => tocError, setTocError: (v) => (tocError = v),
     getCurrent: () => current, setCurrent: (v) => (current = v),
@@ -222,7 +229,49 @@
     engine.chromeAuto.schedule();
   }
 
-  onMount(() => boot.mount());
+  // 馆藏层只在打开时查一次；失败保持未知，不影响阅读。
+  async function loadTier() {
+    const t = await loadLibraryTier(api, book.bookUrl);
+    if (t) tier = t;
+  }
+
+  // 入馆：确认后调用 collect，成功则切到 collection，工具栏的「入馆」消失。
+  async function collectNow() {
+    if (collecting) return false;
+    collecting = true;
+    try {
+      const ok = await askCollect(api, book, seed, describeFailure);
+      if (ok) {
+        tier = 'collection';
+        commands.showToast('已入馆，后台开始下载整本');
+      }
+      return ok;
+    } finally {
+      collecting = false;
+    }
+  }
+
+  // 关闭阅读器：试读且是管理员时先问是否入馆，避免临时缓存被清理。
+  let leaving = false;
+  async function requestClose() {
+    if (leaving) return;
+    if (!isTemp || !isAdmin) {
+      engine.commands.close();
+      return;
+    }
+    leaving = true;
+    try {
+      const canClose = await confirmLeaveTemp(api, book, seed, describeFailure);
+      if (canClose) engine.commands.close();
+    } finally {
+      leaving = false;
+    }
+  }
+
+  onMount(() => {
+    boot.mount();
+    loadTier();
+  });
 
   onDestroy(() => {
     boot.unmount();
@@ -239,7 +288,7 @@
   // 模板属性：每轮由快照一次性装配，模板只做解构。
   $: p = buildReaderProps(engine, {
     book, theme, panel, readMode, spreadMode, width, brightness, zhMode, autoOn, autoSpeed,
-    fontFamily, effFont, effLine, effSpread, isPaged, isFade, isAdmin, toast, turn,
+    fontFamily, effFont, effLine, effSpread, isPaged, isFade, isAdmin, isTemp, collecting, toast, turn,
     tocLoading, tocError, current, currentPos, chapters, info, contentLoading, contentError,
     chapterEmpty, emptyTitle, emptyHint, nextPos, prevPos, pages, pageIndex, pageCount,
     viewW, viewH, pageW, pagesPerView, imgState: $imgState, controlsVisible, dimOpacity,

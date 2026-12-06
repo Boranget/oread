@@ -227,8 +227,9 @@ async fn load_job_source(
 /// 执行一张采购单，返回最终状态（`done` / `partial` / `cancelled`）。
 async fn run_job(state: &AppState, job: &JobRow) -> anyhow::Result<&'static str> {
     let source = load_job_source(state.sources.as_ref(), &job.source).await?;
-    // 入馆时可能只带了 source：把来源字段补进馆藏书目，列表与后续读取才有源可用。
-    library::adopt_source(&state.library, &job.book_url, &source).await?;
+    // 入馆时可能只带了 source：把来源字段补进临时层书目，列表与后续读取才有源可用。
+    // 严格本地馆藏不会被写入（见 `ensure_book_source`）。
+    library::ensure_book_source(&state.library, &job.book_url, &source).await?;
 
     // 借书证里的书源登录态（登录态书源也能后台抓）。
     let user_pool: SqlitePool = crate::auth::get_user_pool(state, job.uid)

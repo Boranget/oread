@@ -53,16 +53,22 @@ export function buildReaderProps(engine, s, d) {
     showBookmarks: s.showBookmarks,
     prevPos: s.prevPos,
     nextPos: s.nextPos,
+    // 试读标记所有用户可见；「入馆」按钮仅管理员（服务端 collect 也是管理员权限）。
+    tempLabel: s.isTemp ? '试读' : '',
+    tempHint: s.isTemp && !s.isAdmin ? '联系管理员入馆' : '',
+    collectLabel: s.isTemp && s.isAdmin ? '入馆' : '',
+    collectBusy: s.collecting,
   };
 
   const handlers = {
-    back: cmds.close,
+    back: () => d.requestClose(),
     toc: cmds.toggleToc,
     bookmarks: cmds.toggleBookmarks,
     export: cmds.openExport,
     settings: cmds.togglePanel,
     prevChapter: cmds.goPrevChapter,
     nextChapter: cmds.goNextChapter,
+    collect: () => d.collectBook(),
   };
 
   const probeProps = {

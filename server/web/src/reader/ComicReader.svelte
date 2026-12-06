@@ -6,10 +6,16 @@
   import { createToastTimer, createProgressSaver, keyAction } from './readerSession.js';
   import { createComicImageCache } from './readerComicImages.js';
   import { createComicController, imageErrorText } from './readerComic.js';
+  import { askCollect, confirmLeaveTemp, loadLibraryTier } from './readerLibrary.js';
 
   export let book; // { bookUrl, sourceId, name, author, bookType }
   const dispatch = createEventDispatcher();
   const isAdmin = getRole() === 'admin';
+
+  // 馆藏层：试读（temp）时顶部显示「入馆」，离开前再询问一次。
+  let tier = book.tier || '';
+  let collecting = false;
+  $: isTemp = tier === 'temp';
 
   let chapters = [],
     currentPos = -1,
@@ -390,6 +396,42 @@
     loadToc, loadChapter, showImage, retryImage, nextPage, prevPage, goChapter, jumpChapter, saveProgress, onPageHide, close,
   } = comic;
 
+  async function loadTier() {
+    const t = await loadLibraryTier(api, book.bookUrl);
+    if (t) tier = t;
+  }
+
+  async function collectNow() {
+    if (collecting) return false;
+    collecting = true;
+    try {
+      const ok = await askCollect(api, book, seed, describeFailure);
+      if (ok) {
+        tier = 'collection';
+        toastCtl.show('已入馆，后台开始下载整本');
+      }
+      return ok;
+    } finally {
+      collecting = false;
+    }
+  }
+
+  // 关闭阅读器：试读且是管理员时先问是否入馆。
+  let leaving = false;
+  async function requestClose() {
+    if (leaving) return;
+    if (!isTemp || !isAdmin) {
+      close();
+      return;
+    }
+    leaving = true;
+    try {
+      if (await confirmLeaveTemp(api, book, seed, describeFailure)) close();
+    } finally {
+      leaving = false;
+    }
+  }
+
   function onKeydown(e) {
     const action = keyAction(e.key);
     if (!action) return;
@@ -399,7 +441,7 @@
     if (action === 'next') nextPage();
     else if (action === 'prev') prevPage();
     else if (showToc) showToc = false;
-    else close();
+    else requestClose();
   }
 
   onMount(() => {
@@ -413,6 +455,7 @@
     }
     measureStage();
     loadToc();
+    loadTier();
     window.addEventListener('keydown', onKeydown);
     window.addEventListener('pagehide', onPageHide);
     window.addEventListener('resize', onResize);
@@ -433,10 +476,21 @@
 
 <div class="cm-root">
   <div class="cm-top">
-    <span class="cm-back" role="button" tabindex="0" on:click={close} on:keydown={(e) => e.key === 'Enter' && close()}>
+    <span class="cm-back" role="button" tabindex="0" on:click={requestClose} on:keydown={(e) => e.key === 'Enter' && requestClose()}>
       ‹ 返回
     </span>
     <span class="cm-title">{book.name || '漫画'} · {chapterTitle}</span>
+    {#if isTemp}
+      <span class="cm-temp" title="临时缓存：读到哪章缓存哪章，可能被自动清理">试读</span>
+    {/if}
+    {#if isTemp && !isAdmin}
+      <span class="cm-temp-hint">联系管理员入馆</span>
+    {/if}
+    {#if isTemp && isAdmin}
+      <button class="cm-mode cm-collect" on:click={collectNow} disabled={collecting}>
+        {collecting ? '入馆中…' : '入馆'}
+      </button>
+    {/if}
     <button class="cm-mode" on:click={() => setViewMode(viewMode === 'page' ? 'scroll' : 'page')}>
       {viewMode === 'page' ? '连续' : '单页'}
     </button>
@@ -683,6 +737,34 @@
     background: #333;
     color: #eee;
     cursor: pointer;
+  }
+  .cm-mode:disabled { opacity: 0.5; }
+  .cm-temp {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 0 6px;
+    border: 1px solid #d8756b;
+    border-radius: 999px;
+    color: #e89b92;
+    font-size: 11px;
+    line-height: 16px;
+    vertical-align: top;
+    margin-top: 10px;
+  }
+  .cm-temp-hint {
+    display: inline-block;
+    margin-left: 6px;
+    color: #999;
+    font-size: 11px;
+    vertical-align: top;
+    margin-top: 10px;
+  }
+  /* 入馆按钮放在模式切换左侧，避免两个绝对定位按钮重叠。 */
+  .cm-collect {
+    right: 64px;
+    color: #f0b3ac;
+    border-color: #a3554c;
+    font-weight: 600;
   }
   .cm-stage {
     position: fixed;

@@ -33,6 +33,11 @@ pub struct TocPolicy {
     pub hydrate_book_from_meta: bool,
     /// 回源时把书源地址/名称写进解析上下文。
     pub book_origin: bool,
+    /// 严格本地馆藏缺目录时是否拒绝回源。
+    ///
+    /// 阅读入口必须为 `true`：馆藏即本地，缺目录应等后台补全，而不是现场访问书源。
+    /// 后台整本下载为 `false`，否则 worker 自己也会被挡住。
+    pub local_only_guard: bool,
 }
 
 impl TocPolicy {
@@ -45,6 +50,7 @@ impl TocPolicy {
             fetch_info_before_toc: false,
             hydrate_book_from_meta: false,
             book_origin: false,
+            local_only_guard: true,
         }
     }
 
@@ -58,6 +64,7 @@ impl TocPolicy {
             fetch_info_before_toc: true,
             hydrate_book_from_meta: false,
             book_origin: true,
+            local_only_guard: true,
         }
     }
 
@@ -70,6 +77,7 @@ impl TocPolicy {
             fetch_info_before_toc: false,
             hydrate_book_from_meta: true,
             book_origin: true,
+            local_only_guard: false,
         }
     }
 }
@@ -98,6 +106,13 @@ pub async fn load_toc(
         Err(err) => {
             tracing::warn!(book = %book_url, error = %err, "read toc from dir failed");
         }
+    }
+
+    // 严格本地馆藏：书目录没有目录就等后台补全，阅读入口不回源。
+    if policy.local_only_guard && crate::library::is_local_only(&state.library, book_url).await {
+        return Err(AppError::Conflict(
+            "这本书已入馆，目录还在后台补全中，请稍后再试".into(),
+        ));
     }
 
     let source = state.sources.load(source_url).await?;
@@ -156,14 +171,53 @@ async fn fetch_and_store(
             book.author = m.author.clone();
         }
     }
-    if policy.fetch_info_before_toc {
-        // 补详情拿 tocUrl（字面量 URL 的情况也要先走 book_info）
-        web_book::book_info(source, &mut book).await?;
-        save_book_meta(&state.store(), &state.library, pool, &book).await?;
-    }
 
     let key = web_book::book_key(source, &book.book_url);
     let store = BookScope::load(pool, &key).await;
+
+    // 目录地址缺失时先补详情：不少书源只在详情页规则里给出 `tocUrl`，
+    // 直接拿详情页当目录页会解析出 0 章（SPA 打开新书时详情与目录并发请求，
+    // 不能依赖前端先完成详情）。
+    let needs_toc_url = book
+        .toc_url
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or("")
+        .is_empty()
+        && source
+            .rule_book_info
+            .as_ref()
+            .and_then(|r| r.toc_url.as_deref())
+            .map(str::trim)
+            .map(|s| !s.is_empty())
+            .unwrap_or(false);
+    if policy.fetch_info_before_toc || needs_toc_url {
+        // 补详情拿 tocUrl（字面量 URL 的情况也要先走 book_info）
+        let info = web_book::book_info_book(
+            state.fetcher.as_ref(),
+            source,
+            &mut book,
+            Some(store.store()),
+        )
+        .await;
+        match info {
+            Ok(_) => {
+                store.flush().await;
+                save_book_meta(&state.store(), &state.library, pool, &book).await?;
+            }
+            // `/k` 一直要求详情成功；SPA 等入口只是借详情补目录地址，失败时
+            // 仍按 `book_url` 尝试，避免详情规则单点故障导致目录完全打不开。
+            Err(err) if policy.fetch_info_before_toc => {
+                store.flush().await;
+                return Err(AppError::from(err));
+            }
+            Err(err) => {
+                tracing::warn!(book = %book_url, error = %err, "resolve toc_url from info failed");
+                store.flush().await;
+            }
+        }
+    }
+
     let result = web_book::chapter_list_book(
         state.fetcher.as_ref(),
         source,

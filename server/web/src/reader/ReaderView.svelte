@@ -44,6 +44,10 @@
     showBookmarks={toolbar.showBookmarks}
     prevPos={toolbar.prevPos}
     nextPos={toolbar.nextPos}
+    tempLabel={toolbar.tempLabel}
+    tempHint={toolbar.tempHint}
+    collectLabel={toolbar.collectLabel}
+    collectBusy={toolbar.collectBusy}
     on:back={handlers.back}
     on:toc={handlers.toc}
     on:bookmarks={handlers.bookmarks}
@@ -51,6 +55,7 @@
     on:settings={handlers.settings}
     on:prev-chapter={handlers.prevChapter}
     on:next-chapter={handlers.nextChapter}
+    on:collect={handlers.collect}
   />
 
   <ReaderContent

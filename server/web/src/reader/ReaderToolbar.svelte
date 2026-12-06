@@ -7,6 +7,11 @@
   export let showBookmarks = false;
   export let prevPos = -1;
   export let nextPos = -1;
+  // 试读标记（所有用户可见）与入馆按钮（仅管理员，由上层决定是否给文案）。
+  export let tempLabel = '';
+  export let tempHint = '';
+  export let collectLabel = '';
+  export let collectBusy = false;
 
   const dispatch = createEventDispatcher();
 </script>
@@ -17,6 +22,12 @@
 -->
 <header class="rd-bar" class:hidden={!visible} aria-hidden={!visible}>
   <button class="rd-btn" on:click={() => dispatch('back')} aria-label="返回书架">‹ 返回</button>
+  {#if tempLabel}
+    <span class="rd-temp" title="临时缓存：读到哪章缓存哪章，可能被自动清理">{tempLabel}</span>
+  {/if}
+  {#if tempHint}
+    <span class="rd-temp-hint">{tempHint}</span>
+  {/if}
   <div class="rd-chapter-nav">
     <button
       class="rd-step"
@@ -34,6 +45,15 @@
       title="下一章">›</button
     >
   </div>
+  {#if collectLabel}
+    <button
+      class="rd-btn rd-collect"
+      on:click={() => dispatch('collect')}
+      disabled={collectBusy}
+      aria-label="加入馆藏"
+      title="加入馆藏并下载整本"
+    >{collectBusy ? '入馆中…' : collectLabel}</button>
+  {/if}
   <button
     class="rd-btn"
     on:click={() => dispatch('toc')}
@@ -116,4 +136,26 @@
     white-space: nowrap;
   }
   .rd-btn:hover { background: var(--rd-border); }
+  .rd-btn:disabled { opacity: 0.5; }
+  .rd-temp {
+    flex: none;
+    padding: 2px 7px;
+    border: 1px solid var(--rd-accent);
+    border-radius: 999px;
+    color: var(--rd-accent);
+    font-size: 11px;
+    line-height: 1.5;
+    white-space: nowrap;
+  }
+  .rd-temp-hint {
+    flex: none;
+    color: var(--rd-muted, #888);
+    font-size: 11px;
+    white-space: nowrap;
+  }
+  .rd-collect {
+    color: var(--rd-accent);
+    border-color: var(--rd-accent);
+    font-weight: 600;
+  }
 </style>

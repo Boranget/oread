@@ -234,6 +234,8 @@
       coverUrl: raw.coverUrl || raw.cover_url || raw.cover || '',
       intro: raw.intro || '',
       bookType: raw.bookType || raw.type || (type === 2 ? 'image' : type === 1 ? 'text' : ''),
+      // 馆藏层：试读 temp / 馆藏 collection；未知时阅读器会再查一次。
+      tier: raw.tier || '',
     };
   }
 

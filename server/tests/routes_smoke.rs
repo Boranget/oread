@@ -921,6 +921,16 @@ impl boranlib::web_book::Fetcher for MockFetcher {
                      <li class=\"c\"><a href=\"/c2\">第二章</a></li>\
                      </ul></body></html>"
                 }
+                // 详情页本身没有章节列表，目录地址在 `ruleBookInfo.tocUrl` 里。
+                "https://mock.example/book/2" => {
+                    "<html><body><div class=\"toc\"><a href=\"/book/2/toc\">目录</a></div></body></html>"
+                }
+                "https://mock.example/book/2/toc" => {
+                    "<html><body><ul>\
+                     <li class=\"c\"><a href=\"/c1\">第一章</a></li>\
+                     <li class=\"c\"><a href=\"/c2\">第二章</a></li>\
+                     </ul></body></html>"
+                }
                 "https://mock.example/c1" => {
                     "<html><body><div id=\"content\"><p>正文一</p><p>正文二</p></div></body></html>"
                 }
@@ -1014,6 +1024,90 @@ async fn toc_and_content_routes_with_injected_fetcher() {
     assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "缺少 book_url");
     let err = body_json(resp).await;
     assert_eq!(err["error"], "missing_book_url", "{err}");
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// 首次打开新书时目录接口先于详情完成：`toc_url` 只能由详情规则给出，
+/// 目录接口必须自己补一次详情，不能把详情页当目录页解析出 0 章。
+#[tokio::test]
+async fn toc_resolves_toc_url_from_book_info_when_missing() {
+    let dir = temp_dir("toc-from-info");
+    let cfg = test_config(&dir);
+    let shared = db::init_shared(&cfg).await.expect("初始化共享库");
+    let library = db::init_library(&cfg).await.expect("初始化馆藏库");
+    let app = routes::build_router_with_fetcher(
+        shared.clone(),
+        library.clone(),
+        cfg,
+        std::sync::Arc::new(MockFetcher {
+            content_calls: Default::default(),
+        }),
+    );
+    let token = register_admin(&app, &shared, "grace").await;
+
+    let source = r#"{
+        "book_source_url":"https://mock.example",
+        "book_source_name":"Mock",
+        "rule_book_info":{"toc_url":"class.toc@tag.a@href"},
+        "rule_toc":{
+            "chapter_list":"class.c",
+            "chapter_name":"tag.a@text",
+            "chapter_url":"tag.a@href"
+        }
+    }"#;
+    let resp = app
+        .clone()
+        .oneshot(authed_post("/api/sources", source, &token))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK, "导入书源");
+
+    let toc_uri = "/api/book/toc?source=https%3A%2F%2Fmock.example\
+        &book_url=https%3A%2F%2Fmock.example%2Fbook%2F2&use_replace=0";
+    let resp = app
+        .clone()
+        .oneshot(authed_get(toc_uri, &token))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK, "目录路由");
+    let toc = body_json(resp).await;
+    let chapters = toc.as_array().expect("目录为数组");
+    assert_eq!(chapters.len(), 2, "应补详情后从目录页解析两章: {toc}");
+    assert_eq!(chapters[0]["url"], "https://mock.example/c1");
+
+    let toc_url: Option<String> =
+        sqlx::query_scalar("SELECT toc_url FROM library_books WHERE book_url = ?1")
+            .bind("https://mock.example/book/2")
+            .fetch_optional(&library)
+            .await
+            .unwrap();
+    assert_eq!(
+        toc_url.as_deref(),
+        Some("https://mock.example/book/2/toc"),
+        "详情解析出的目录地址应回写书目"
+    );
+
+    // 试读请求带 source 时必须把来源落库：试读不再排整本任务，worker 不会回填，
+    // 刷新页面或从馆藏/详情打开时只能靠这条记录拿到 sourceId。
+    let resp = app
+        .clone()
+        .oneshot(authed_post(
+            "/api/library/preview",
+            r#"{"book_url":"https://mock.example/book/2","source":"https://mock.example"}"#,
+            &token,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK, "试读");
+    let (origin, origin_name): (Option<String>, Option<String>) =
+        sqlx::query_as("SELECT origin, origin_name FROM library_books WHERE book_url = ?1")
+            .bind("https://mock.example/book/2")
+            .fetch_one(&library)
+            .await
+            .unwrap();
+    assert_eq!(origin.as_deref(), Some("https://mock.example"), "试读应落库来源");
+    assert_eq!(origin_name.as_deref(), Some("Mock"), "试读应落库来源名");
 
     let _ = std::fs::remove_dir_all(dir);
 }

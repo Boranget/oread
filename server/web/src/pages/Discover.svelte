@@ -176,7 +176,7 @@
       } else {
         notice = `《${name}》已加入临时缓存，读到哪章缓存哪章`;
       }
-      open(r);
+      open(r, res && res.tier);
     } catch (e) {
       error = describeFailure(e, '试读');
     } finally {
@@ -929,7 +929,7 @@
     }
   }
 
-  function open(r) {
+  function open(r, tier = '') {
     // 搜索结果的 name/author/cover/intro 作为 seed 一起带给详情与目录，
     // 避免正文规则取不到字段的源详情全空
     dispatch('open', {
@@ -941,6 +941,8 @@
       intro: r.intro,
       // image / text：漫画与小说分流；缺省时 App 会再探测书源类型
       bookType: r.type,
+      // 试读后带 temp；已在馆藏则是 collection。
+      tier: tier || r.tier || '',
     });
   }
 

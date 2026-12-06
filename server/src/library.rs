@@ -162,11 +162,14 @@ pub async fn touch_book(pool: &SqlitePool, book_url: &str) {
         .await;
 }
 
-/// 用书源补齐馆藏书目的来源字段（缺什么补什么，不覆盖已有值）。
+/// 记录临时层书源（试读 / 导入 / 后台任务共用的唯一入口）。
 ///
-/// 入馆时可能只传了 `source`，书目里还没有 `origin` / `origin_name`；
-/// 后台 worker 拿到真实书源后回填，列表页与后续缓存读取才有源可用。
-pub async fn adopt_source(
+/// 书源只是「临时缓存」这一瞬态上下文：严格本地化的馆藏（`collection` 且
+/// `local_only=1`）一律只读书目录，不再保留来源。旧馆藏 `local_only=0` 仍
+/// 允许在线兜底，所以条件是「非严格本地」，而不是简单的 `tier <> 'collection'`。
+///
+/// 缺什么补什么，不覆盖已有值。
+pub async fn ensure_book_source(
     pool: &SqlitePool,
     book_url: &str,
     source: &crate::entities::BookSource,
@@ -176,7 +179,7 @@ pub async fn adopt_source(
            origin = COALESCE(origin, ?2), \
            origin_name = COALESCE(origin_name, ?3), \
            book_source_type = CASE WHEN book_source_type = 0 THEN ?4 ELSE book_source_type END \
-         WHERE book_url = ?1",
+         WHERE book_url = ?1 AND NOT (tier = 'collection' AND local_only = 1)",
     )
     .bind(book_url)
     .bind(&source.book_source_url)
@@ -523,6 +526,9 @@ pub async fn seed_book_meta(
 }
 
 /// 入馆：置为 `collection` 并记录入馆时间。返回是否为新入馆（幂等）。
+///
+/// 入馆即永久本地保存：来源字段（`origin` / `origin_name`）是临时试读的
+/// 瞬态上下文，切到馆藏时一并清掉，读路径从此只认书目录。
 pub async fn collect(pool: &SqlitePool, book_url: &str) -> anyhow::Result<bool> {
     ensure_book(pool, book_url).await?;
     // 新入馆的书一律按「馆藏即本地」处理：阅读路径不再回退书源。
@@ -537,6 +543,15 @@ pub async fn collect(pool: &SqlitePool, book_url: &str) -> anyhow::Result<bool> 
     .execute(pool)
     .await?
     .rows_affected();
+    // 上面只处理「层变化」；已在本层但残留来源的旧数据也要清掉。
+    // 旧馆藏 local_only=0 仍需在线兜底，不能动它的来源。
+    sqlx::query(
+        "UPDATE library_books SET origin = NULL, origin_name = NULL \
+         WHERE book_url = ?1 AND tier = 'collection' AND local_only = 1",
+    )
+    .bind(book_url)
+    .execute(pool)
+    .await?;
     Ok(changed > 0)
 }
 

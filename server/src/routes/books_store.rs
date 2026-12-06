@@ -82,8 +82,10 @@ pub(crate) async fn save_book_meta(
          VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11) \
          ON CONFLICT(book_url) DO UPDATE SET \
           toc_url=COALESCE(excluded.toc_url, library_books.toc_url), \
-          origin=COALESCE(excluded.origin, library_books.origin), \
-          origin_name=COALESCE(excluded.origin_name, library_books.origin_name), \
+          origin=CASE WHEN library_books.tier = 'collection' AND library_books.local_only = 1 \
+                      THEN NULL ELSE COALESCE(excluded.origin, library_books.origin) END, \
+          origin_name=CASE WHEN library_books.tier = 'collection' AND library_books.local_only = 1 \
+                           THEN NULL ELSE COALESCE(excluded.origin_name, library_books.origin_name) END, \
           charset=COALESCE(NULLIF(excluded.charset, ''), library_books.charset), \
           book_source_type=CASE WHEN excluded.book_source_type > 0 \
                                 THEN excluded.book_source_type ELSE library_books.book_source_type END, \
