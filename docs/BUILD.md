@@ -410,15 +410,19 @@ npm run build     # 产物：server\web\dist
 部署时直接覆盖 `dist` 即可：入口 `index.html` 以 `no-cache` 返回，`assets/` 下带内容哈希的文件按 `immutable` 长期缓存。
 新版本覆盖后，已经打开的旧标签页若在加载页面/阅读器时发现旧 chunk 已不存在，会自动整页刷新一次（15 秒内只刷一次，避免真缺文件时循环刷新）。
 
-运行时环境变量（见 `server/src/config.rs`）。**前缀为 `BORANLIB_`，同时兼容旧前缀 `LEGADO_`（新前缀缺失或为空才读旧前缀，两套都缺才用默认值）**：
+运行时环境变量（见 `server/crates/rule-core/src/config.rs`）。**前缀为 `BORANLIB_`，同时兼容旧前缀 `LEGADO_`（新前缀缺失或为空才读旧前缀，两套都缺才用默认值）**：
 
 | 变量（新 / 旧） | 默认 |
 |---|---|
 | `BORANLIB_HOST` / `LEGADO_HOST` | `0.0.0.0` |
 | `BORANLIB_PORT` / `LEGADO_PORT` | `8080` |
 | `BORANLIB_DATA_DIR` / `LEGADO_DATA_DIR` | `data` |
+| `BORANLIB_WEB_DIR` / `LEGADO_WEB_DIR` | `web/dist` |
+| `BORANLIB_ENV` / `LEGADO_ENV` | 未设置时 debug=开发、release=生产 |
 | `BORANLIB_JWT_SECRET` / `LEGADO_JWT_SECRET` | `<寮€鍙戝崰浣嶅瘑閽?`（仅开发；生产须 ≥32 字节） |
 | `BORANLIB_CORS_ORIGINS` / `LEGADO_CORS_ORIGINS` | 空（同源）；逗号分隔的精确来源 |
+| `BORANLIB_ALLOW_REGISTRATION` / `LEGADO_ALLOW_REGISTRATION` | `false`（家庭账号由管理员创建） |
+| `BORANLIB_PREVIEW_ALLOW_PRIVATE` / `LEGADO_PREVIEW_ALLOW_PRIVATE` | `false`（规则试跑默认拒绝私网地址） |
 
 端口口径：上表是**二进制内置缺省** 8080；Windows 成品包的 `start.ps1` 在未显式配置时会注入
 `BORANLIB_PORT=3000`，因此成品包实际监听 `0.0.0.0:3000`（v0.3.12 实测），只有直接运行二进制才落回 8080。
@@ -492,17 +496,16 @@ ssh root@<device> "chmod +x /opt/boranlib/boranlib && /opt/boranlib/boranlib"
 | `CARGO_PROFILE_RELEASE_LTO` / `_CODEGEN_UNITS` | 覆盖 release profile | build-release.ps1 -ThinLto |
 | `BORANLIB_<KEY>` | 运行时配置（新前缀，优先） | 服务进程 |
 | `BORANLIB_DB_BACKUP_KEEP` | 迁移前自动备份的保留份数（默认 5，范围 1–50） | 服务进程 |
-| `BORANLIB_JS_TIMEOUT_MS` | 单段书源 JS 规则的时间预算（默认 3000ms，范围 20–5000；跑完再判定，不硬中断）。200ms 会把慢设备上约 1.4s 的漫画图片规则误判超时 | 服务进程 |
-| `BORANLIB_SEARCH_TIMEOUT_SECS` | 聚合搜索**curated 单源**预算（默认 8s，范围 5–30，决定 `curated` 的 `deadline_ms`） | 服务进程 |
-| `BORANLIB_SEARCH_ALL_TIMEOUT_SECS` | 聚合搜索**all 单源**预算（默认 8s，范围 5–30）。5s 会把「慢但能用」的源全部截断，承载结果的源经常拿不到命中；覆盖不足靠整批预算解决。未设置时沿用 `SEARCH_TIMEOUT_SECS` | 服务进程 |
-| `BORANLIB_SEARCH_CURATED_BUDGET_SECS` / `BORANLIB_SEARCH_ALL_BUDGET_SECS` | 聚合搜索**整批**预算（默认 curated 6s / all 40s，范围 2–60；按 scope 分档，优先级高于统一覆盖值）。整批预算是**上限**不是固定等待，源少时任务提前结束 | 服务进程 |
-| `BORANLIB_SEARCH_TOTAL_BUDGET_SECS` | 聚合搜索整批预算的统一覆盖值（两 scope 同值；显式按 scope 的变量优先。只设旧 `SEARCH_TIMEOUT_SECS` 时整批与之同值以兼容旧部署） | 服务进程 |
-| `BORANLIB_MIGRATION_REPAIR` | 换行血缘自愈开关（默认 `on`：备份后单事务修正纯换行差异，内容真不同仍拒绝；`off` 时完全不修，校验和不符直接报错） | 服务进程 |
+| `BORANLIB_LIBRARY_TEMP_TTL_DAYS` | 临时缓存保留天数（默认 30，范围 1–3650）；馆藏永不自动删除 | 服务进程 |
+| `BORANLIB_LIBRARY_DISK_FLOOR_MB` | 磁盘安全阀（默认 1024 MB）；剩余空间低于该值时暂停后台整本下载 | 服务进程 |
+| `BORANLIB_COMIC_SLICE` | 长条漫画页服务端切片总开关（默认关）；尺寸/阈值参数仍可用 `BORANLIB_COMIC_SLICE_DW/VH/OV/MU/SD/R` 调整，后续合并到网页设置 | 服务进程 |
 | `BORANLIB_EINK_JPEG_QUALITY` | 墨水屏灰度 JPEG 质量（默认 70，范围 60–90，越界夹取） | 服务进程（图片代理） |
 | `BORANLIB_EINK_JPEG_WIDTH` | 墨水屏转码目标宽度（默认 1200，范围 800–1600，只缩不放） | 服务进程（图片代理） |
 | `BORANLIB_EINK_ADAPTIVE` | 自适应质量开关（默认关；`1/true/on/yes/eink` 开启，文字页 q85、画面页 q70） | 服务进程（图片代理） |
 | `BORANLIB_EINK_USM` | 轻量 USM 锐化开关（默认关；样本上 CER 变差，不建议开） | 服务进程（图片代理） |
 | `LEGADO_<KEY>` | 运行时配置（旧前缀，仅兼容） | 服务进程 |
+
+> **固定运行参数**：搜索预算（单源 8s、curated 整批 6s、all 整批 40s）、结果体积上限 4 MiB、HTTP 抓取并发 16、单次抓取 15s、响应体 5 MiB、图片缓存 64 MiB、图片体 8 MiB、JS 预算 3000ms、用户库连接池 8、迁移自愈开启、馆藏下载并行 1×3、Kindle 兜底视口 1072×1268，以及全部书源评分/体检/分级参数，均已固定为产品默认值，**不再读取环境变量**。设置同名 `BORANLIB_*` / `LEGADO_*` 不会生效。
 
 墨水屏转码默认档：**q70、宽 1200、内置 `image` 编码器、USM 关、自适应关**。
 解码像素上限固定 `MAX_TRANSCODE_PIXELS = 8_000_000`（8 MP，不可配置）：源图 `宽×高` 超过则拒绝解码（WebP/JPEG 转码路径都会先读头部做校验）。
@@ -700,7 +703,7 @@ Error: 数据库版本高于当前程序，无法安全启动。
 - “本程序支持的最高版本”= 二进制内嵌迁移集的最高版本；“程序版本”= `CARGO_PKG_VERSION`（`x.y.z`）。
 - 同一版本号但**校验和不同**（`VersionMismatch(N)`）会单独解释为“迁移文件被改过/临时构建写入过”，
   同样给出升级或回滚建议，不再输出裸枚举。
-- **换行血缘自愈**（默认开启，`BORANLIB_MIGRATION_REPAIR=off` 关闭）：同一份库先后被 Windows（CRLF）与
+- **换行血缘自愈**（固定开启，不再提供关闭开关）：同一份库先后被 Windows（CRLF）与
   Linux/CI（LF）构建写过时，`_sqlx_migrations` 里的校验和与新二进制内嵌的 LF 字节只差换行。
   启动时对已应用（`success=1`）的记录做保守比对：
   1. 库中校验和 == 当前内嵌字节（LF）的 SHA-384 → 不动；

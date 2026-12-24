@@ -69,7 +69,7 @@ pub(crate) async fn max_applied(pool: &SqlitePool) -> Option<i64> {
 pub(crate) struct RepairReport {
     /// 实际被改写的迁移版本
     pub(crate) normalized: Vec<i64>,
-    /// 本次是否执行了扫描（`MIGRATION_REPAIR=off` 时为 false）
+    /// 本次是否执行了扫描（仅测试构造关闭自愈时为 false）
     pub(crate) attempted: bool,
     /// 连“换行变体”也解释不了的真实不一致
     pub(crate) remaining: Vec<i64>,

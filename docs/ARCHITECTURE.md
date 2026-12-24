@@ -44,7 +44,7 @@ boranlib (server)  →  boranlib-ebook    (server/crates/ebook)
 
 | 模块 | 职责 |
 |---|---|
-| `config*`（rule-core） | 环境变量（`BORANLIB_` 优先、`LEGADO_` 兼容）、生产校验、预算解析 |
+| `config*`（rule-core） | 启动参数环境变量（`BORANLIB_` 优先、`LEGADO_` 兼容）、生产校验、固定运行默认值 |
 | `auth.rs` | 注册/登录/改密、Bearer 鉴权中间件、管理员、用户库连接池；`/opds` 前缀的 HTTP Basic 校验与 challenge |
 | `db*.rs` / `db_guard*` | `shared.db`、`library.db` 与 `users/<uid>.db` 的建库、迁移、备份、可写探测、崩溃自愈 |
 | `library.rs` | 馆藏分层（`collection`/`temp`）、书目读写、TTL 清理、磁盘水位、采购单任务表 |

@@ -18,7 +18,7 @@ use serde_json::Value;
 use super::{AnalyzeRule, RuleError};
 
 /// JS 规则预算。boa 0.19 无中断/时间片 API，因此用「循环迭代上限 + 递归/栈上限」
-/// 做滥用防护；墙钟耗时用于统计与超时提示（见 `JS_TIMEOUT_MS`）。
+/// 做滥用防护；墙钟耗时用于统计与超时提示（固定 3000ms）。
 #[derive(Clone, Copy)]
 pub(super) struct JsConf {
     pub(super) enabled: bool,

@@ -220,7 +220,7 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
 | 其他 | 所有未建模字段进入 `extra`，往返保留 |
 
 - `concurrentRate`（Legado 字段）：完整实现「次数/间隔」语义。`"N/间隔ms"` → 在飞上限 **N**，且每发出 **N** 次请求后等待 **间隔 ms**（`"3/1000"` = 3 并发、每 3 次等 1s）；只写整数（`"3"`）、缺省、空串、非法、`0` 时退化为纯并发上限（无速率等待），并发默认 **8**。间隔上限 600000ms（10 分钟）防呆。按源等待时间计入 `/healthz` 的 `search.source_limit_wait_ms`。默认仍为 8 的理由见原实测（收紧到 2/4 只在同源图片突发时增加排队，收益不足）。**验证状态：解析与速率门仅单测；真实站点未做长跑观测。**
-- 生效范围：搜索、详情、目录、正文四类抓取与图片代理（`/api/book/image`、`/api/book/images/meta`）都经过同一个按源信号量；先拿按源许可、再抢全局 `HTTP_CONCURRENCY` 槽，因此某个源的排队不会占住全局槽（其他源照常推进）。按源等待次数见 `/healthz` 的 `search.source_limit_waits`。
+- 生效范围：搜索、详情、目录、正文四类抓取与图片代理（`/api/book/image`、`/api/book/images/meta`）都经过同一个按源信号量；先拿按源许可、再抢全局 16 个 HTTP 槽，因此某个源的排队不会占住全局槽（其他源照常推进）。按源等待次数见 `/healthz` 的 `search.source_limit_waits`。
 
 **服务端实际使用的 Legado 行为子集（写文档时别假设全部生效）**
 
@@ -238,7 +238,7 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
 - **`org.jsoup` 桥（新增）**：JS 里可直接用 `org.jsoup.Jsoup.parse(html[, baseUri])` 得到文档对象，再 `select`/`selectFirst`/`get`/`eq`/`first`/`last`/`size`/`attr`/`hasAttr`/`text`/`html`/`outerHtml`/`is`/`parent`/`nextSiblingElements` 等；`Elements` 支持数字下标、`length` 与 `for…in`（只枚举下标）。`attr("abs:href")` 等 `abs:` 前缀按 `baseUri` 解析。选择器用 `scraper`（html5ever）后端，**jsoup 专有伪类**（`:contains`/`:containsOwn`/`:matches`/`:matchesOwn`/`:eq(`/`:lt(`/`:gt(`/`:nth(`）显式抛 `UNSUPPORTED_JS_API`，不静默返回空。147 源实际调用面只有 `parse`+`select`+索引/`attr`/`text`/`html`，覆盖面无缺口。**验证状态：仅单测（5 例）；未做真实站点逐源验证。**
 - **剩余 `java.*`（新增）**：`aesBase64DecodeToString`、`createSymmetricCrypto`（AES/CBC + PKCS5/7/NoPadding；key 支持字符串/字节数组；ECB 显式报错）、`bytesToStr`、`timeFormatUTC(t,format,offsetHours)`、`getElement(selector)`（基于当前页）、`refreshTocUrl()`（等价 `book.tocUrl` 变更标记，随后重取详情页更新目录）。**验证状态：全部仅单测；哔哩漫画 `image_decode` 链路（`base64Decode`+`createSymmetricCrypto`+`bytesToStr`+`Buffer.concat`）有单测，但真机仍被 jsLib/`Reload` 卡住。**
 - `@js:` 中依赖网络/Cookie/WebView 的 Legado 内置**仍抛错**：`java.ajax`、`java.post`、`java.connect`、`java.getCookie`、`java.setCookie`、`java.webView`、`java.webViewGetSource`、`java.webViewGetOverrideUrl`（[rule_engine.rs](../server/crates/rule-core/src/rule_engine.rs#L366-L397)）。**字段级容错**：书源解析中任一字段规则抛错 → 该字段按空值处理、记 `tracing::warn` 与规则异常台账，**不再整源失败**；`/api/search` 仍静默丢弃“最终解析为空”的源，`/api/search/aggregate`/`result` 仅在网络/空解析时放 `errors[]`。**验证状态：字段级容错有单测；HTTP 级行为经 147 源运行时探测（见 `docs/ENGINE_ALIGN_20261105.md`）。**
-- **JS 时间预算**：默认 **3000ms**（`JS_TIMEOUT_MS`，可配 20..5000）。预算是在脚本执行**结束后**按墙钟耗时判定，超过则规则失败并返回 `js eval exceeded Nms budget (took Xms)`；不是抢占式中断，脚本仍可能先跑完。默认值由 200ms 放宽到 3000ms：慢设备上腾讯漫画正文图片规则单次约 1.4s，200ms 会把整章图片判超时（0 张）；常见规则仍为毫秒级，不受影响。**验证状态：默认值与超时语义有单测；耗时分布见 v0.3.8 实测。**
+- **JS 时间预算**：固定 **3000ms**（不再由环境变量调整）。预算是在脚本执行**结束后**按墙钟耗时判定，超过则规则失败并返回 `js eval exceeded Nms budget (took Xms)`；不是抢占式中断，脚本仍可能先跑完。默认值由 200ms 放宽到 3000ms：慢设备上腾讯漫画正文图片规则单次约 1.4s，200ms 会把整章图片判超时（0 张）；常见规则仍为毫秒级，不受影响。**验证状态：默认值与超时语义有单测；耗时分布见 v0.3.8 实测。**
 - `ruleBookInfo.init` 的结果现在参与编排：可改写 `book.bookUrl`（返回给 Rust 侧），目录更新时也用它作为 `preUpdateJs` 的输入（[web_book.rs](../server/src/web_book.rs#L175-L177)）。
 - `ruleContent.imageDecode` 与 `ruleToc.preUpdateJs`/`formatJs` 状态：`imageDecode` 已接入图片代理（有 `imageDecode` 的源先整图缓冲解密再直出，失败回退原图并记异常）；`preUpdateJs` 已在目录抓取前执行，`refreshTocUrl()`/bookUrl 变化会触发重取详情页刷新目录；`formatJs`、`imageStyle`、`payAction` 与登录相关规则仍未接入。
 
@@ -755,7 +755,7 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
 
 > `timeout_millisecond`（导出 camelCase `timeoutMillisecond`）是 **oread 扩展字段**，表示单源 HTTP 超时，不是 Legado `ReplaceRule` 的同名正则超时。
 >
-> - `0` / 缺失 / 非法值 → 回退全局 `HTTP_TIMEOUT_SECS`（默认 15s，环境变量范围 3–60）。
+> - `0` / 缺失 / 非法值 → 回退全局固定超时 15s（不再由环境变量调整）。
 > - 有效值保留 **100ms–120000ms**（取消旧的 1–60s 人为夹取，中间值原样生效；仅保留 100ms 极小值保护与 120s 全局上限兜底）；覆盖搜索、详情、目录、正文与图片回源（图片未设置时沿用自身 5s 预算）。
 > - 存储在 `book_sources.content` JSON 中，无独立列，无需迁移；Legado 导入通常不带此键，缺失即按 0。
 
@@ -936,7 +936,7 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
 | `cooldown_until` | 冷却结束的 epoch 毫秒；未冷却为 `null` |
 
 - 错误：`401`；`500`。
-- 行为：结果批量 upsert 到 `source_health`；连续 3 次站点级失败写 `cooldown_until = now + SOURCE_COOLDOWN_SECS`（默认 24h）。
+- 行为：结果批量 upsert 到 `source_health`；连续 3 次站点级失败写 `cooldown_until = now + 24h`（固定冷却时长）。
 - 搜索产出证据（迁移 `0015`）：真实搜索（`usage=true`）除 `hit_count`（解析条数）外，还累计
   `kept_hit_count`（书名匹配命中条数）与 `yield_ok_count`（`kept_hits > 0` 的次数），
   用于搜索入队的「每秒有效结果」估计；体检/巡检不写这两列。`evidence_json` 同时暴露
@@ -1252,7 +1252,7 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
 | `q` | string | 否* | `key` 的别名；仅在未传 `key` 时生效 |
 | `source_ids` | string | 否 | 逗号分隔；去空、去重、保留输入顺序。每项先按 `book_source_url` 精确匹配；匹配不到再按**排序后的可搜索启用源**（`enabled && rule_search && search_url`，与 `/api/sources` 同一 `sort_sources` 顺序）的 1-based 序号解析；非法/禁用/越界项忽略。若前端列出的源含禁用/不可搜索项，序号只在该可搜索子集内计数 |
 | `include_cooled` | string | 否 | `1`/`true` 时把冷却中的源也加入 job（排查用）；默认跳过。隔离区源无论该参数如何都不参与 |
-| `scope` | string | 否 | `curated`（默认，只跑精选/优选源，总预算 6s）/ `all`（**加强搜索**，全量源，总预算 40s；源级并发 16）。单源预算按 scope 分档：`curated` 用 `SEARCH_TIMEOUT_SECS`（默认 8s），`all` 用 `SEARCH_ALL_TIMEOUT_SECS`（默认 8s）。<br>**curated 退化行为**：精选集合（`8535ed22…`）未就绪时按 `tier=preferred` 近似；一个 preferred 都没有（tier 数据未建立）则退回全量，避免 0 命中 |
+| `scope` | string | 否 | `curated`（默认，只跑精选/优选源，总预算 6s）/ `all`（**加强搜索**，全量源，总预算 40s；源级并发 16）。单源预算两个 scope 均固定 8s。<br>**curated 退化行为**：精选集合（`8535ed22…`）未就绪时按 `tier=preferred` 近似；一个 preferred 都没有（tier 数据未建立）则退回全量，避免 0 命中 |
 
 \* `key` 与 `q` 至少提供一个，且最终值非空；否则 400。`q` 别名同样适用于 5.1/5.2（共用 `SearchQ`；`/api/search?q=…` 已实测 200）。
 
@@ -1286,8 +1286,8 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
 | `skipped_cooldown` | integer | 否 | 因冷却被跳过的源数（在 `source_ids` 过滤后的候选里计数） |
 | `cooldown_total` | integer | 否 | 本地全部处于冷却中的源数（不受 `source_ids` 影响） |
 | `include_cooled` | boolean | 否 | 回显是否放行冷却源 |
-| `deadline_ms` | integer | 否 | **单源**搜索预算（毫秒），按 scope 取值：`curated` = `SEARCH_TIMEOUT_SECS × 1000`（默认 `8000`），`all` = `SEARCH_ALL_TIMEOUT_SECS × 1000`（默认 `8000`）；不是整次搜索的硬上限 |
-| `total_budget_ms` | integer | 否 | **整批**搜索总预算（毫秒）。优先级：`SEARCH_CURATED_BUDGET_SECS`/`SEARCH_ALL_BUDGET_SECS`（按 scope）> `SEARCH_TOTAL_BUDGET_SECS`（统一覆盖）> scope 默认（curated 6000 / all 40000） |
+| `deadline_ms` | integer | 否 | **单源**搜索预算（毫秒），两个 scope 均固定 `8000`；不是整次搜索的硬上限 |
+| `total_budget_ms` | integer | 否 | **整批**搜索总预算（毫秒），固定为 curated `6000` / all `40000` |
 | `scope` | string | 否 | 回显生效范围：`curated` / `all` |
 | `phase` | string | 否 | 两段式阶段：仍有未完成源时为 `first`，全部完成（`done=true`）为 `final` |
 | `partial` | boolean | 否 | 是否为“部分结果”（`!done`）；与 `phase=first` 同义 |
@@ -1304,14 +1304,14 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
 - 行为/上限（TTL 为 HTTP 已验证；32/64 保留上限为**源码级**，旧的 8 个上限结论已作废；200/400 截断为源码级）：
   - 创建即返回，后台对快照中的每个源并发抓取**第 1 页**（每个源受 `deadline_ms` 预算）。
   - **job 自创建起存活 60s**（HTTP 实测：70s 后查询 404）；每次 start/result 都会清理过期 job。过期后查询 → 404（见 5.6）。
-  - 进程级注册表：**已完成 job 最多保留 32 个**（`SEARCH_JOB_MAX`），超出时只淘汰“已完成且 `elapsed` 最旧”的任务；**进行中的 job 不参与该淘汰**，另有 **64 个硬上限**（`SEARCH_JOB_MAX_ACTIVE`），超过才淘汰最旧的活跃任务，兜底防内存膨胀。这里的 32/64 是**同时保留的搜索任务数**，不是“每源并发”；出站 HTTP 并发由 `HTTP_CONCURRENCY` 的全局信号量（默认 16、硬上限 16）控制，且每个请求还要先通过该书源的 `concurrentRate` 在飞上限（默认 8，见书源字段说明）。
+  - 进程级注册表：**已完成 job 最多保留 32 个**（`SEARCH_JOB_MAX`），超出时只淘汰“已完成且 `elapsed` 最旧”的任务；**进行中的 job 不参与该淘汰**，另有 **64 个硬上限**（`SEARCH_JOB_MAX_ACTIVE`），超过才淘汰最旧的活跃任务，兜底防内存膨胀。这里的 32/64 是**同时保留的搜索任务数**，不是“每源并发”；出站 HTTP 并发由固定 16 个全局槽控制，且每个请求还要先通过该书源的 `concurrentRate` 在飞上限（默认 8，见书源字段说明）。
   - 单源结果最多 **200** 本（超出截断）；所有已完成源合并、去重、排序后总结果最多 **400** 本（**源码级，未直接触发截断**）。
   - `source_ids` 全部无效时仍会创建 job，`source_total=0`、`pending=0`，首次查询即 `done=true`；前端可据 `warning` 提示并决定是否重新搜索。
   - **前端接线（2026-11-03 复核）**：`api.searchStart(key, sourceIds)` 已把 `source_ids` 传给本接口；`Discover.svelte` 提供“全部/指定书源”范围切换，并用 `ignored_source_ids` 提示被忽略的源。此前“前端仍未传 `source_ids`”的记录作废。
   - 分页、去重与权重排序都使用 job 创建时的源快照（`source_ids` 过滤后的子集）；之后改书源不影响该 job。
   - **冷却源默认不进入 job**：不会发出请求，也不会出现在 `errors`；`skipped_cooldown` 只做展示。job 收尾时会把本次每源的探测结果批量写回健康表（成功清零、真实站点级失败累加），同一任务只写一次；**全局预算耗尽（`truncated`/`skipped`）不写健康**，避免把健康源误冷却/误隔离。
   - **调度为 anytime**：所有候选源进入同一个优先队列，按「站点存活 × 查询类产出率 / 延迟」排序；每完成一个源就用本次结果重排剩余队列。单源预算动态取值 `clamp(剩余时间 / 剩余轮数 × 2, 2s, deadline_ms)`；已获得 ≥ 60 条书名匹配结果且已完成 ≥ min(24, 源数) 个源时停止**取新源**（在飞请求照常完成），剩余源记 `skipped`。
-  - `deadline_ms` 只约束单个源；多个源共享 `HTTP_CONCURRENCY` 信号量，网络慢时整次搜索可能明显超过 `deadline_ms`。搜索对每个源只发 1 个请求，因此同一次 job 内按源上限（默认 8）不会触发排队；它主要约束「打开一本书」时的目录/正文/图片并发（同一源多请求），排队次数见 `/healthz` 的 `search.source_limit_waits`。
+  - `deadline_ms` 只约束单个源；多个源共享固定的 16 个全局 HTTP 槽，网络慢时整次搜索可能明显超过 `deadline_ms`。搜索对每个源只发 1 个请求，因此同一次 job 内按源上限（默认 8）不会触发排队；它主要约束「打开一本书」时的目录/正文/图片并发（同一源多请求），排队次数见 `/healthz` 的 `search.source_limit_waits`。
 
 ### 5.6 `GET /api/search/result`
 
@@ -1372,7 +1372,7 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
 | `scheduled_sources` | integer | 否 | 已进入调度的源数；`pending_sources = source_total - scheduled_sources` 才是“未排上”的源数 |
 | `attempted_sources` | integer | 否 | 真正发过请求的源数（排队未及执行的不算），`attempted_sources <= scheduled_sources <= source_total` |
 | `pending_sources` | integer | 否 | 尚未排上的源数（兼容旧字段 `pending` 仍表示“未完成数”） |
-| `scope` | string | 否 | job 创建时的搜索范围：`curated` / `all`；`all` 的源级并发默认 16，显式调低 `HTTP_CONCURRENCY` 时取 `min(配置,16)` |
+| `scope` | string | 否 | job 创建时的搜索范围：`curated` / `all`；`all` 的源级并发固定 16 |
 | `total_budget_ms` | integer | 否 | job 的整批总预算（毫秒），与 5.5 一致 |
 | `finished` | integer | 否 | 已结束的源数（含失败） |
 | `pending` | integer | 否 | 尚未结束的源数；`finished + pending == source_total` |
@@ -1693,7 +1693,7 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
   - 抓取成功后**书目录已存在**时写入章节文件（`save_text_prefer_dir`）；目录不存在时本次只返回结果、不落盘，等目录同步后下一次再写。目录是正文唯一副本，不再写 `library_content`。
   - `size_bytes` 用 `content.len()`（UTF-8 字节数）近似。
   - 若书源 `ruleContent` 使用了 `@js:` 且调用了不支持的内置（`java.ajax`/`post`/`getCookie`/`webView*` 等），规则求值抛错，本章抓取失败，返回 `400 internal: ...`；不再像旧版那样返回空正文。
-  - `java.getElements`/`getString`/`getStringList` 在正文规则中可用，但只支持**字面量选择器**，且只作用于当前页 HTML；上限与失败语义见 2.7。JS 超过 `JS_TIMEOUT_MS`（默认 3000ms）预算同样会导致本章抓取失败。
+  - `java.getElements`/`getString`/`getStringList` 在正文规则中可用，但只支持**字面量选择器**，且只作用于当前页 HTML；上限与失败语义见 2.7。JS 超过固定的 3000ms 预算同样会导致本章抓取失败。
 
 ### 6.6 书签：`GET/POST /api/bookmarks`、`DELETE /api/bookmarks/delete`
 
@@ -1824,7 +1824,7 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
   - 其余：`"仅搜索已落盘章节，未抓取章节未参与检索"`。
 - 错误：
   - `400 {"error":"book_id 不能为空"}` / `{"error":"q 不能为空"}` / `{"error":"q 最多 200 字"}`。
-  - `504 {"error":"书内搜索超过 5s 预算，请缩短关键词"}`：查询超过 5 秒（`SEARCH_TIMEOUT_SECS = 5`）。
+  - `504 {"error":"书内搜索超过 5s 预算，请缩短关键词"}`：查询超过固定的 5 秒书内搜索预算。
   - 缺参/JSON 非法 → 400/422 纯文本；`401`；`500`。
 - 行为：
   - **只扫描该书目录里已落盘的章节文件**，不触发任何网络抓取；占位章与未抓取章节不会出现在结果里。
@@ -2620,7 +2620,7 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
 
 ### 6.12.11 后台执行器与安全阀
 
-- 独立低优先级通道：默认 1 个任务并发（`LIBRARY_JOB_PARALLEL`），每任务 3 章并发（`LIBRARY_JOB_CHAPTER_PARALLEL`）。
+- 独立低优先级通道：固定 1 个任务并发、每任务 3 章并发（不再由环境变量调整）。
 - 进程重启后把残留 `running` 任务放回队列，按 `library_job_items` 断点续跑。
 - 书源冷却：任务开始前查 `source_health.cooldown_until`，冷却中的书源把任务推迟到冷却结束（写 `library_jobs.updated_at` 作为「下次可执行时间」），先处理其它书，不占住唯一的下载通道。
 - 来源回填：入馆时只带 `source` 的书，在 worker 加载到真实书源后补写 `origin` / `origin_name` / `book_source_type`（只填空字段，不覆盖已有来源）。
@@ -3810,29 +3810,29 @@ token 无效/过期/文件已删除 → `401`（鉴权中间件）；token 在�
 | `content_cache` | object | 否 | 正文缓存进程内累计：`hits` / `misses` / `hit_rate` / `saves` / `evictions` / `evicted_rows` |
 | `image_cache` | object | 否 | 图片 LRU：`bytes` / `mb` / `items` / `limit_mb`，以及命中计数 `hits` / `misses` / `hit_rate` |
 | `open_user_dbs` | integer | 否 | 当前缓存中的用户连接池数 |
-| `js.enabled` | boolean | 否 | `JS_ENABLED` |
+| `js.enabled` | boolean | 否 | JS 规则总开关（固定 `true`） |
 | `js.last_ms` | integer | 否 | 最近一次 JS 规则耗时；未执行过 0 |
 | `js.max_ms` | integer | 否 | 历史最大耗时 |
-| `js.budget_ms` | integer | 否 | `JS_TIMEOUT_MS` |
-| `http.concurrency` | integer | 否 | 源级并发槽（`HTTP_CONCURRENCY`，1..16） |
-| `http.timeout_secs` | integer | 否 | `HTTP_TIMEOUT_SECS` |
-| `http.max_body_mb` | integer | 否 | `HTTP_MAX_BODY_MB` |
-| `search.per_source_secs` | integer | 否 | `curated` 单源搜索预算（`SEARCH_TIMEOUT_SECS`，默认 8） |
-| `search.per_source_ms` | integer | 否 | 同上，毫秒（= `curated` 的 `deadline_ms` 取值来源） |
-| `search.all_per_source_secs` | integer | 否 | `all` 单源搜索预算（`SEARCH_ALL_TIMEOUT_SECS`，默认 8） |
-| `search.all_per_source_ms` | integer | 否 | 同上，毫秒（= `all` 的 `deadline_ms` 取值来源） |
-| `search.total_curated_secs` | integer | 否 | `scope=curated` 整批预算（`SEARCH_CURATED_BUDGET_SECS`，默认 6） |
-| `search.total_all_secs` | integer | 否 | `scope=all` 整批预算（`SEARCH_ALL_BUDGET_SECS`，默认 40） |
-| `search.source_slots` | integer | 否 | `curated` 的源级槽（= `HTTP_CONCURRENCY`） |
-| `search.all_source_slots` | integer | 否 | `all` 的源级槽（显式设置时为 `min(HTTP_CONCURRENCY,16)`，未设置时 16） |
+| `js.budget_ms` | integer | 否 | JS 规则时间预算（固定 3000ms） |
+| `http.concurrency` | integer | 否 | 全局 HTTP 并发槽（固定 16） |
+| `http.timeout_secs` | integer | 否 | 单次抓取超时（固定 15s） |
+| `http.max_body_mb` | integer | 否 | 响应体上限（固定 5 MiB） |
+| `search.per_source_secs` | integer | 否 | `curated` 单源搜索预算（固定 8s） |
+| `search.per_source_ms` | integer | 否 | 同上，毫秒（固定 8000） |
+| `search.all_per_source_secs` | integer | 否 | `all` 单源搜索预算（固定 8s） |
+| `search.all_per_source_ms` | integer | 否 | 同上，毫秒（固定 8000） |
+| `search.total_curated_secs` | integer | 否 | `scope=curated` 整批预算（固定 6s） |
+| `search.total_all_secs` | integer | 否 | `scope=all` 整批预算（固定 40s） |
+| `search.source_slots` | integer | 否 | `curated` 的源级槽（固定 16） |
+| `search.all_source_slots` | integer | 否 | `all` 的源级槽（固定 16） |
 | `search.comic_slots` / `search.comic_slots_all` | integer | 否 | 漫画源独立小池（小说槽的 1/4，至少 1） |
-| `search.source_concurrency_default` | integer | 否 | 书源未声明 `concurrentRate` 时的每源在飞上限（`SOURCE_CONCURRENCY_DEFAULT`，默认 8） |
+| `search.source_concurrency_default` | integer | 否 | 书源未声明 `concurrentRate` 时的每源在飞上限（固定 8） |
 | `search.source_concurrency_min` / `search.source_concurrency_max` | integer | 否 | 每源在飞上限的夹取范围（1 / 8） |
 | `search.source_limit_waits` | integer | 否 | 进程生命周期内「按源限流导致的等待次数」（超限排队才计数，立即拿到许可不计） |
 | `search.source_limit_wait_ms` | integer | 否 | 上述等待的累计毫秒 |
 | `search.title_filter` | object | 否 | 服务端书名包含过滤的进程内累计计数：`calls`（过滤调用次数）、`raw`（过滤前候选）、`kept`（保留）、`dropped`（书名不含关键词而丢弃）；用于判断过滤是否过狠 |
 
-- 说明：`search` 块与启动日志 `search budgets resolved` 同源，直接反映进程真实生效值；改环境变量后无需再靠日志猜。
+- 说明：`search` 块与启动日志 `search budgets resolved` 同源，直接反映进程真实生效值。搜索预算现已固定为产品默认值，不再随环境变量变化。
 
 - 错误：无（不会 401）。
 - 行为：只含进程级指标，不含任何用户数据；`open_user_dbs` 读取全局缓存锁，失败则 0（不会报错）。
@@ -3925,7 +3925,7 @@ token 无效/过期/文件已删除 → `401`（鉴权中间件）；token 在�
   未命中才回源抓取。管理员在 SPA 里改过的正文/元数据会直接反映到 Kindle。
 - `/k/search` 与 `/api/search`、`/api/search/aggregate` 共用同一份 60s 聚合缓存与书名过滤；缓存未命中时同样写源健康/查询类产出证据，命中缓存不重复计数。`scope=all` 的冷启动仍按整批预算跑满（无 anytime 早停）。
 - `fs`：字号档位 1..4；缺参回落 Cookie `k_fs`，再缺省 2。
-- `vw` / `vh`：视口宽/高（CSS px）。服务端只认请求参数（`VP_MIN=240` – `VP_MAX=2400` 内才采用；宽度下限覆盖手机 360–430），缺参回落环境默认 `KINDLE_VW=1072` / `KINDLE_VH=1268`；显式 `vw` 时页面锁 `width={vw}`，缺参时 meta 为 `width=device-width`（让脚本量出真实 CSS 宽）。两个参数由 `<head>` 内联脚本实测后带回：高取 `min(outerHeight−1, innerHeight)`（`screen.availHeight` 上限保护），宽取 `documentElement.clientWidth`（取不到退 `innerWidth`）。**不读、不写 Cookie**。
+- `vw` / `vh`：视口宽/高（CSS px）。服务端只认请求参数（`VP_MIN=240` – `VP_MAX=2400` 内才采用；宽度下限覆盖手机 360–430），缺参回落内置值 `1072` / `1268`；显式 `vw` 时页面锁 `width={vw}`，缺参时 meta 为 `width=device-width`（让脚本量出真实 CSS 宽）。两个参数由 `<head>` 内联脚本实测后带回：高取 `min(outerHeight−1, innerHeight)`（`screen.availHeight` 上限保护），宽取 `documentElement.clientWidth`（取不到退 `innerWidth`）。**不读、不写 Cookie**。
 - `vmh`：**试验开关**（400–2400，缺省关闭）。给出时 viewport meta 变成 `width=…,height=<vmh>,initial-scale=1,maximum-scale=1,user-scalable=0`，并写 Cookie `k_vmh`（30 天，后续不带参数也沿用）。**清除开关**：`?vmh=0`（或 `vmh=off`）删除该 Cookie（`max-age=0`），本次不输出 `height=`，页面正常渲染不跳转；解析顺序是「先参数、再决定写/删/沿用」，因此带 `vmh=0` 时不会沿用旧 Cookie；非法值（如 `300`）忽略参数、沿用 Cookie，不写也不删。用于在真机对比「带 height 的 meta」与「不带」两种表现——若老引擎认 `height=`，布局视口会变矮，整页平移与右侧竖条应同时消失。探针 `meta_h`/`vw_meta_height` 回读该 meta 的 `height=` 值（没有则 `-`），用于确认是否生效。
 - 视口自校正（服务端 + 两段内联脚本）：①`<head>` 先注入错误兜底（`window.onerror` + `window.__kerr`，用 `<img>` 打点上报 `stage=gerr`），再注入 ES5 标定脚本。v0.3.22 起**不读 Cookie、不写 Cookie、不做 `scrollTo` 标定**（真机 `scrollY`/`scrollTop` 恒 0，标定永不可能成功）：每次进页面现算高 `H = min(outerHeight−1, innerHeight)`（`screen.availHeight` 上限保护，`clientHeight` 兜底）与宽 `W = clientWidth`（取不到退 `innerWidth`，仅在 URL 没带合法 `vw` 时才测）；两者越界（`VP_MIN=240` – `VP_MAX=2400` 之外）不采用。算出后 `location.replace` 一次，把 `vw`/`vh` 写回 URL（`vw` 已有合法值时保留原值，`vh` 始终用本次实测；同一参数只保留一份），`load` 后同一组参数补到页内所有链接，翻页零测量。`window.__kvh` 供探针上报 `rt_h`。
 - 文档高 = 运行时 `vh`（`html`/`body` 同高 `height:{vh}px;overflow:hidden`，像素值，老引擎不支持 `calc`）；顶栏、底栏、正文区、四档行预算、列表分页条数全部由 `vh` 派生（`Vp::layout_h/bar_h/text_h`、`line_budget`、`shelf_layout`、`toc_page_size`、`search_page_size_extra`），**没有固定像素的页面尺寸**。底栏等贴底元素按 `body` 的 `absolute;bottom:0` 排布（该引擎把 `fixed` 锚在布局视口）；`touchmove` 可取消时仍 `preventDefault`，但**已确认真机事件到不了 JS，只作保留手段，不作为主要修复**。
@@ -4081,7 +4081,7 @@ token 无效/过期/文件已删除 → `401`（鉴权中间件）；token 在�
 ### 13.3 超时与重试建议（前端侧）
 
 - 搜索/发现（多源并发）可能耗时较长；需要“先到先渲染”时用两段式 `GET /api/search/start` + `GET /api/search/result`（5.5/5.6），单次 result 请求很短，轮询即可；需要一次性完整结果时可用 `/api/search/aggregate`（60s 缓存可降低重试成本）。
-- 详情/目录/正文抓取受服务端 `BORANLIB_HTTP_TIMEOUT_SECS`（当前实际读取 `HTTP_TIMEOUT_SECS`，默认 15s）限制；失败返回 400，不建议自动无限重试。
+- 详情/目录/正文抓取受服务端固定 15s 超时限制（不再由环境变量调整）；失败返回 400，不建议自动无限重试。
 - 进度上报/统计上报是轻量写库，可失败后下次心跳重试；`position` 与 `chapter_index` 幂等（upsert）。
 - `GET /api/book/search` 有 5s 总预算，超时返回 `504`；不要对同一关键词自动重试，应收窄关键词，或先 `POST /api/book/cache-all` 减少未缓存章节。
 
@@ -4098,21 +4098,20 @@ token 无效/过期/文件已删除 → `401`（鉴权中间件）；token 在�
 | `BORANLIB_ALLOW_REGISTRATION` | `LEGADO_ALLOW_REGISTRATION` | `false` | 是否开放公开自助注册。家庭图书馆默认关闭，账号由管理员在 `POST /api/admin/users` 创建；仅开发/测试需要时设为 `1` |
 | `BORANLIB_JWT_SECRET` | `LEGADO_JWT_SECRET` | `<寮€鍙戝崰浣嶅瘑閽?` | token 签名；**生产环境必须设置且至少 32 字节**，否则拒绝启动 |
 | `BORANLIB_CORS_ORIGINS` | `LEGADO_CORS_ORIGINS` | 空（不添加 CORS 层） | 逗号分隔的精确来源白名单，如 `https://reader.example,http://127.0.0.1:5173`；拒绝 `*` |
-| `BORANLIB_HTTP_CONCURRENCY` | `LEGADO_HTTP_CONCURRENCY` | `16`（1..16） | **出站 HTTP 请求并发**（进程级全局信号量），与「每源在飞上限」叠加：单源先受 `concurrentRate`（默认 8）约束，再参与全局 16 槽竞争。默认 16：2026-11-04 扫参照（同预算 10s、单源 8s）下 8→16 命中源 12.5%→15.8%（+3.3pt），首屏不变；显式设置时 `scope=all` 也取该值（上限 16） |
-| `BORANLIB_SOURCE_CONCURRENCY_DEFAULT` | `LEGADO_SOURCE_CONCURRENCY_DEFAULT` | `8`（1..8） | **每源在飞请求上限的默认值**，仅在书源未声明 `concurrentRate` 时使用；`0`/非法回退 8，超过 8 夹回。默认 8 与旧行为等价；收紧到 2/4 只在同源图片突发时增加排队、RSS 无显著收益（2026-11-05 对照），按设备需要自行下调。运行中改它需重启；单源覆盖见书源字段 `concurrentRate` |
-| `BORANLIB_SEARCH_TIMEOUT_SECS` | `LEGADO_SEARCH_TIMEOUT_SECS` | `8`（5..30） | **curated 单源**搜索预算；影响 `/api/search`、`/api/search/aggregate`、`/api/search/start`、`/api/search/result` 的 `deadline_ms`。只设它、不设任何整批变量时整批预算与它同值（兼容旧部署） |
-| `BORANLIB_SEARCH_ALL_TIMEOUT_SECS` | `LEGADO_SEARCH_ALL_TIMEOUT_SECS` | `8`（5..30） | **all 单源**搜索预算，默认与 `curated` 相同。实测（149 源、16 槽、4 核）：5s 会把「慢但能用」的源全部截断，承载结果的源经常拿不到命中；8s 才能让它们跑完（8s/40s 连续 4 次均命中，5s/25s 只有 1/4）。覆盖不足靠整批预算解决，不要压单源预算。未设置时沿用 `SEARCH_TIMEOUT_SECS` |
-| `BORANLIB_SEARCH_CURATED_BUDGET_SECS` | `LEGADO_SEARCH_CURATED_BUDGET_SECS` | `6`（2..60） | **curated 整批**搜索总预算；优先级高于 `SEARCH_TOTAL_BUDGET_SECS` |
-| `BORANLIB_SEARCH_ALL_BUDGET_SECS` | `LEGADO_SEARCH_ALL_BUDGET_SECS` | `40`（2..60） | **all 整批**搜索总预算；优先级高于 `SEARCH_TOTAL_BUDGET_SECS`。这是**上限**不是固定等待：源少时任务提前结束 |
-| `BORANLIB_SEARCH_TOTAL_BUDGET_SECS` | `LEGADO_SEARCH_TOTAL_BUDGET_SECS` | 按 scope（curated `6` / all `40`，2..60） | **整批**搜索总预算的统一覆盖值（两 scope 同值）；显式按 scope 的变量优先。启动日志打印 `per_source_secs` / `all_per_source_secs` / `total_curated_secs` / `total_all_secs`，`/healthz` 的 `search` 块同源可查 |
-| `BORANLIB_HTTP_TIMEOUT_SECS` | `LEGADO_HTTP_TIMEOUT_SECS` | `15`（3..60） | 单次抓取超时 |
-| `BORANLIB_HTTP_MAX_BODY_MB` | `LEGADO_HTTP_MAX_BODY_MB` | `5`（1..32） | 响应体截断上限 |
-| `BORANLIB_JS_ENABLED` | `LEGADO_JS_ENABLED` | `true` | 书源 JS 规则开关 |
-| `BORANLIB_JS_TIMEOUT_MS` | `LEGADO_JS_TIMEOUT_MS` | `3000`（20..5000） | JS 规则时间预算；脚本执行完后按墙钟耗时判定，超过则规则失败（非硬中断）。200ms 会把慢设备上的漫画图片规则（约 1.4s）误判超时 |
-| `BORANLIB_DB_MAX_OPEN_USERS` | `LEGADO_DB_MAX_OPEN_USERS` | `8`（1..32） | 同时打开的用户库连接池上限 |
-| `BORANLIB_RUST_LOG` | `LEGADO_RUST_LOG` | `info` | 日志级别 |
+| `BORANLIB_DB_BACKUP_KEEP` | `LEGADO_DB_BACKUP_KEEP` | `5`（1..50） | 迁移前自动备份的保留份数 |
+| `BORANLIB_LIBRARY_TEMP_TTL_DAYS` | `LEGADO_LIBRARY_TEMP_TTL_DAYS` | `30`（1..3650） | 临时缓存保留天数；馆藏永不自动删除 |
+| `BORANLIB_LIBRARY_DISK_FLOOR_MB` | `LEGADO_LIBRARY_DISK_FLOOR_MB` | `1024`（0..1048576） | 磁盘安全阀：剩余空间低于该值时暂停后台整本下载 |
+| `BORANLIB_COMIC_SLICE` | `LEGADO_COMIC_SLICE` | `false` | 长条漫画页服务端切片总开关；尺寸/阈值参数仍可用 `BORANLIB_COMIC_SLICE_DW/VH/OV/MU/SD/R` 调整，后续合并到网页设置 |
+| `BORANLIB_EINK_JPEG_QUALITY` | `LEGADO_EINK_JPEG_QUALITY` | `70`（60..90） | 墨水屏转码 JPEG 质量 |
+| `BORANLIB_EINK_JPEG_WIDTH` | `LEGADO_EINK_JPEG_WIDTH` | `1200`（800..1600） | 墨水屏转码目标宽度（只缩不放） |
+| `BORANLIB_EINK_ADAPTIVE` | `LEGADO_EINK_ADAPTIVE` | `false` | 自适应质量：文字页 q85、画面页 q70 |
+| `BORANLIB_EINK_USM` | `LEGADO_EINK_USM` | `false` | 轻量 USM 锐化（样本上 CER 变差，不建议开） |
+| `BORANLIB_PREVIEW_ALLOW_PRIVATE` | `LEGADO_PREVIEW_ALLOW_PRIVATE` | `false` | 规则试跑预览是否允许访问回环/私网/链路本地地址；本地调试才开 |
+| `RUST_LOG` | `—` | `info` | 日志级别（`tracing` 标准变量，不加 `BORANLIB_` 前缀） |
 
-依据：[config.rs](../server/crates/rule-core/src/config.rs#L60-L75)、[main.rs](../server/src/main.rs#L52-L55)、[req.rs](../server/crates/rule-core/src/req.rs#L64-L67)、[auth.rs](../server/src/auth.rs#L225-L243)。
+> **固定运行参数**：搜索预算（单源 8s、curated 整批 6s、all 整批 40s）、结果体积上限 4 MiB、HTTP 抓取并发 16、单次抓取 15s、响应体 5 MiB、图片缓存 64 MiB、图片体 8 MiB、JS 预算 3000ms、用户库连接池 8、迁移自愈开启、馆藏下载并行 1×3、Kindle 兜底视口 1072×1268，以及全部书源评分/体检/分级参数，均已固定为产品默认值。**这些内部参数不再读取环境变量**，设置同名 `BORANLIB_*` / `LEGADO_*` 不会生效；需要调整时改代码重新构建。
+
+依据：[config.rs](../server/crates/rule-core/src/config.rs)、[main.rs](../server/src/main.rs#L52-L55)、[req.rs](../server/crates/rule-core/src/req.rs#L64-L67)、[auth.rs](../server/src/auth.rs#L225-L243)。
 
 ---
 

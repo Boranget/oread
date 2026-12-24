@@ -514,7 +514,7 @@ pub async fn run_bench(
             .collect();
 
     // 每个源内部顺序执行 N 条；源之间用 buffer_unordered 限制在 BENCH_CONCURRENCY。
-    // 真正的 HTTP 并发仍由 req 的全局信号量（HTTP_CONCURRENCY）兜底。
+    // 真正的 HTTP 并发仍由 req 的全局 16 槽信号量兜底。
     if let Some(p) = &progress {
         p.total.store(sources.len(), Ordering::SeqCst);
     }

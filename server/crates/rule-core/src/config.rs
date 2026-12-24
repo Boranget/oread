@@ -87,106 +87,20 @@ fn env_u64(key: &str, default: u64) -> u64 {
         .unwrap_or(default)
 }
 
-/// 显式设置才返回 `Some`（缺省/空串/非法值均视为“未设置”），用于区分默认值与用户覆盖。
-fn env_u64_opt(key: &str) -> Option<u64> {
-    env_prefixed(key).and_then(|v| v.trim().parse::<u64>().ok())
-}
-
-/// 源级并发槽：默认 16（2026-11-04 扫参照：8→16 在同预算下命中源 +3.3pt，
-/// 首屏不变），允许 1..16，超出夹回。
-fn clamp_http_concurrency(n: u64) -> usize {
-    n.clamp(1, MAX_SEARCH_CONCURRENCY) as usize
-}
-
-/// `scope=all` 的源级并发槽：显式设置 `HTTP_CONCURRENCY` 时尊重用户（min(配置,16)），
-/// 未设置时用设备建议值 16。
-fn resolve_all_slots(raw: Option<u64>) -> usize {
-    match raw {
-        Some(n) => n.clamp(1, MAX_SEARCH_CONCURRENCY) as usize,
-        None => MAX_SEARCH_CONCURRENCY as usize,
-    }
-}
-
-/// 搜索并发硬上限：设备实测 16 槽不构成资源瓶颈（VmHWM 46–71 MB）。
+/// 搜索并发上限：设备实测 16 槽不构成资源瓶颈（VmHWM 46–71 MB）。
+/// 家庭部署固定使用该值，不再提供环境变量覆盖。
 const MAX_SEARCH_CONCURRENCY: u64 = 16;
 
 /// 每源在飞请求上限：书源未声明 `concurrentRate` 时的默认值。
 /// 默认 8 与旧行为等价（全局槽 16，单源最多占一半），避免改变既有首屏与开书耗时；
-/// 实测把默认压到 2/4 只在同源图片突发时增加排队，RSS 无显著收益，
-/// 需要按设备收紧的部署用 `BORANLIB_SOURCE_CONCURRENCY_DEFAULT` 覆盖。
+/// 实测把默认压到 2/4 只在同源图片突发时增加排队，RSS 无显著收益。
 pub const SOURCE_CONCURRENCY_DEFAULT: usize = 8;
 pub const SOURCE_CONCURRENCY_MIN: usize = 1;
 pub const SOURCE_CONCURRENCY_MAX: usize = 8;
 
-fn clamp_source_concurrency(n: u64) -> usize {
-    n.clamp(SOURCE_CONCURRENCY_MIN as u64, SOURCE_CONCURRENCY_MAX as u64) as usize
-}
-
-/// 默认每源上限：缺省/0/非法 → [`SOURCE_CONCURRENCY_DEFAULT`]，其余夹取 1–8。
-fn resolve_source_concurrency_default(raw: Option<u64>) -> usize {
-    match raw {
-        Some(0) | None => SOURCE_CONCURRENCY_DEFAULT,
-        Some(n) => clamp_source_concurrency(n),
-    }
-}
-
-/// 单段 JS 规则的默认时间预算（毫秒）。
-///
-/// 200ms 是早期按开发机估算的值：慢设备上腾讯漫画图片规则单次约 1.4s，
-/// 默认配置会把整章图片判超时（0 张）。放宽到 3s 覆盖实测最慢规则并留约 2× 余量；
-/// 预算只影响「确实跑得慢」的规则，常见规则仍是毫秒级，不会因此变慢。
+/// 单段 JS 规则的时间预算（毫秒）。固定 3s：覆盖实测最慢的漫画图片规则（约 1.4s）
+/// 并留约 2× 余量；常见规则仍是毫秒级，不会因此变慢。
 pub const DEFAULT_JS_TIMEOUT_MS: u64 = 3000;
-
-/// 夹取用户设置：默认 [`DEFAULT_JS_TIMEOUT_MS`]，范围 20–5000ms。
-/// 上限 5s 用于兜住写坏的规则，同时保证单个请求的最坏等待有界。
-fn resolve_js_timeout_ms(raw: Option<u64>) -> u64 {
-    raw.unwrap_or(DEFAULT_JS_TIMEOUT_MS).clamp(20, 5000)
-}
-
-/// 解析搜索的三个预算旋钮：返回 `(单源预算, curated 整批, all 整批)`。
-///
-/// - `SEARCH_TIMEOUT_SECS`：curated 单源预算，默认 8s；
-/// - `SEARCH_ALL_TIMEOUT_SECS`：all 单源预算，默认 8s（未设时沿用 `SEARCH_TIMEOUT_SECS`）；
-/// - `SEARCH_CURATED_BUDGET_SECS` / `SEARCH_ALL_BUDGET_SECS`：按 scope 的整批预算；
-/// - `SEARCH_TOTAL_BUDGET_SECS`：两 scope 的整批预算统一覆盖值（优先级低于
-///   上面两个按 scope 的变量）。
-///
-/// 未设置任何整批变量时取 scope 默认（curated 6s / all 40s）。
-/// 兼容旧部署：只显式设置了 `SEARCH_TIMEOUT_SECS` 时，整批预算回落到同值，
-/// 保持“两者同值”的历史语义。
-fn resolve_search_budgets(
-    timeout_raw: Option<u64>,
-    total_raw: Option<u64>,
-    curated_raw: Option<u64>,
-    all_raw: Option<u64>,
-) -> (u64, u64, u64) {
-    let per_source = timeout_raw.unwrap_or(8).clamp(5, 30);
-    // 旧语义只在“完全没有设置任何整批变量”时生效：只设 SEARCH_TIMEOUT_SECS 视为
-    // “两者同值”。一旦显式给了任一整批变量，另一个 scope 就回落到自己的默认值。
-    let legacy = if total_raw.is_none() && curated_raw.is_none() && all_raw.is_none() {
-        timeout_raw.map(|_| per_source)
-    } else {
-        None
-    };
-    let total = total_raw.map(|v| v.clamp(2, 60));
-    let curated = curated_raw
-        .map(|v| v.clamp(2, 60))
-        .or(total)
-        .or(legacy)
-        .unwrap_or(6);
-    let all = all_raw
-        .map(|v| v.clamp(2, 60))
-        .or(total)
-        .or(legacy)
-        .unwrap_or(40);
-    (per_source, curated, all)
-}
-
-/// `scope=all` 的单源预算：显式 `SEARCH_ALL_TIMEOUT_SECS` 优先；
-/// 否则沿用旧变量 `SEARCH_TIMEOUT_SECS`（兼容旧部署）；都没有时取默认 8s。
-fn resolve_all_timeout_budget(all_raw: Option<u64>, timeout_raw: Option<u64>) -> u64 {
-    all_raw.or(timeout_raw).unwrap_or(8).clamp(5, 30)
-}
 
 fn env_bool(key: &str, default: bool) -> bool {
     match env_prefixed(key).map(|v| v.to_ascii_lowercase()) {
@@ -195,7 +109,8 @@ fn env_bool(key: &str, default: bool) -> bool {
     }
 }
 
-/// 服务配置，全部来自环境变量，便于在 100MB 内存的小机上调参。
+/// 服务配置：监听、路径、密钥等启动参数来自环境变量；搜索、并发、书源评分等
+/// 运行参数固定为产品按家庭部署调好的默认值，不再开放环境变量覆盖。
 #[derive(Clone, Debug)]
 pub struct Config {
     pub host: String,
@@ -212,7 +127,7 @@ pub struct Config {
     pub cors_origins: Vec<String>,
 
     // ---- 低资源预算（474 MiB 可用内存的 OpenStick）----
-    /// 全局 HTTP 抓取并发上限（信号量）
+    /// 全局 HTTP 抓取并发上限（信号量，固定 16）
     pub http_concurrency: usize,
     /// 单次抓取超时（秒）
     pub http_timeout_secs: u64,
@@ -241,11 +156,9 @@ pub struct Config {
     /// 唯一约束是落库结果的体积。超过即停止取新源，已发出的请求照常收尾。
     /// 字节数按 `search_job_books.book_json` 的实际长度累计。
     pub search_result_max_bytes: usize,
-    /// `scope=all`（加强搜索）的源级并发槽：用户显式设置 `HTTP_CONCURRENCY` 时取
-    /// `min(配置, 16)`，未显式设置时用 16（设备实测值）。
+    /// `scope=all`（加强搜索）的源级并发槽，固定 16（设备实测值）。
     pub search_all_slots: usize,
-    /// 每源在飞请求上限的默认值（书源未声明 `concurrentRate` 时使用）。
-    /// 范围 1–8，默认 8；`SOURCE_CONCURRENCY_DEFAULT` 可覆盖。
+    /// 每源在飞请求上限的默认值（书源未声明 `concurrentRate` 时使用），固定 8。
     pub source_concurrency_default: usize,
     /// 单响应体大小上限（字节）
     pub http_max_body_bytes: usize,
@@ -268,14 +181,14 @@ pub struct Config {
     pub comic_slice_sd: u8,
     /// 切点搜索半径（CSS px，默认 96）
     pub comic_slice_r: u32,
-    /// `/k` 默认视口宽（CSS px，缺 `vw` 参数时兜底，默认 1072）
+    /// `/k` 内置视口宽（CSS px，缺 `vw` 参数时兜底，固定 1072）
     pub kindle_vw: u32,
-    /// `/k` 默认视口高（CSS px，缺 `vh` 参数时兜底，默认 1268）
+    /// `/k` 内置视口高（CSS px，缺 `vh` 参数时兜底，固定 1268）
     pub kindle_vh: u32,
     /// 书源 JS 规则总开关
     pub js_enabled: bool,
-    /// 单段 JS 规则的时间预算（毫秒，用于超时提示/统计）。
-    /// 默认 [`DEFAULT_JS_TIMEOUT_MS`]，可用 `BORANLIB_JS_TIMEOUT_MS` 覆盖。
+    /// 单段 JS 规则的时间预算（毫秒，用于超时提示/统计），固定
+    /// [`DEFAULT_JS_TIMEOUT_MS`]。
     pub js_timeout_ms: u64,
     /// 同时打开的用户库连接池上限（LRU 关闭）
     pub db_max_open_users: usize,
@@ -283,7 +196,7 @@ pub struct Config {
     pub db_vacuum_convert: bool,
     /// 迁移前自动备份的保留份数（`data/backups` 下最多保留几份，默认 5）
     pub db_backup_keep: usize,
-    /// 是否允许自愈“仅换行差异”的迁移校验和（默认开启）
+    /// 是否允许自愈“仅换行差异”的迁移校验和（固定开启）
     pub migration_repair: bool,
     /// 书源连续失败进入冷却的时长（秒，默认 24h）
     pub source_cooldown_secs: u64,
@@ -341,19 +254,6 @@ pub struct Config {
 
 impl Config {
     pub fn from_env() -> Self {
-        let (search_timeout_secs, search_curated_budget_secs, search_all_budget_secs) =
-            resolve_search_budgets(
-                env_u64_opt("SEARCH_TIMEOUT_SECS"),
-                env_u64_opt("SEARCH_TOTAL_BUDGET_SECS"),
-                env_u64_opt("SEARCH_CURATED_BUDGET_SECS"),
-                env_u64_opt("SEARCH_ALL_BUDGET_SECS"),
-            );
-        // `all` 的单源预算单独可调：默认 5s；旧部署只设 `SEARCH_TIMEOUT_SECS` 时沿用它。
-        let search_all_timeout_secs = resolve_all_timeout_budget(
-            env_u64_opt("SEARCH_ALL_TIMEOUT_SECS"),
-            env_u64_opt("SEARCH_TIMEOUT_SECS"),
-        );
-        let http_concurrency_raw = env_u64_opt("HTTP_CONCURRENCY");
         let production = resolve_production(env_prefixed("ENV"));
         let cors_origins = parse_origin_list(env_prefixed("CORS_ORIGINS"));
         // 切片参数有跨字段约束：overlap 不得超过可用高的 1/4（与 SliceParams 的夹取一致）。
@@ -371,27 +271,21 @@ impl Config {
             allow_registration: env_bool("ALLOW_REGISTRATION", false),
             cors_origins,
 
-            // 并发默认 16：扫参照显示同预算下 8→16 命中源 +3.3pt、首屏不变；上限 16。
-            http_concurrency: clamp_http_concurrency(http_concurrency_raw.unwrap_or(16)),
-            // all 范围：显式设置时尊重用户（min(配置,16)），未设置时用设备建议的 16。
-            search_all_slots: resolve_all_slots(http_concurrency_raw),
-            source_concurrency_default: resolve_source_concurrency_default(env_u64_opt(
-                "SOURCE_CONCURRENCY_DEFAULT",
-            )),
-            http_timeout_secs: env_u64("HTTP_TIMEOUT_SECS", 15).clamp(3, 60),
-            // 单源预算与整批预算分开：curated 8s/6s，all 5s/25s。
-            search_timeout_secs,
-            search_all_timeout_secs,
-            search_curated_budget_secs,
-            search_all_budget_secs,
-            search_result_max_bytes: env_u64("SEARCH_RESULT_MAX_MB", 4).clamp(1, 64) as usize
-                * 1024
-                * 1024,
-            http_max_body_bytes: env_u64("HTTP_MAX_BODY_MB", 5).clamp(1, 32) as usize * 1024 * 1024,
-            image_cache_mb: env_u64("IMAGE_CACHE_MB", 64).clamp(4, 256),
-            image_max_body_bytes: env_u64("IMAGE_MAX_BODY_MB", 8).clamp(1, 32) as usize
-                * 1024
-                * 1024,
+            // 以下为固定运行参数：由产品按 474 MiB 设备统一调好，不再读环境变量。
+            // 并发 16：同预算下 8→16 命中源 +3.3pt、首屏不变；上限 16。
+            http_concurrency: MAX_SEARCH_CONCURRENCY as usize,
+            search_all_slots: MAX_SEARCH_CONCURRENCY as usize,
+            source_concurrency_default: SOURCE_CONCURRENCY_DEFAULT,
+            http_timeout_secs: 15,
+            // 单源预算与整批预算分开：curated 8s/6s，all 8s/40s。
+            search_timeout_secs: 8,
+            search_all_timeout_secs: 8,
+            search_curated_budget_secs: 6,
+            search_all_budget_secs: 40,
+            search_result_max_bytes: 4 * 1024 * 1024,
+            http_max_body_bytes: 5 * 1024 * 1024,
+            image_cache_mb: 64,
+            image_max_body_bytes: 8 * 1024 * 1024,
             comic_slice: env_bool("COMIC_SLICE", false),
             comic_slice_dw: env_u64("COMIC_SLICE_DW", 928).clamp(320, 2000) as u32,
             comic_slice_vh,
@@ -399,40 +293,36 @@ impl Config {
             comic_slice_mu: env_u64("COMIC_SLICE_MU", 200).clamp(0, 255) as u8,
             comic_slice_sd: env_u64("COMIC_SLICE_SD", 30).clamp(0, 255) as u8,
             comic_slice_r: env_u64("COMIC_SLICE_R", 96).clamp(8, 480) as u32,
-            // `/k` 视口兜底：请求带 `vw`/`vh` 时以请求为准，缺参才用这两个环境默认值。
-            kindle_vw: env_u64("KINDLE_VW", 1072).clamp(240, 2400) as u32,
-            kindle_vh: env_u64("KINDLE_VH", 1268).clamp(480, 2400) as u32,
-            js_enabled: env_bool("JS_ENABLED", true),
-            js_timeout_ms: resolve_js_timeout_ms(env_u64_opt("JS_TIMEOUT_MS")),
-            db_max_open_users: env_u64("DB_MAX_OPEN_USERS", 8).clamp(1, 32) as usize,
-            db_vacuum_convert: env_bool("DB_VACUUM_CONVERT", false),
+            // `/k` 视口兜底：请求带 `vw`/`vh` 时以请求为准，缺参才用内置值。
+            kindle_vw: 1072,
+            kindle_vh: 1268,
+            js_enabled: true,
+            js_timeout_ms: DEFAULT_JS_TIMEOUT_MS,
+            db_max_open_users: 8,
+            db_vacuum_convert: false,
             db_backup_keep: env_u64("DB_BACKUP_KEEP", 5).clamp(1, 50) as usize,
-            migration_repair: env_bool("MIGRATION_REPAIR", true),
-            source_cooldown_secs: env_u64("SOURCE_COOLDOWN_SECS", 24 * 3600).clamp(60, 30 * 86400),
-            source_tier_preferred_min_score: env_u64("SOURCE_TIER_PREFERRED_MIN_SCORE", 70)
-                .clamp(0, 100) as i32,
-            source_tier_quarantine_below_score: env_u64("SOURCE_TIER_QUARANTINE_BELOW_SCORE", 30)
-                .clamp(0, 100) as i32,
-            source_tier_promote_streak: env_u64("SOURCE_TIER_PROMOTE_STREAK", 3).clamp(1, 20)
-                as i64,
-            source_tier_demote_streak: env_u64("SOURCE_TIER_DEMOTE_STREAK", 2).clamp(1, 20) as i64,
-            source_tier_update_margin: env_u64("SOURCE_TIER_UPDATE_MARGIN", 5).clamp(0, 50) as i32,
-            source_score_w_connect: env_u64("SOURCE_SCORE_W_CONNECT", 25).clamp(0, 100) as i32,
-            source_score_w_rule: env_u64("SOURCE_SCORE_W_RULE", 15).clamp(0, 100) as i32,
-            source_score_w_hit: env_u64("SOURCE_SCORE_W_HIT", 30).clamp(0, 100) as i32,
-            source_score_w_parse: env_u64("SOURCE_SCORE_W_PARSE", 15).clamp(0, 100) as i32,
-            source_score_w_ttfb: env_u64("SOURCE_SCORE_W_TTFB", 15).clamp(0, 100) as i32,
-            source_bench_samples: env_u64("SOURCE_BENCH_SAMPLES", 5).clamp(1, 20) as usize,
-            source_bench_w_hit: env_u64("SOURCE_BENCH_W_HIT", 60).clamp(0, 100) as i32,
-            source_bench_w_latency: env_u64("SOURCE_BENCH_W_LATENCY", 30).clamp(0, 100) as i32,
-            source_bench_w_fail: env_u64("SOURCE_BENCH_W_FAIL", 10).clamp(0, 100) as i32,
-            source_bench_gap: env_u64("SOURCE_BENCH_GAP", 8).clamp(1, 100) as i32,
-            source_bench_min: env_u64("SOURCE_BENCH_MIN", 8).clamp(1, 50) as usize,
-            source_bench_max: env_u64("SOURCE_BENCH_MAX", 14).clamp(1, 50) as usize,
-            source_bench_comic_min: env_u64("SOURCE_BENCH_COMIC_MIN", 3).clamp(1, 50) as usize,
-            source_bench_comic_max: env_u64("SOURCE_BENCH_COMIC_MAX", 14).clamp(1, 50) as usize,
-            source_bench_interval_hours: env_u64("SOURCE_BENCH_INTERVAL_HOURS", 72)
-                .clamp(1, 24 * 30),
+            migration_repair: true,
+            source_cooldown_secs: 24 * 3600,
+            source_tier_preferred_min_score: 70,
+            source_tier_quarantine_below_score: 30,
+            source_tier_promote_streak: 3,
+            source_tier_demote_streak: 2,
+            source_tier_update_margin: 5,
+            source_score_w_connect: 25,
+            source_score_w_rule: 15,
+            source_score_w_hit: 30,
+            source_score_w_parse: 15,
+            source_score_w_ttfb: 15,
+            source_bench_samples: 5,
+            source_bench_w_hit: 60,
+            source_bench_w_latency: 30,
+            source_bench_w_fail: 10,
+            source_bench_gap: 8,
+            source_bench_min: 8,
+            source_bench_max: 14,
+            source_bench_comic_min: 3,
+            source_bench_comic_max: 14,
+            source_bench_interval_hours: 72,
             preview_allow_private: env_bool("PREVIEW_ALLOW_PRIVATE", false),
             web_dir: env_prefixed("WEB_DIR")
                 .filter(|v| !v.trim().is_empty())
@@ -442,9 +332,8 @@ impl Config {
             library_disk_floor_bytes: env_u64("LIBRARY_DISK_FLOOR_MB", 1024).clamp(0, 1024 * 1024)
                 * 1024
                 * 1024,
-            library_job_parallel: env_u64("LIBRARY_JOB_PARALLEL", 1).clamp(1, 4) as usize,
-            library_job_chapter_parallel: env_u64("LIBRARY_JOB_CHAPTER_PARALLEL", 3).clamp(1, 8)
-                as usize,
+            library_job_parallel: 1,
+            library_job_chapter_parallel: 3,
         }
     }
 
@@ -518,152 +407,6 @@ mod tests {
             lookup_prefixed("PORT", lookup_from(&map)).as_deref(),
             Some("3000")
         );
-    }
-
-    // 预算拆分：都不设置 → curated 8s/6s，all 8s/40s
-    #[test]
-    fn default_search_budgets_are_split() {
-        assert_eq!(resolve_search_budgets(None, None, None, None), (8, 6, 40));
-    }
-
-    // `all` 的单源预算默认 8s；显式设置时夹取到 5..30
-    #[test]
-    fn all_per_source_budget_defaults_to_eight() {
-        assert_eq!(resolve_all_timeout_budget(None, None), 8);
-        assert_eq!(resolve_all_timeout_budget(Some(9), None), 9);
-        // 旧部署只设 SEARCH_TIMEOUT_SECS 时沿用它，避免行为突然变化
-        assert_eq!(resolve_all_timeout_budget(None, Some(10)), 10);
-        // 显式按 scope 的值优先，且越界夹取
-        assert_eq!(resolve_all_timeout_budget(Some(2), Some(10)), 5);
-        assert_eq!(resolve_all_timeout_budget(Some(99), None), 30);
-    }
-
-    // 独立生效：总预算设置后不再等于单源预算（两 scope 同值）
-    #[test]
-    fn search_budgets_are_independent() {
-        assert_eq!(
-            resolve_search_budgets(Some(6), Some(25), None, None),
-            (6, 25, 25)
-        );
-        assert_eq!(
-            resolve_search_budgets(Some(6), Some(8), None, None),
-            (6, 8, 8)
-        );
-    }
-
-    // 按 scope 的整批预算：SEARCH_ALL_BUDGET_SECS 只改 all，curated 仍取默认
-    #[test]
-    fn scope_specific_total_budget_overrides() {
-        assert_eq!(
-            resolve_search_budgets(None, None, None, Some(15)),
-            (8, 6, 15)
-        );
-        assert_eq!(
-            resolve_search_budgets(None, None, Some(8), Some(15)),
-            (8, 8, 15)
-        );
-        // 显式按 scope 的值优先于统一覆盖值
-        assert_eq!(
-            resolve_search_budgets(Some(8), Some(25), Some(8), Some(15)),
-            (8, 8, 15)
-        );
-    }
-
-    // 兼容：只设旧变量 SEARCH_TIMEOUT_SECS 时两者同值（历史语义）
-    #[test]
-    fn legacy_timeout_only_keeps_both_equal() {
-        assert_eq!(
-            resolve_search_budgets(Some(10), None, None, None),
-            (10, 10, 10)
-        );
-        // 越界也按夹取后的单源值回落，避免日志与实际不一致
-        assert_eq!(
-            resolve_search_budgets(Some(40), None, None, None),
-            (30, 30, 30)
-        );
-    }
-
-    // 越界夹取：单源 5..30，整批 2..60
-    #[test]
-    fn search_budgets_are_clamped() {
-        assert_eq!(
-            resolve_search_budgets(Some(3), Some(1), Some(0), Some(99)),
-            (5, 2, 60)
-        );
-        assert_eq!(
-            resolve_search_budgets(Some(99), None, None, None),
-            (30, 30, 30)
-        );
-    }
-
-    // 只指定 all 整批时，curated 仍取自己的默认 6s，不被旧的“两者同值”污染
-    #[test]
-    fn setting_one_scope_does_not_leak_per_source_into_other_scope() {
-        assert_eq!(
-            resolve_search_budgets(Some(30), None, None, Some(10)),
-            (30, 6, 10)
-        );
-    }
-
-    // 并发夹取：允许 16、17 夹回 16、0 夹到 1
-    #[test]
-    fn http_concurrency_is_clamped_to_16() {
-        assert_eq!(clamp_http_concurrency(8), 8);
-        assert_eq!(clamp_http_concurrency(16), 16, "16 应被允许");
-        assert_eq!(clamp_http_concurrency(17), 16, "17 应夹到 16");
-        assert_eq!(clamp_http_concurrency(0), 1);
-    }
-
-    // 默认并发槽是 16（扫参结论），未显式设置时 all 搜索也拿 16 槽
-    #[test]
-    fn default_concurrency_is_16() {
-        assert_eq!(clamp_http_concurrency(16), 16);
-        assert_eq!(resolve_all_slots(None), 16);
-    }
-
-    // all 范围的并发：用户设 4 → 4；未设置 → 16；设 32 → 16
-    #[test]
-    fn all_scope_slots_respect_explicit_setting() {
-        assert_eq!(resolve_all_slots(Some(4)), 4, "用户显式调低应生效");
-        assert_eq!(resolve_all_slots(None), 16, "未设置时用设备建议 16");
-        assert_eq!(resolve_all_slots(Some(32)), 16, "超过 16 夹回");
-        assert_eq!(resolve_all_slots(Some(0)), 1);
-    }
-
-    // 每源在飞上限默认值：缺省/0 → 8；1..8 原样；>8 夹到 8
-    #[test]
-    fn source_concurrency_default_is_resolved_and_clamped() {
-        assert_eq!(resolve_source_concurrency_default(None), 8);
-        assert_eq!(resolve_source_concurrency_default(Some(0)), 8, "0 回退默认");
-        assert_eq!(resolve_source_concurrency_default(Some(1)), 1);
-        assert_eq!(resolve_source_concurrency_default(Some(2)), 2);
-        assert_eq!(resolve_source_concurrency_default(Some(8)), 8);
-        assert_eq!(
-            resolve_source_concurrency_default(Some(9)),
-            8,
-            "超过 8 夹回"
-        );
-        assert_eq!(resolve_source_concurrency_default(Some(99)), 8);
-    }
-
-    // JS 预算：默认 3s（覆盖腾讯漫画图片规则实测 1.4s），显式值原样生效
-    #[test]
-    fn js_timeout_defaults_to_3000() {
-        assert_eq!(resolve_js_timeout_ms(None), DEFAULT_JS_TIMEOUT_MS);
-        assert_eq!(resolve_js_timeout_ms(None), 3000);
-        assert_eq!(resolve_js_timeout_ms(Some(1000)), 1000);
-        assert_eq!(resolve_js_timeout_ms(Some(3000)), 3000);
-    }
-
-    // JS 预算夹取边界：下限 20ms、上限 5000ms（写坏的规则也不至于让请求无限等）
-    #[test]
-    fn js_timeout_is_clamped_to_20_5000() {
-        assert_eq!(resolve_js_timeout_ms(Some(0)), 20);
-        assert_eq!(resolve_js_timeout_ms(Some(19)), 20);
-        assert_eq!(resolve_js_timeout_ms(Some(20)), 20);
-        assert_eq!(resolve_js_timeout_ms(Some(5000)), 5000);
-        assert_eq!(resolve_js_timeout_ms(Some(5001)), 5000);
-        assert_eq!(resolve_js_timeout_ms(Some(u64::MAX)), 5000);
     }
 
     // 生产判定：显式值优先；未设置时 debug=开发、release=生产。

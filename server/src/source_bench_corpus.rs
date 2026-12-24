@@ -10,7 +10,7 @@ pub const PER_SAMPLE_BUDGET_SECS: u64 = 5;
 pub const BATCH_BUDGET_SECS: u64 = 60;
 pub const MAX_BATCH_BUDGET_SECS: u64 = 600;
 /// 手动体检（用户点「跑一次体检」）的源并发数；真正的 HTTP 并发仍由
-/// `req` 全局信号量（HTTP_CONCURRENCY）兜底。
+/// `req` 的全局 16 槽信号量兜底。
 pub const BENCH_CONCURRENCY: usize = 8;
 /// 后台自动体检的源并发数：与用户搜索共用同一台小设备，降到 4，
 /// 避免 8 路体检抢光带宽/连接，让用户搜索里的正常源被全局预算截断。

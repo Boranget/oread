@@ -261,17 +261,17 @@ pub fn search_budget() -> Duration {
     runtime().search_budget_for(SearchScope::Curated)
 }
 
-/// 按 scope 的单源预算：curated 用 `SEARCH_TIMEOUT_SECS`（默认 8s），
-/// all 用 `SEARCH_ALL_TIMEOUT_SECS`（默认 5s）。
+/// 按 scope 的单源预算：curated / all 均固定 8s。
 ///
 /// `all` 要覆盖上百个源：单源预算越长，16 个并发槽越容易被慢站占满，
-/// 同预算下跑到的源越少（实测 8s→5s 覆盖 20 → 90 个源）。
+/// 同预算下跑到的源越少（实测 8s→5s 覆盖 20 → 90 个源）；产品仍选 8s，
+/// 让「慢但能用」的源跑完，覆盖不足由整批预算解决。
 pub fn search_budget_for(scope: SearchScope) -> Duration {
     runtime().search_budget_for(scope)
 }
 
 /// 一次聚合搜索的整批时长上限（含排队）。与单源预算独立：
-/// 按 scope 取已解析值（curated 默认 6s / all 默认 10s）。
+/// 按 scope 取固定值（curated 6s / all 40s）。
 pub fn search_total_budget(scope: SearchScope) -> Duration {
     runtime().search_total_budget(scope)
 }
