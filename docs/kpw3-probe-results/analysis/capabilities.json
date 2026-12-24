@@ -1,0 +1,286 @@
+{
+  "meta": {
+    "target": "Kindle Paperwhite 3 (Silk) 内置浏览器",
+    "photos": 10,
+    "photo_dir": "analysis/photos/01.jpg … 10.jpg",
+    "probe_version_on_device": "v1.0.0（照片拍摄时的页面版本）",
+    "probe_version_fixed": "v1.0.1（存在性判定改用 typeof，新增触摸点击计数）",
+    "device_url": "192.168.1.30:8000",
+    "server_client_ip": "192.168.1.64",
+    "generated": "2026-11-02"
+  },
+  "reconciliation": {
+    "summary": "照片里的上报 id 为 RHLB 与 3N99；RHLB 的 JSON 确实生成在远端机器上（07 号照片 /last 里有 20261102-220939-RHLB.json），但该文件不在本机，无法做逐字段 diff。3N99 是 /plain 页，无 JS 不上报。其余照片没有独立 id。",
+    "items": [
+      {
+        "id": "RHLB",
+        "srv_time": "2026-11-02 22:09:38",
+        "photos": ["02", "04", "06", "08", "09", "10"],
+        "remote_json": "20261102-220939-RHLB.json",
+        "evidence": "07 号照片为 /last 页面，列表里只有这一条，路径 D:\\projects\\read\\reports，客户端时间 14:09:38 GMT+0000",
+        "local_json": "不存在（本机 reports/ 里 8 条都是桌面 Chrome 自测记录）",
+        "diff_status": "无法比对",
+        "note": "id、SRV 时间与客户端时间三者自洽，键 RHLB 唯一"
+      },
+      {
+        "id": "3N99",
+        "srv_time": "2026-11-02 22:11:08",
+        "photos": ["05"],
+        "remote_json": null,
+        "evidence": "05 号为 /plain，页面 verdict 为 NO JS",
+        "local_json": "不存在",
+        "diff_status": "无 JSON 可比（无 JS 不上报）",
+        "note": "/plain 页只会显示服务端请求头，不会 POST"
+      },
+      {
+        "id": "不可读",
+        "srv_time": "不可读",
+        "photos": ["01", "03"],
+        "remote_json": null,
+        "evidence": "两张 /plain 照片倒置且左右被裁，右上 id/SRV 区在画面外",
+        "local_json": "不存在",
+        "diff_status": "无 JSON 可比",
+        "note": "不猜 id"
+      }
+    ],
+    "conclusion": "这批照片没有可本地打开的对应 JSON；能确认的是 RHLB 这一轮在远端成功落盘。逐项能力只能以照片上的回读值为准。"
+  },
+  "aggregate": {
+    "consistent_all": "A1 除 const 外全 MISS；A2 除 JSON、Date.now 外全 MISS；B1 flex/grid 全 NO、fixed/sticky/box-shadow/transform/transition/opacity 全 OK；C1/C2/C3 在 02/04/06/08/09/10 六张上逐字一致",
+    "divergent": [
+      {
+        "item": "requestAnimationFrame",
+        "values": "02 读作 OK；06/09/10 读作 MISS",
+        "judgement": "以 06/09/10 的多数为准，02 为误读/被遮挡；该项需 v1.0.1 复测",
+        "photos": ["02", "06", "09", "10"]
+      },
+      {
+        "item": "自检行 scrollHeight",
+        "values": "06/08 读作 1268；02 一度读作 1248；07 的 /last JSON 记为 docSH 1167 / innerH 1268",
+        "judgement": "老引擎自检口径不稳定（且 fixed 块可能参与计算），以“无 OVERFLOW 红标 + 视觉一屏”为准",
+        "photos": ["02", "06", "08"]
+      },
+      {
+        "item": "border-radius",
+        "values": "B1 探测 NO /丢弃；D3 视觉左块圆角可见",
+        "judgement": "疑似 -webkit- 前缀导致的探测假阴，v1.0.1 已加前缀回退",
+        "photos": ["02", "06", "09", "10"]
+      }
+    ],
+    "false_negative_fixed": "旧 hasFn 用 typeof === \"function\"，把老 WebKit 的 host object 全判成 MISS；证据最硬的是 XHR：页面 A3 写 MISS，但 C3 上报成功、/last 里有记录。"
+  },
+  "groups": [
+    {
+      "group": "A1 ES6 语法（new Function 字符串编译）",
+      "items": [
+        {"item": "let", "value": "MISS", "status": "全部一致", "photos": ["02","04","06","08","09","10"]},
+        {"item": "const", "value": "OK", "status": "全部一致", "photos": ["02","04","06","08","09","10"]},
+        {"item": "箭头函数", "value": "MISS", "status": "全部一致", "photos": ["02","04","06","08","09","10"]},
+        {"item": "模板字符串", "value": "MISS", "status": "全部一致", "photos": ["02","04","06","08","09","10"]},
+        {"item": "class", "value": "MISS", "status": "全部一致", "photos": ["02","04","06","08","09","10"]},
+        {"item": "解构", "value": "MISS", "status": "全部一致", "photos": ["02","04","06","08","09","10"]},
+        {"item": "默认参数", "value": "MISS", "status": "全部一致", "photos": ["02","04","06","08","09","10"]},
+        {"item": "for...of", "value": "MISS", "status": "全部一致", "photos": ["02","04","06","08","09","10"]},
+        {"item": "展开运算符", "value": "MISS", "status": "全部一致", "photos": ["02","04","06","08","09","10"]}
+      ],
+      "note": "const OK 而 let MISS 说明它支持 ES5.1 的 const（老 Safari 的 const 是受限语义），不能当 ES6 用"
+    },
+    {
+      "group": "A2 运行时对象（存在性）",
+      "items": [
+        {"item": "Promise", "value": "MISS", "status": "全部一致", "false_negative_v101": "unlikely（WebKit 534 时代确实没有）", "photos": ["02","04","06","08","09","10"]},
+        {"item": "fetch", "value": "MISS", "status": "全部一致", "false_negative_v101": "unlikely", "photos": ["02","04","06","08","09","10"]},
+        {"item": "Symbol", "value": "MISS", "status": "全部一致", "false_negative_v101": "unlikely", "photos": ["02","04","06","08","09","10"]},
+        {"item": "Map", "value": "MISS", "status": "全部一致", "false_negative_v101": "unlikely", "photos": ["02","04","06","08","09","10"]},
+        {"item": "Set", "value": "MISS", "status": "全部一致", "false_negative_v101": "unlikely", "photos": ["02","04","06","08","09","10"]},
+        {"item": "WeakMap", "value": "MISS", "status": "全部一致", "false_negative_v101": "unlikely", "photos": ["02","04","06","08","09","10"]},
+        {"item": "Object.assign", "value": "MISS", "status": "全部一致", "false_negative_v101": "unlikely", "photos": ["02","04","06","08","09","10"]},
+        {"item": "Array.from", "value": "MISS", "status": "全部一致", "false_negative_v101": "unlikely", "photos": ["02","04","06","08","09","10"]},
+        {"item": "Array#includes", "value": "MISS", "status": "全部一致", "false_negative_v101": "unlikely", "photos": ["02","04","06","08","09","10"]},
+        {"item": "String#startsWith", "value": "MISS", "status": "全部一致", "false_negative_v101": "unlikely", "photos": ["02","04","06","08","09","10"]},
+        {"item": "Number.isNaN", "value": "MISS", "status": "全部一致", "false_negative_v101": "suspected（静态方法，非 host object，但需复测）", "photos": ["02","04","06","08","09","10"]},
+        {"item": "JSON", "value": "OK", "status": "全部一致", "photos": ["02","04","06","08","09","10"]},
+        {"item": "Date.now", "value": "OK", "status": "全部一致", "photos": ["02","04","06","08","09","10"]}
+      ],
+      "note": "以上 MISS 一律按“假阴性，v1.0.1 已修正”口径重读——但老引擎本就不具备 ES6 内置对象，修正后预计仍为 MISS；最终以 v1.0.1 复测为准"
+    },
+    {
+      "group": "A3 存储 / 网络 / 绘图",
+      "items": [
+        {"item": "localStorage", "value": "OK", "status": "全部一致", "photos": ["02","04","06","08","09","10"]},
+        {"item": "sessionStorage", "value": "OK", "status": "全部一致", "photos": ["02","04","06","08","09","10"]},
+        {"item": "XMLHttpRequest", "value": "MISS（旧口径）", "status": "全部一致但结论错", "false_negative_v101": "confirmed（C3 上报 OK RHLB 反证，host object）", "photos": ["02","04","06","08","09","10"]},
+        {"item": "WebSocket", "value": "MISS", "status": "全部一致", "false_negative_v101": "suspected（构造器可能是 host object，需复测）", "photos": ["02","04","06","08","09","10"]},
+        {"item": "canvas", "value": "OK", "status": "全部一致", "photos": ["02","04","06","08","09","10"]},
+        {"item": "canvas.getContext('2d')", "value": "OK", "status": "全部一致", "photos": ["02","04","06","08","09","10"]},
+        {"item": "requestAnimationFrame", "value": "MISS（06/09/10）/OK（02）", "status": "有分歧", "photos": ["02","06","09","10"]},
+        {"item": "addEventListener", "value": "OK", "status": "全部一致", "photos": ["02","04","06","08","09","10"]},
+        {"item": "FileReader", "value": "MISS", "status": "全部一致", "false_negative_v101": "suspected（构造器，host object 可能被误判）", "photos": ["02","04","06","08","09","10"]},
+        {"item": "Blob", "value": "MISS", "status": "全部一致", "false_negative_v101": "suspected", "photos": ["02","04","06","08","09","10"]}
+      ],
+      "note": "XHR 可用是这一组唯一被独立证据锁定的结论；rAF 在老 Safari 通常只有 webkitRequestAnimationFrame 前缀版"
+    },
+    {
+      "group": "A4 触摸 / 事件模型",
+      "items": [
+        {"item": "ontouchstart", "value": "NO", "status": "全部一致", "photos": ["02","04","06","08","09","10"]},
+        {"item": "onclick", "value": "YES", "status": "全部一致", "photos": ["02","04","06","08","09","10"]},
+        {"item": "navigator.maxTouchPoints", "value": "n/a（不存在）", "status": "全部一致", "photos": ["02","04","06","08","09","10"]}
+      ],
+      "conclusion": "属性缺失，不能判定“不支持触摸”；待 v1.0.1 的 60×60“点我”方块真触发（touchstart/move/end + mousedown/click 计数）确认。v1.0.1 同时新增 TouchEvent in window、documentElement 上的 ontouchstart、createTouch、createEvent('TouchEvent') 四项旁证。",
+      "desktop_reference": "桌面 Chrome 口径下按钮为 60×60、位置 (1006,1165)，点击后 MD1 CK1、TS/TM/TE 均为 0——无触摸屏时这就是预期结果，不能作为 KPW3 结论"
+    },
+    {
+      "group": "B1 CSS 基础",
+      "items": [
+        {"item": "flexbox", "value": "NO / display:block", "status": "全部一致", "photos": ["02","04","06","08","09","10"]},
+        {"item": "grid", "value": "NO / display:block", "status": "全部一致", "photos": ["02","04","06","08","09","10"]},
+        {"item": "position:fixed", "value": "OK / fixed（回读）", "status": "全部一致", "photos": ["02","04","06","08","09","10"]},
+        {"item": "position:sticky", "value": "OK / 回退为 absolute", "status": "全部一致", "photos": ["02","04","06","08","09","10"]},
+        {"item": "border-radius", "value": "NO / 丢弃", "status": "全部一致但存疑", "false_negative_v101": "suspected（D3 圆角肉眼可见，疑 -webkit- 前缀；v1.0.1 已加前缀回退）", "photos": ["02","04","06","08","09","10"]},
+        {"item": "box-shadow", "value": "OK", "status": "全部一致", "photos": ["02","04","06","08","09","10"]},
+        {"item": "transform", "value": "OK", "status": "全部一致", "photos": ["02","04","06","08","09","10"]},
+        {"item": "transition", "value": "OK", "status": "全部一致", "photos": ["02","04","06","08","09","10"]},
+        {"item": "opacity", "value": "OK", "status": "全部一致", "photos": ["02","04","06","08","09","10"]}
+      ],
+      "note": "sticky 的 OK 是回退值，实际等价 absolute，不能当 sticky 用"
+    },
+    {
+      "group": "B2 CSS 单位 / 媒体查询",
+      "items": [
+        {"item": "20vw", "value": "OK 100px（旧口径，假阳）", "status": "全部一致但结论错", "false_negative_v101": "假阳：回读落在 100px 基线上；D5 视觉证实 vw 无效", "photos": ["02","04","06","08","09","10"]},
+        {"item": "calc()", "value": "OK 100px（假阳）", "status": "全部一致但结论错", "false_negative_v101": "假阳（同上）；v1.0.1 改为与期望值比对", "photos": ["02","04","06","08","09","10"]},
+        {"item": "clamp()", "value": "OK 100px（假阳）", "status": "全部一致但结论错", "false_negative_v101": "假阳；v1.0.1 改为与期望值比对", "photos": ["02","04","06","08","09","10"]},
+        {"item": "object-fit", "value": "OK", "status": "全部一致", "photos": ["02","04","06","08","09","10"]},
+        {"item": "@media (monochrome)", "value": "NO", "status": "全部一致", "photos": ["02","04","06","08","09","10"]},
+        {"item": "@media (update:slow)", "value": "NO", "status": "全部一致", "photos": ["02","04","06","08","09","10"]},
+        {"item": "@media (hover:hover)", "value": "NO", "status": "全部一致", "photos": ["02","04","06","08","09","10"]},
+        {"item": "@media (pointer:coarse)", "value": "NO", "status": "全部一致", "photos": ["02","04","06","08","09","10"]}
+      ]
+    },
+    {
+      "group": "C1 运行环境",
+      "items": [
+        {"item": "window.innerWidth × innerHeight", "value": "1072 × 1268", "status": "全部一致", "photos": ["02","04","06","08","09","10"]},
+        {"item": "window.outerWidth × outerHeight", "value": "1072 × 1232", "status": "全部一致", "photos": ["02","04","06","08","09","10"]},
+        {"item": "screen.width × height", "value": "1072 × 1448", "status": "全部一致", "photos": ["02","04","06","08","09","10"]},
+        {"item": "screen.availWidth × availHeight", "value": "1072 × 1448", "status": "全部一致", "photos": ["02","04","06","08","09","10"]},
+        {"item": "devicePixelRatio", "value": "1.796407222747802", "status": "全部一致", "photos": ["02","04","06","08","09","10"]},
+        {"item": "screen.colorDepth", "value": "8", "status": "全部一致", "photos": ["02","04","06","08","09","10"]},
+        {"item": "navigator.platform", "value": "Linux armv7l", "status": "全部一致", "photos": ["02","04","06","08","09","10"]},
+        {"item": "navigator.vendor", "value": "Apple Inc.", "status": "全部一致", "photos": ["02","04","06","08","09","10"]},
+        {"item": "navigator.language", "value": "zh-CN", "status": "全部一致", "photos": ["02","04","06","08","09","10"]},
+        {"item": "document.compatMode", "value": "CSS1Compat", "status": "全部一致", "photos": ["02","04","06","08","09","10"]},
+        {"item": "documentElement.clientWidth", "value": "1072", "status": "全部一致", "photos": ["02","04","06","08","09","10"]},
+        {"item": "body.clientWidth × clientHeight", "value": "1072 × 1167", "status": "全部一致", "photos": ["02","04","06","08","09","10"]},
+        {"item": "scrollX / scrollY", "value": "0 / 0", "status": "全部一致", "photos": ["02","04","06","08","09","10"]}
+      ],
+      "ua": {
+        "navigator.userAgent": "Mozilla/5.0 (X11; U; Linux armv7l; zh-CN) AppleWebKit/534.26+ ... Safari/534.26+",
+        "request_header_user_agent": "… Android; en-us … AppleWebKit/531.2+ … Safari/531.2+ Kindle/3.0+",
+        "conflict": "页面内 UA 是 534.26+，请求头带 Kindle/3.0+ 且为 531.2+；两套 UA 不一致，说明有中间层在改写请求头"
+      }
+    },
+    {
+      "group": "C2 服务端请求头",
+      "items": [
+        {"item": "Accept", "value": "text/html,application/xhtml+xml,xm…（截断）", "status": "全部一致", "photos": ["01","02","04","06","08","09","10"]},
+        {"item": "Accept-Encoding", "value": "gzip", "status": "全部一致", "photos": ["01","02","04","06","08","09","10"]},
+        {"item": "Accept-Language", "value": "zh-CN", "status": "全部一致", "photos": ["01","02","04","06","08","09","10"]},
+        {"item": "Remote-Addr", "value": "192.168.1.64", "status": "全部一致", "photos": ["01","02","04","06","08","09","10"]}
+      ]
+    },
+    {
+      "group": "C3 性能 / 图片 / 报错",
+      "items": [
+        {"item": "navigationStart → DOM ready", "value": "n/a（无 navigationTiming）", "status": "全部一致", "photos": ["02","04","06","08","09","10"]},
+        {"item": "navigationStart → load", "value": "n/a（无 navigationTiming）", "status": "全部一致", "photos": ["02","04","06","08","09","10"]},
+        {"item": "图片数 / 加载失败", "value": "0 / 0", "status": "全部一致", "photos": ["02","04","06","08","09","10"]},
+        {"item": "首个 JS 报错", "value": "none", "status": "全部一致", "photos": ["02","04","06","08","09","10"]},
+        {"item": "XHR 上报", "value": "OK RHLB", "status": "全部一致", "photos": ["02","04","06","08","09","10"]}
+      ]
+    }
+  ],
+  "visual_bands": [
+    {"band": "D1 flex 并排", "expected": "三块横向并排", "observed": "上下堆叠", "verdict": "flex 未生效（与 B1 flex NO 一致）", "photos": ["02","06","09","10"]},
+    {"band": "D2 position:fixed 角标", "expected": "FIXED 绿块贴视口右下角", "observed": "虚线框内没有角标，整页右下角也未见 FIXED 块", "verdict": "回读说 fixed OK，但视觉未出现——不能判定 fixed 可用；疑角标落在被裁掉的 20px 区域或 fixed 未真正生效", "photos": ["02","06","09","10"]},
+    {"band": "D3 border-radius", "expected": "左块四角圆、右块方", "observed": "左块圆角肉眼可见", "verdict": "radius 实际可用 → B1 的 NO 是假阴（前缀）", "photos": ["02","06","09","10"]},
+    {"band": "D4 渐变", "expected": "左块渐变、右块纯色", "observed": "左块渐变明显，右块纯色", "verdict": "-webkit-linear-gradient 有效", "photos": ["02","06","09","10"]},
+    {"band": "D5 vw 条", "expected": "黑色条带宽度 = 20vw ≈ 214px", "observed": "黑条占满整格宽", "verdict": "vw 无效 → B2 的 OK 100px 是假阳，已被视觉推翻", "photos": ["02","06","09","10"]},
+    {"band": "D6 三列浮动", "expected": "三列并排", "observed": "三列正常并排", "verdict": "float/百分比宽度可用", "photos": ["02","06","09","10"]},
+    {"band": "D7 两个 49.5% 块", "expected": "并排一行", "observed": "两块上下堆叠", "verdict": "旧代码 49.5% + 1px 边框导致换行；v1.0.1 已改 48%，与 float 能力无关", "photos": ["02","06","09","10"]}
+  ],
+  "layout_measured_on_device": {
+    "viewport_inner": "1072 × 1268",
+    "outer": "1072 × 1232",
+    "screen": "1072 × 1448",
+    "devicePixelRatio": 1.796407222747802,
+    "target_1072x1231": "内高 1268 > 1231，多出 37px 余量（页面按 1231 设计不会被裁）",
+    "scrollHeight_self_check": "1268（06/08）；02 曾读作 1248；/last JSON 记 docSH 1167 / innerH 1268",
+    "scroll_observed": "无（06/08 自检行明确显示“无滚动 OK”，且全程未见红色 OVERFLOW 徽标）",
+    "horizontal": "无横向截断；01/03 两张照片的边缘裁切是拍照取景造成的，不是页面被裁",
+    "caveat": "老引擎的 scrollHeight 口径与 body 数值自相矛盾（1167 vs 1268），一屏结论以“无 OVERFLOW 徽标 + 视觉整页入镜”为准"
+  },
+  "verdicts": [
+    {"question": "能否跑 ES5", "answer": "可以", "basis": "真机实测", "detail": "页面脚本执行完毕，verdict JS OK、C3 首个报错 none；ES6 语法项除 const 外全 MISS"},
+    {"question": "是否支持 flexbox", "answer": "不支持", "basis": "真机实测", "detail": "B1 flex NO、display 回退 block；D1 三块堆叠"},
+    {"question": "position:fixed 是否可用", "answer": "仍未确认", "basis": "探测回读 OK，视觉未见角标", "detail": "D2 没看到 FIXED 块；可能是角标被放在视口外，也可能 fixed 未生效——必须自己再放一个假的 fixed 元素实测"},
+    {"question": "vw 是否可用", "answer": "不可用", "basis": "真机实测（视觉推翻回读）", "detail": "D5 黑条占满整格；回读 100px 是基线假阳；同时 calc/clamp 也应视为不可用，待复测"},
+    {"question": "字体与行宽表现", "answer": "仍未确认", "basis": "无专门测试项", "detail": "照片只能看出默认 serif/sans 混排、行高较松；未见截断，未做字体族/行宽逐项记录"},
+    {"question": "XHR / localStorage 是否可用", "answer": "可用", "basis": "真机实测", "detail": "XHR：/report 成功返回 OK RHLB 且 /last 有记录；localStorage/sessionStorage 均 OK"},
+    {"question": "触摸是否只有 click", "answer": "属性缺失，待 v1.0.1 点击测试确认", "basis": "真机属性探测 + 未做的真触发", "detail": "ontouchstart NO、maxTouchPoints n/a、TouchEvent/ createTouch/ createEvent('TouchEvent') 全缺（v1.0.1 新增项，照片为 v1.0.0 无此项）；onclick YES"}
+  ],
+  "impact_on_k": {
+    "overturned": [
+      "不能用 flexbox / grid 排版（可排除：全部回退 block）",
+      "不能用 vw、calc、clamp 做尺寸（回读假阳，视觉已推翻）",
+      "不能用 ES6 语法（箭头/模板串/class/解构/默认参数/for...of/展开 全 MISS，let 也不可用；只有 const 语法可解析但不具块级语义）",
+      "不能用 Promise/fetch（需 XHR 回调）",
+      "media query 里 monochrome / hover:hover / pointer:coarse / update:slow 全不命中，做不了“墨水屏专属”分支",
+      "position:sticky 只是 absolute 回退，滚动吸顶不可用"
+    ],
+    "confirmed": [
+      "桌面级 px 布局可用：float + 百分比宽度（D6 三列正常）",
+      "localStorage/sessionStorage 可用，可做本地进度/状态",
+      "XHR 可用，能走 JSON 接口",
+      "canvas + 2d 可用；box-shadow / transform / transition / opacity 可用",
+      "-webkit-linear-gradient 可用；border-radius 实际可用（需 -webkit- 或非标准写法）",
+      "CSS1Compat（标准模式），documentElement.clientWidth = 1072"
+    ],
+    "unexpected_capabilities": [
+      "screen 分辨率 1072×1448 与可用高 1268 的组合，比预期的 1231 多出 37px 纵向空间",
+      "DPR 1.7964（非整数）——按 px 设计没问题，但位图素材要按 1.8x 左右准备",
+      "页面 UA 534.26+ 与请求头 531.2+/Kindle/3.0+ 不一致，若有服务端 UA 分支需按请求头为准",
+      "客户端设备 IP 固定可见（192.168.1.64），可用于鉴权/白名单"
+    ],
+    "unknowns": [
+      "position:fixed 是否真可用（D2 未见到角标）",
+      "requestAnimationFrame（02 与 06/09/10 分歧；可能只有 webkit 前缀）",
+      "触摸事件是否可用（等 v1.0.1 点击测试）",
+      "WebSocket / FileReader / Blob（构造器型 host object，旧口径不可信）",
+      "字体族/字号/行高在真实排版下的表现"
+    ]
+  },
+  "v101_selfcheck": {
+    "environment": "桌面 Chrome 1072×1231，DPR 1（只用于验证排版数值，不代表真机）",
+    "documentElement_scrollHeight": 1231,
+    "body_scrollHeight": 1149,
+    "innerHeight": 1231,
+    "diff": 0,
+    "overflow_badge": "空（未出现红色 OVERFLOW）",
+    "cols_height": 747,
+    "band_height": 188,
+    "verdict": "JS OK",
+    "error_count": 0,
+    "tap_box": "60×60，点击后 MD1 CK1，TS/TM/TE 为 0",
+    "xhr": "OK /function+new",
+    "vw": "OK 214px（期望 214，判定正确）",
+    "calc": "OK 20px",
+    "clamp": "OK 20px",
+    "border_radius": "OK（本机原生支持，未走 -webkit 回退）",
+    "plain_page": "script 数 0、verdict NO JS、scrollHeight 1231",
+    "es5_gate": "ES5_GATE_PASS（服务端实际输出的脚本 14,649 B / 413 行）",
+    "py_compile": "OK",
+    "report_roundtrip": "/report 返回 OK FRPP，reports/ 落盘 2,931 B；/last 200"
+  }
+}

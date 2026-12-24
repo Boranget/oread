@@ -4,7 +4,7 @@
   aarch64-unknown-linux-musl 发布构建（Zig 作为 linker，静态链接，供 OpenStick 使用）。
 
 .DESCRIPTION
-  - 源码路径全部由脚本自身位置推导；输出目录统一为 D:\tools\cargo-target-musl。
+  - 源码路径全部由脚本自身位置推导；输出目录默认在仓库内 cache\targets\target-musl（可用环境变量覆盖）。
   - 通过 CARGO_TARGET_DIR / CARGO_PROFILE_RELEASE_LTO 等环境变量覆盖，不改 Cargo.toml。
   - Cargo.toml 里 [profile.release] 是 lto=true（fat LTO，最小体积但最慢）；
     加 -ThinLto 会用 CARGO_PROFILE_RELEASE_LTO=thin + codegen-units=16 覆盖，构建更快、体积略大。
@@ -14,7 +14,7 @@
   用 thin LTO（并放宽 codegen-units）加快构建；只影响本次进程，不改仓库配置。
 
 .PARAMETER TargetDir
-  覆盖 CARGO_TARGET_DIR。默认取环境变量 OREAD_TARGET_MUSL，否则 D:\tools\cargo-target-musl。
+  覆盖 CARGO_TARGET_DIR。默认取环境变量 OREAD_TARGET_MUSL，否则 <repo>\cache\targets\target-musl。
 
 .PARAMETER RustupMirror
   rustup 发行源。默认 USTC（实测最快）；可用 -RustupMirror 换成 tuna/aliyun。
@@ -32,7 +32,7 @@
 #>
 param(
     [switch]$ThinLto,
-    [string]$TargetDir = $(if ($env:OREAD_TARGET_MUSL) { $env:OREAD_TARGET_MUSL } else { 'D:\tools\cargo-target-musl' }),
+    [string]$TargetDir,
     [string]$RustupMirror = 'https://mirrors.ustc.edu.cn/rust-static',
     [string[]]$CargoArgs,
     [string]$LogFile
@@ -42,6 +42,10 @@ $ErrorActionPreference = 'Continue'
 $TargetTriple = 'aarch64-unknown-linux-musl'
 $repoRoot  = Split-Path -Parent $PSScriptRoot
 $serverDir = Join-Path $repoRoot 'server'
+$cacheRoot = Join-Path $repoRoot 'cache'
+if ([string]::IsNullOrWhiteSpace($TargetDir)) {
+    $TargetDir = if ($env:OREAD_TARGET_MUSL) { $env:OREAD_TARGET_MUSL } else { Join-Path $cacheRoot 'targets\target-musl' }
+}
 
 function Fail([string]$message, [string[]]$hints) {
     Write-Host ''
@@ -103,7 +107,8 @@ function Find-Zig {
     if ($env:OREAD_ZIG -and (Test-Path $env:OREAD_ZIG)) { return $env:OREAD_ZIG }
     $cmd = Get-Command zig -ErrorAction SilentlyContinue
     if ($cmd) { return $cmd.Source }
-    $roots = @('D:\tools\zig', (Join-Path $env:LOCALAPPDATA 'zig'))
+    $roots = @((Join-Path $env:LOCALAPPDATA 'zig'))
+    if ($env:OREAD_ZIG_ROOT) { $roots = @($env:OREAD_ZIG_ROOT) + $roots }
     $found = @()
     foreach ($root in $roots) {
         if (Test-Path $root) {
@@ -119,9 +124,9 @@ function Find-Zig {
 $zigPath = Find-Zig
 if (-not $zigPath) {
     Fail '找不到 zig.exe（cargo-zigbuild 需要它作为 musl 的 linker）' @(
-        '下载：https://ziglang.org/download/（解压到 D:\tools\zig\<版本>\）',
+        '下载：https://ziglang.org/download/（解压到任意工具目录，如 <tools>\zig\<版本>\）',
         '把含 zig.exe 的目录加入 PATH，或设置 OREAD_ZIG 指向 zig.exe 的完整路径',
-        '本机已有：D:\tools\zig\zig-x86_64-windows-0.17.0\zig.exe（仅未在 PATH）'
+        '或设置 OREAD_ZIG_ROOT 指向 zig 安装根目录'
     )
 }
 $env:PATH = (Split-Path -Parent $zigPath) + ';' + $env:PATH

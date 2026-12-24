@@ -6,7 +6,7 @@
 .DESCRIPTION
   默认（不带 -Apply）只列出候选和体积，不删除。
   -Apply 删除安全项：cargo incremental、kindle-sim/out、旧 backup_bin_*。
-  -Release 额外清理 oread-target-*/release（若没有进程正在使用）。
+  -Release 额外清理 cache\targets\target-*/release（若没有进程正在使用）。
   -Web 额外清理 server/web/dist。
   -All 等价于 -Release -Web，并清理仓库内 server/target。
 
@@ -21,6 +21,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
+$cacheRoot = Join-Path $root 'cache'
+$targetsRoot = Join-Path $cacheRoot 'targets'
 $targets = New-Object System.Collections.Generic.List[object]
 
 function Add-Candidate([string]$path, [string]$reason) {
@@ -36,7 +38,7 @@ if ($All -and (Test-Path (Join-Path $root 'server\target'))) {
 }
 
 # 本地 target 的 incremental：可重建，删除只会让下次增量编译稍慢
-Get-ChildItem 'D:\tools' -Directory -Filter 'oread-target-*' -ErrorAction SilentlyContinue | ForEach-Object {
+Get-ChildItem $targetsRoot -Directory -Filter 'target-*' -ErrorAction SilentlyContinue | ForEach-Object {
   Add-Candidate (Join-Path $_.FullName 'debug\incremental') "$($_.Name) 的 incremental 缓存"
   Get-ChildItem $_.FullName -Directory -Filter 'backup_bin_*' -ErrorAction SilentlyContinue | ForEach-Object {
     Add-Candidate $_.FullName '旧二进制备份'
@@ -53,7 +55,7 @@ if ($Web -or $All) {
 
 # release 产物：只在没有进程占用时清理
 if ($Release -or $All) {
-  Get-ChildItem 'D:\tools' -Directory -Filter 'oread-target-*' -ErrorAction SilentlyContinue | ForEach-Object {
+  Get-ChildItem $targetsRoot -Directory -Filter 'target-*' -ErrorAction SilentlyContinue | ForEach-Object {
     $release = Join-Path $_.FullName 'release'
     if (-not (Test-Path $release)) { return }
     $inUse = Get-Process -ErrorAction SilentlyContinue | Where-Object {

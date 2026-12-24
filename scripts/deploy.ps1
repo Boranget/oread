@@ -26,7 +26,7 @@
   可选：直接指定已构建好的 aarch64 静态二进制，跳过编译。
 
 .PARAMETER TargetDir
-  交叉编译输出目录；默认 D:\tools\cargo-target-musl（与 build-release.ps1 一致）。
+  交叉编译输出目录；默认 <repo>\cache\targets\target-musl（与 build-release.ps1 一致）。
 
 .PARAMETER SkipBuild
   跳过 cargo 交叉编译（要求 -Binary 或 target 目录里已有产物）。
@@ -58,7 +58,7 @@ param(
     [int]$Port = 22,
     [string]$SshKey,
     [string]$Binary,
-    [string]$TargetDir = $(if ($env:OREAD_TARGET_MUSL) { $env:OREAD_TARGET_MUSL } else { 'D:\tools\cargo-target-musl' }),
+    [string]$TargetDir,
     [switch]$SkipBuild,
     [switch]$SkipWebBuild,
     [switch]$DryRun,
@@ -71,6 +71,10 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
+$cacheRoot = Join-Path $repoRoot 'cache'
+if ([string]::IsNullOrWhiteSpace($TargetDir)) {
+    $TargetDir = if ($env:OREAD_TARGET_MUSL) { $env:OREAD_TARGET_MUSL } else { Join-Path $cacheRoot 'targets\target-musl' }
+}
 $serverDir = Join-Path $repoRoot 'server'
 $webDir = Join-Path $serverDir 'web'
 $distDir = Join-Path $webDir 'dist'

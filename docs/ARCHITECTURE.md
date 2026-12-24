@@ -345,6 +345,6 @@ Bearer 访问 `/opds*`，便于调试。
 | 阅读器边界 | `node scripts/check-reader-boundary.mjs` |
 | 预算 | `node scripts/check-budget.mjs`（`scripts/budget.json` 为唯一阈值来源） |
 | 墨水屏 | `node scripts/eink-lint.mjs` |
-| 快照 | `powershell -File D:\tools\golden-check.ps1`（只读接口 + 临时空库） |
+| 快照 | `powershell -File scripts\golden-check.ps1`（只读接口 + 临时空库） |
 
 CI（`.github/workflows/ci.yml`）分层为 `rust` / `web` / `eink` / `migrations`；三平台 release 构建只在 tag 或手动触发时跑。

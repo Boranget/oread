@@ -5,8 +5,8 @@
   额外把输出写入 server\crossbuild.log。
 
 .DESCRIPTION
-  历史上这个脚本写死 d:\projects\read\server 与 D:\tools\rust 路径；
-  现在统一走 scripts\build-release.ps1：Zig 作 linker，产物在 D:\tools\cargo-target-musl。
+  历史上这个脚本写死过本机绝对路径；
+  现在统一走 scripts\build-release.ps1：Zig 作 linker，产物在仓库 <repo>\cache\targets\target-musl。
 
 .PARAMETER ThinLto
   用 thin LTO 加快构建（体积略大）。

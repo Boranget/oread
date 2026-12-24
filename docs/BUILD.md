@@ -2,18 +2,19 @@
 
 > 适用：Windows 本机开发 + 交叉编译到 OpenStick（Debian aarch64）。
 > 最后更新：2026-11-06。本文命令与仓库内脚本一一对应，改脚本时请同步改本文。
+> 路径记号：`<repo>` = 仓库根（脚本按自身位置推导）；`<tools>` = 机器上的全局工具目录（通过 PATH / 环境变量指定）。
 
 ## 0. 速查
 
 | 目的 | 命令（在仓库根执行） | 产物 |
 |---|---|---|
-| 本机开发构建（dev 快档，msvc） | `.\scripts\build-dev.ps1` | `<local-tools>\cache\target-dev\debug\boranlib.exe` |
-| 本机 release 构建 | `.\scripts\build-dev.ps1 -Release` | `<local-tools>\oread-target-v<版本>\release\boranlib.exe`（按 HEAD 的 tag 推导，如 `oread-target-v0315`） |
-| 交叉编译发布（aarch64 musl） | `.\scripts\build-release.ps1` | `<local-tools>\cargo-target-musl\aarch64-unknown-linux-musl\release\boranlib` |
+| 本机开发构建（dev 快档，msvc） | `.\scripts\build-dev.ps1` | `<repo>\cache\targets\target-dev\debug\boranlib.exe` |
+| 本机 release 构建 | `.\scripts\build-dev.ps1 -Release` | `<repo>\cache\targets\target-v<版本>\release\boranlib.exe`（按 HEAD 的 tag 推导，如 `target-v0315`） |
+| 交叉编译发布（aarch64 musl） | `.\scripts\build-release.ps1` | `<repo>\cache\targets\target-musl\aarch64-unknown-linux-musl\release\boranlib` |
 | 交叉编译（加速） | `.\scripts\build-release.ps1 -ThinLto` | 同上（体积略大） |
 | 兼容入口（等价 build-dev） | `.\server\run_build.ps1` | 同上，日志写 `server\build.log` |
 | 兼容入口（等价 build-release） | `.\server\crossbuild.ps1` | 同上，日志写 `server\crossbuild.log` |
-| 可选 gnu 目标构建 | `.\server\build_gnu.bat` | `<local-tools>\oread-target-gnu\x86_64-pc-windows-gnu\debug\boranlib.exe` |
+| 可选 gnu 目标构建 | `.\server\build_gnu.bat` | `<repo>\cache\targets\target-gnu\x86_64-pc-windows-gnu\debug\boranlib.exe` |
 | 环境准备（幂等） | `.\server\install_toolchain.ps1` | 无产物 |
 | 清理本轮临时产物 | `.\scripts\clean-dev.ps1`（`-DryRun` 预览） | 白名单删除，打印清理前后可用空间 |
 
@@ -24,24 +25,24 @@
 
 | 用途 | 目录 | 覆盖方式 |
 |---|---|---|
-| 本机 msvc 调试（dev 快档） | `<local-tools>\cache\target-dev`（与 release 分离） | `-TargetDir`；或 `OREAD_TARGET_DEV`（兼容旧 `OREAD_TARGET_WIN`） |
-| 本机 msvc 发布 | `<local-tools>\oread-target-v<版本>` | `-TargetDir`；或 `OREAD_TARGET_WIN`（release 禁止指向运行目录） |
-| aarch64 musl 发布 | `<local-tools>\cargo-target-musl` | `CARGO_TARGET_DIR`；或 `OREAD_TARGET_MUSL` |
-| gnu 目标调试（可选） | `<local-tools>\oread-target-gnu` | `OREAD_TARGET_GNU` |
+| 本机 msvc 调试（dev 快档） | `<repo>\cache\targets\target-dev`（与 release 分离） | `-TargetDir`；或 `OREAD_TARGET_DEV`（兼容旧 `OREAD_TARGET_WIN`） |
+| 本机 msvc 发布 | `<repo>\cache\targets\target-v<版本>` | `-TargetDir`；或 `OREAD_TARGET_WIN`（release 禁止指向运行目录） |
+| aarch64 musl 发布 | `<repo>\cache\targets\target-musl` | `CARGO_TARGET_DIR`；或 `OREAD_TARGET_MUSL` |
+| gnu 目标调试（可选） | `<repo>\cache\targets\target-gnu` | `OREAD_TARGET_GNU` |
 
 约定要点：
 
-- **本机调试统一用 `<local-tools>\cache\target-dev`**：dev 快档产物落该目录，不要再让各 agent 各自用 `server\target`；
+- **本机调试统一用 `<repo>\cache\targets\target-dev`**：dev 快档产物落该目录，不要再让各 agent 各自用 `server\target`；
   也不要把 dev target 与 release target 混用，否则每次切档位都要重编依赖（见 §3.4）。
-  本机 `:3000` 的运行目录是 `<local-tools>\oread-target-win`，只由人工升级替换 exe，构建脚本不得写它的 `release\`。
+  本机 `:3000` 的运行目录是 `<repo>\cache\runtime`，只由人工升级替换 exe，构建脚本不得写它的 `release\`。
 - **release 构建必须落版本目录**：`build-dev.ps1 -Release` 未指定 `-TargetDir` 时按 HEAD 的 tag 推导
-  `<local-tools>\oread-target-v<版本>`（如 `oread-target-v0315`）；显式指向运行目录会被脚本拒绝。
-  v0.3.12 曾因未指定 `-TargetDir` 把旧产物写进 `oread-target-win\release\boranlib.exe`，故加此约束。
-  Windows 包由 `<local-tools>\release-pack\make-pack.ps1` 产出，Linux 包落 `<local-tools>\openstick\<version>`。
+  `<repo>\cache\targets\target-v<版本>`（如 `target-v0315`）；显式指向运行目录会被脚本拒绝。
+  v0.3.12 曾因未指定 `-TargetDir` 把旧产物写进运行目录的 `release\boranlib.exe`，故加此约束。
+  Windows 包由 `<repo>\cache\releases\release-pack\make-pack.ps1` 产出，Linux 包落 `<repo>\cache\releases\openstick\<version>`。
 - 构建产物与源码分离：仓库里不再产生 `server\target`（历史遗留目录可自行删除以回收空间）。
 - `server\target` 里可能残留旧产物，新脚本一律不写它；如果发现脚本往这里写，说明 `CARGO_TARGET_DIR` 没生效。
 - 日志：`server\build.log`、`server\crossbuild.log`，根 `.gitignore` 已有 `*.log`，不会进版本库。
-- 这些输出目录都在本地工具目录下，建议同时加入 Defender 排除项（见 §7.2）。
+- 这些输出目录都在仓库 `cache\` 下（已被 `.gitignore` 忽略），建议同时加入 Defender 排除项（见 §7.2）。
 
 ## 2. 工具链与 `rust-toolchain.toml`
 
@@ -52,11 +53,11 @@ rustup home:  D:\rust\rustup
 CARGO_HOME:   D:\rust\cargo
 默认工具链:   stable-x86_64-pc-windows-msvc，rustc 1.96.0
 已装目标:     aarch64-unknown-linux-musl、x86_64-pc-windows-msvc
-zig:          <local-tools>\zig\zig-x86_64-windows-0.17.0\zig.exe（0.17.0，未加入 PATH）
+zig:          <tools>\zig\zig-x86_64-windows-0.17.0\zig.exe（0.17.0，未加入 PATH）
 cargo-zigbuild: 0.24.0
 ```
 
-> 旧文档里的 `<local-tools>\rust\.rustup`、`stable-x86_64-pc-windows-gnu` 默认 host 已不适用，
+> 旧文档里的 `<tools>\rust\.rustup`、`stable-x86_64-pc-windows-gnu` 默认 host 已不适用，
 > 脚本不再设置 `RUSTUP_HOME` / `CARGO_HOME`（直接继承机器级环境变量，或用 rustup 默认位置）。
 
 ### 2.2 仓库根 `rust-toolchain.toml`
@@ -149,18 +150,18 @@ aarch64-musl ≈5.5s），随后由 rust-cache 固化；`rustup target add` 步�
 
 ```powershell
 .\scripts\build-dev.ps1                       # dev 快档（默认）
-.\scripts\build-dev.ps1 -Release              # release（自动落 <local-tools>\oread-target-v<版本>）
-.\scripts\build-dev.ps1 -Release -TargetDir <local-tools>\oread-target-v0.3.16   # 显式版本目录
+.\scripts\build-dev.ps1 -Release              # release（自动落 <repo>\cache\targets\target-v<版本>）
+.\scripts\build-dev.ps1 -Release -TargetDir <repo>\cache\targets\target-v0.3.16   # 显式版本目录
 .\scripts\build-dev.ps1 -TargetDir D:\tmp\oread-win
 .\scripts\build-dev.ps1 -CargoArgs '--bin','boranlib'
-.\scripts\build-dev.ps1 -LogFile <local-tools>\cache\target-dev\build.log
+.\scripts\build-dev.ps1 -LogFile <repo>\cache\targets\target-dev\build.log
 ```
 
 参数：`-Release`、`-TargetDir`、`-CargoArgs`（透传）、`-LogFile`。
-默认（dev 快档）落 `<local-tools>\cache\target-dev`（可用 `OREAD_TARGET_DEV` 覆盖，兼容旧 `OREAD_TARGET_WIN`）；
+默认（dev 快档）落 `<repo>\cache\targets\target-dev`（可用 `OREAD_TARGET_DEV` 覆盖，兼容旧 `OREAD_TARGET_WIN`）；
 `-Release` 未指定 `-TargetDir`（且未设 `OREAD_TARGET_WIN`）时，按 `git describe --tags --exact-match`
-推导 `<local-tools>\oread-target-<tag>`；不在 tag 上则用 `wip-<短 sha>`。`-Release` 指向运行目录
-`<local-tools>\oread-target-win` 会直接报错退出（防止旧产物污染运行目录）。
+推导 `<repo>\cache\targets\target-<tag>`；不在 tag 上则用 `wip-<短 sha>`。`-Release` 指向运行目录
+`<repo>\cache\runtime` 会直接报错退出（防止旧产物污染运行目录）。
 脚本会先检查 `cargo` / `rustc` 是否存在、`server\Cargo.toml` 是否找得到，然后设置
 `CARGO_TARGET_DIR` 并执行 `cargo build`；结束时打印产物路径与大小。
 前端只在 `server\web` 的源码/配置比 `server\web\dist\index.html` 新（或 dist 不存在）时跑
@@ -184,9 +185,9 @@ aarch64-musl ≈5.5s），随后由 rust-cache 固化；`rustup target add` 步�
 .\server\build_gnu.bat
 ```
 
-- 自动探测 MinGW：`OREAD_MINGW` → `<local-tools>\MinGW\mingw64` → PATH。
+- 自动探测 MinGW：`OREAD_MINGW` → `<tools>\MinGW\mingw64` → PATH。
 - 缺 `x86_64-pc-windows-gnu` 目标时自动 `rustup target add`（幂等）。
-- 产物在 `<local-tools>\oread-target-gnu\x86_64-pc-windows-gnu\debug\boranlib.exe`。
+- 产物在 `<repo>\cache\targets\target-gnu\x86_64-pc-windows-gnu\debug\boranlib.exe`。
 - 脚本内提示文字为 ASCII，避免 `cmd.exe` 代码页导致乱码。
 
 ### 3.4 本地开发快档 vs 发版慢档（2026-11-06 实测）
@@ -195,8 +196,8 @@ aarch64-musl ≈5.5s），随后由 rust-cache 固化；`rustup target add` 步�
 
 | 档位 | 命令 | target | 产物 |
 |---|---|---|---|
-| dev 快档（默认） | `.\scripts\build-dev.ps1` | `<local-tools>\cache\target-dev` | `debug\boranlib.exe` |
-| release 慢档（发版/测量） | `.\scripts\build-dev.ps1 -Release` | `<local-tools>\oread-target-v<版本>` | `release\boranlib.exe` |
+| dev 快档（默认） | `.\scripts\build-dev.ps1` | `<repo>\cache\targets\target-dev` | `debug\boranlib.exe` |
+| release 慢档（发版/测量） | `.\scripts\build-dev.ps1 -Release` | `<repo>\cache\targets\target-v<版本>` | `release\boranlib.exe` |
 
 **profile 分流（`server/Cargo.toml`）**
 
@@ -262,17 +263,17 @@ target 分流的意义：dev 与 release 用不同 `CARGO_TARGET_DIR`，切档�
 2. **正式版**：只有 tag、三平台产物、体积门禁才走 release / 云端 CI（新版本机发布流程见 §4.5）。
 3. **每轮测完必须清理**：删除该轮使用的 dev target 与临时 release target（路径登记见下表）；
    删除临时 `server/web/dist` 副本、临时数据目录、临时日志、临时凭据；
-   保留运行目录 `<local-tools>\oread-target-win`、成品包 `release-pack/` 与 `openstick/<version>/`、原始日志 `incoming-*`。
+   保留运行目录 `<repo>\cache\runtime`、成品包 `<repo>\cache\releases\release-pack/` 与 `<repo>\cache\releases\openstick/<version>/`、原始日志 `incoming-*`。
 
 | 类别 | 路径（白名单） | 处置 |
 |---|---|---|
-| dev target（每轮一个） | `<local-tools>\cache\target-dev`（`OREAD_TARGET_DEV` 覆盖） | 删 |
-| 临时 release target（每轮一个） | `<local-tools>\oread-target-v*`、`<local-tools>\oread-target-wip-*` | 删 |
-| 临时数据/日志/凭据 | `%TEMP%\oread-*`、`%TEMP%\k_session*.txt`、`<local-tools>\cache\*.log` | 删 |
-| 运行目录（`:3000`） | `<local-tools>\oread-target-win` | **保留** |
-| 成品包 | `<local-tools>\release-pack`、`<local-tools>\openstick\<version>` | **保留** |
+| dev target（每轮一个） | `<repo>\cache\targets\target-dev`（`OREAD_TARGET_DEV` 覆盖） | 删 |
+| 临时 release target（每轮一个） | `<repo>\cache\targets\target-v*`、`<repo>\cache\targets\target-wip-*` | 删 |
+| 临时数据/日志/凭据 | `%TEMP%\oread-*`、`%TEMP%\k_session*.txt`、`<repo>\cache\logs\*.log` | 删 |
+| 运行目录（`:3000`） | `<repo>\cache\runtime` | **保留** |
+| 成品包 | `<repo>\cache\releases\release-pack`、`<repo>\cache\releases\openstick\<version>` | **保留** |
 | 原始日志 | `incoming-*` | **保留** |
-| 源码仓库 / 他人 worktree | `<local-tools>\bench\*` | **保留** |
+| 源码仓库 / 他人 worktree | `<repo>\cache\bench\*` | **保留** |
 
 清理脚本 `scripts\clean-dev.ps1`：
 
@@ -312,7 +313,7 @@ target 分流的意义：dev 与 release 用不同 `CARGO_TARGET_DIR`，切档�
 脚本做的事：
 
 1. 校验 `cargo` / `rustc` / `rustup`，按需 `rustup target add aarch64-unknown-linux-musl`；
-2. 找 zig（顺序：`OREAD_ZIG` → PATH → `<local-tools>\zig\**\zig.exe` → `%LOCALAPPDATA%\zig`），并把其目录加到本进程 PATH；
+2. 找 zig（顺序：`OREAD_ZIG` → PATH → `<tools>\zig\**\zig.exe` → `%LOCALAPPDATA%\zig`），并把其目录加到本进程 PATH；
 3. 校验 `cargo-zigbuild`；
 4. 设置 `CARGO_TARGET_DIR`；`-ThinLto` 时再用环境变量覆盖 profile；
 5. 执行 `cargo zigbuild --target aarch64-unknown-linux-musl --release`，打印产物大小。
@@ -322,7 +323,7 @@ v0.3.1 时的实测样本（本机 msvc host + zig 0.17.0 + cargo-zigbuild 0.24.
 - **release 全量重建约 98–330 秒**（取决于增量状态；纯 LTO 链接段本身约 4 分钟，冷依赖阶段另计）。
 - 产物大小按平台分开看，不要混用：
   - **交叉编译 `aarch64-unknown-linux-musl`（部署到 OpenStick）**：v0.3.1 为 8,530,216 B ≈ **8.14 MiB**（静态 musl，无 `PT_INTERP`）。
-  - **本机 Windows msvc release（仅本地运行/调试）**：v0.3.1 为 9,012,224 B ≈ **8.59 MiB**；v0.3.6 的 CI 产物为 10,670,080 B ≈ **10.18 MiB**（`<local-tools>\oread-target-win\release\boranlib.exe`）。
+  - **本机 Windows msvc release（仅本地运行/调试）**：v0.3.1 为 9,012,224 B ≈ **8.59 MiB**；v0.3.6 的 CI 产物为 10,670,080 B ≈ **10.18 MiB**（`<repo>\cache\runtime\release\boranlib.exe`）。
 
 **所有覆盖都走环境变量，不改 `server/Cargo.toml`**：
 
@@ -366,10 +367,10 @@ v0.3.1 时的实测样本（本机 msvc host + zig 0.17.0 + cargo-zigbuild 0.24.
 
 1. **合并 / 门禁**：`git merge --no-ff`（先 `git merge-tree --write-tree main <tip>` 确认零冲突），
    然后 `cargo fmt --check`、`cargo clippy --all-targets --locked -- -D warnings`、`cargo test --locked`。
-2. **本机 release 编译**：`.\scripts\build-dev.ps1 -Release`，产物落 `<local-tools>\oread-target-v<版本>`；
-   `-Release` 禁止写运行目录 `<local-tools>\oread-target-win`（脚本会直接报错）。
+2. **本机 release 编译**：`.\scripts\build-dev.ps1 -Release`，产物落 `<repo>\cache\targets\target-v<版本>`；
+   `-Release` 禁止写运行目录 `<repo>\cache\runtime`（脚本会直接报错）。
 3. **前端与打包**：只在 `server\web` 有改动时 `cd server\web; npm run build`（脚本会自动判断并跳过无改动的情况）；
-   然后 `<local-tools>\release-pack\make-pack.ps1 -ExePath <release exe> -DistPath <dist> -Version <x.y.z>`。
+   然后 `<repo>\cache\releases\release-pack\make-pack.ps1 -ExePath <release exe> -DistPath <dist> -Version <x.y.z>`。
 4. **本机隔离验收**：把 zip 解压到临时目录，用包内 `start.ps1` 在**隔离端口**（如 3919）+
    **临时数据目录**起服务；检查六页 200、底栏四格 / 顶栏三格、`/api/k/probe` 204、解压即启；
    验收完按 §3.4「产物留存策略」清理，不碰 `:3000`。
@@ -427,7 +428,7 @@ npm run build     # 产物：server\web\dist
 ```powershell
 $env:BORANLIB_DATA_DIR='.\data'; $env:BORANLIB_JWT_SECRET='<绀轰緥瀵嗛挜>'
 # 首次启动会自动创建 admin/admin
-cd server; & '<local-tools>\cache\target-dev\debug\boranlib.exe'
+cd server; & '<repo>\cache\targets\target-dev\debug\boranlib.exe'
 # 另开终端： curl http://127.0.0.1:8080/
 ```
 
@@ -446,10 +447,10 @@ cd server; & '<local-tools>\cache\target-dev\debug\boranlib.exe'
 ```powershell
 $env:BORANLIB_DATA_DIR='.\data'
 cd server
-& '<local-tools>\cache\target-dev\debug\boranlib.exe' doctor
-& '<local-tools>\cache\target-dev\debug\boranlib.exe' doctor --rebuild-index
-& '<local-tools>\cache\target-dev\debug\boranlib.exe' doctor --sync-db
-& '<local-tools>\cache\target-dev\debug\boranlib.exe' doctor --check-books
+& '<repo>\cache\targets\target-dev\debug\boranlib.exe' doctor
+& '<repo>\cache\targets\target-dev\debug\boranlib.exe' doctor --rebuild-index
+& '<repo>\cache\targets\target-dev\debug\boranlib.exe' doctor --sync-db
+& '<repo>\cache\targets\target-dev\debug\boranlib.exe' doctor --check-books
 ```
 
 `doctor` 默认只读比对「书目录 ↔ `index.db` ↔ `library.db`」：目录解析失败、索引滞后/残留、
@@ -468,7 +469,7 @@ cd server
 部署到板子（绝不在板上 `cargo build`，链接期会 OOM）：
 
 ```powershell
-scp <local-tools>\cargo-target-musl\aarch64-unknown-linux-musl\release\boranlib root@<device>:/opt/boranlib/
+scp <repo>\cache\targets\target-musl\aarch64-unknown-linux-musl\release\boranlib root@<device>:/opt/boranlib/
 ssh root@<device> "chmod +x /opt/boranlib/boranlib && /opt/boranlib/boranlib"
 ```
 
@@ -482,7 +483,7 @@ ssh root@<device> "chmod +x /opt/boranlib/boranlib && /opt/boranlib/boranlib"
 |---|---|---|
 | `CARGO_TARGET_DIR` | 构建输出目录 | 所有 cargo 调用 |
 | `OREAD_TARGET_WIN` | 覆盖 msvc release 输出目录（dev 下作为旧变量兼容） | build-dev.ps1 |
-| `OREAD_TARGET_DEV` | 覆盖 dev 快档输出目录（默认 `<local-tools>\cache\target-dev`） | build-dev.ps1 |
+| `OREAD_TARGET_DEV` | 覆盖 dev 快档输出目录（默认 `<repo>\cache\targets\target-dev`） | build-dev.ps1 |
 | `OREAD_TARGET_MUSL` | 覆盖 musl 输出目录 | build-release.ps1 |
 | `OREAD_TARGET_GNU` | 覆盖 gnu 输出目录 | build_gnu.bat |
 | `OREAD_ZIG` | 指定 zig.exe 完整路径 | build-release.ps1 / install_toolchain.ps1 |
@@ -514,7 +515,7 @@ ssh root@<device> "chmod +x /opt/boranlib/boranlib && /opt/boranlib/boranlib"
 
 同一个 `CARGO_TARGET_DIR` 被两个 cargo 进程同时使用（常见于多个终端/多个 agent 并行编译）。
 
-- 先等前一个构建结束；或换目录：`-TargetDir <local-tools>\oread-target-win-2`。
+- 先等前一个构建结束；或换目录：`-TargetDir <repo>\cache\targets\target-alt`。
 - 查占用：`Get-CimInstance Win32_Process -Filter "name='cargo.exe'" | Select ProcessId,CommandLine`。
 - **不要**在进程还活着时手删 `target\.cargo-lock`，容易留下半成品状态。
 
@@ -524,7 +525,7 @@ ssh root@<device> "chmod +x /opt/boranlib/boranlib && /opt/boranlib/boranlib"
 
 ```powershell
 # 管理员 PowerShell
-Add-MpPreference -ExclusionPath '<local-tools>\oread-target-win','<local-tools>\cargo-target-musl','<local-tools>\oread-target-gnu','D:\rust\cargo','D:\rust\rustup'
+Add-MpPreference -ExclusionPath '<repo>\cache\runtime','<repo>\cache\targets\target-musl','<repo>\cache\targets\target-gnu','D:\rust\cargo','D:\rust\rustup'
 ```
 
 ### 7.3 gnu target 缺失
@@ -539,7 +540,7 @@ Add-MpPreference -ExclusionPath '<local-tools>\oread-target-win','<local-tools>\
 
 脚本会直接报错并给出下载/安装方式：
 
-- zig：https://ziglang.org/download/ ，解压到 `<local-tools>\zig\<版本>\`，或设 `OREAD_ZIG`。
+- zig：https://ziglang.org/download/ ，解压到 `<tools>\zig\<版本>\`，或设 `OREAD_ZIG`。
 - cargo-zigbuild：`cargo install cargo-zigbuild`（或 `.\server\install_toolchain.ps1 -InstallZigBuild`）。
 
 ### 7.5 rustup 下载 403 / `.partial` 卡住
@@ -588,8 +589,8 @@ New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\zig\tmp" | Out-Null
 处理优先级：彻底退出实时防护 → 把 zig 临时/缓存目录重定向到排除区内 → 再重试。
 
 ```powershell
-$env:ZIG_GLOBAL_CACHE_DIR = '<local-tools>\zig-cache'
-$env:ZIG_LOCAL_CACHE_DIR  = '<local-tools>\zig-cache'
+$env:ZIG_GLOBAL_CACHE_DIR = '<repo>\cache\zig-cache'
+$env:ZIG_LOCAL_CACHE_DIR  = '<repo>\cache\zig-cache'
 .\scripts\build-release.ps1
 ```
 

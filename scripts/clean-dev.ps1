@@ -4,14 +4,14 @@
 
 .DESCRIPTION
   白名单（只删这些）：
-    - dev target：D:\tools\cache\target-dev（可用 OREAD_TARGET_DEV 覆盖）
-    - 临时 release target：D:\tools\oread-target-v* 与 D:\tools\oread-target-wip-*
-    - 临时文件：%TEMP%\oread-*、%TEMP%\k_session*.txt、D:\tools\cache\*.log
+    - dev target：<repo>\cache\targets\target-dev（可用 OREAD_TARGET_DEV 覆盖）
+    - 临时 release target：<repo>\cache\targets\target-v* 与 target-wip-*
+    - 临时文件：%TEMP%\oread-*、%TEMP%\k_session*.txt、<repo>\cache\logs\*.log
 
   永不删除：
-    - 运行目录 D:\tools\oread-target-win（本机 :3000）
-    - 成品包 D:\tools\release-pack、D:\tools\openstick
-    - 源码仓库与他人 worktree（D:\tools\bench\*）
+    - 运行目录 <repo>\cache\runtime（本机 :3000）
+    - 成品包 <repo>\cache\releases\release-pack、cache\releases\openstick
+    - 源码仓库与他人 worktree（<repo>\cache\bench\*）
     - 原始日志 incoming-*
 
   安全措施：
@@ -36,14 +36,19 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$RunDir = 'D:\tools\oread-target-win'
+$repoRoot = Split-Path -Parent $PSScriptRoot
+$cacheRoot = Join-Path $repoRoot 'cache'
+$RunDir = Join-Path $cacheRoot 'runtime'
+$ReleasePackDir = Join-Path $cacheRoot 'releases\release-pack'
+$OpenstickDir = Join-Path $cacheRoot 'releases\openstick'
+$BenchDir = Join-Path $cacheRoot 'bench'
 $Keep = @(
     $RunDir,
-    'D:\tools\release-pack',
-    'D:\tools\openstick',
-    'D:\tools\bench'
+    $ReleasePackDir,
+    $OpenstickDir,
+    $BenchDir
 )
-$DevTarget = if ($env:OREAD_TARGET_DEV) { $env:OREAD_TARGET_DEV } else { 'D:\tools\cache\target-dev' }
+$DevTarget = if ($env:OREAD_TARGET_DEV) { $env:OREAD_TARGET_DEV } else { Join-Path $cacheRoot 'targets\target-dev' }
 
 function Test-IsKept([string]$p) {
     $full = [System.IO.Path]::GetFullPath($p).TrimEnd('\')
@@ -52,9 +57,9 @@ function Test-IsKept([string]$p) {
         if ($full -ieq $kf) { return $true }
         if ($full.StartsWith($kf + '\', [StringComparison]::OrdinalIgnoreCase)) {
             # 白名单内的成品包/源码一律保留；只有 %TEMP% 下的临时副本例外
-            if ($full.StartsWith('D:\tools\bench\', [StringComparison]::OrdinalIgnoreCase)) { return $true }
-            if ($full.StartsWith('D:\tools\release-pack\', [StringComparison]::OrdinalIgnoreCase)) { return $true }
-            if ($full.StartsWith('D:\tools\openstick\', [StringComparison]::OrdinalIgnoreCase)) { return $true }
+            if ($full.StartsWith($BenchDir + '\', [StringComparison]::OrdinalIgnoreCase)) { return $true }
+            if ($full.StartsWith($ReleasePackDir + '\', [StringComparison]::OrdinalIgnoreCase)) { return $true }
+            if ($full.StartsWith($OpenstickDir + '\', [StringComparison]::OrdinalIgnoreCase)) { return $true }
             if ($full -ieq $RunDir) { return $true }
         }
     }
@@ -99,18 +104,21 @@ if ($browserBusy) {
 # ---- 候选清单（白名单） ----
 $candidates = @()
 if (-not $KeepDevTarget) { $candidates += $DevTarget }
-if (Test-Path 'D:\tools') {
-    $candidates += Get-ChildItem 'D:\tools' -Directory -Force -ErrorAction SilentlyContinue |
-        Where-Object { $_.Name -like 'oread-target-v*' -or $_.Name -like 'oread-target-wip-*' } |
+$targetsRoot = Join-Path $cacheRoot 'targets'
+if (Test-Path $targetsRoot) {
+    $candidates += Get-ChildItem $targetsRoot -Directory -Force -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -like 'target-v*' -or $_.Name -like 'target-wip-*' } |
         ForEach-Object { $_.FullName }
 }
 $candidates += Get-ChildItem $env:TEMP -Force -ErrorAction SilentlyContinue |
     Where-Object { $_.Name -like 'oread-*' -or $_.Name -like 'k_session*.txt' } |
     ForEach-Object { $_.FullName }
-if (Test-Path 'D:\tools\cache') {
-    $candidates += Get-ChildItem 'D:\tools\cache' -File -Force -ErrorAction SilentlyContinue |
-        Where-Object { $_.Extension -eq '.log' } |
-        ForEach-Object { $_.FullName }
+foreach ($logDir in @((Join-Path $cacheRoot 'logs'), $cacheRoot)) {
+    if (Test-Path $logDir) {
+        $candidates += Get-ChildItem $logDir -File -Force -ErrorAction SilentlyContinue |
+            Where-Object { $_.Extension -eq '.log' } |
+            ForEach-Object { $_.FullName }
+    }
 }
 
 $browserSkip = @()

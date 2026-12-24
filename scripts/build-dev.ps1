@@ -1,7 +1,7 @@
 ﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
-  本机开发构建（Windows，msvc host）。默认走 dev 快档，落 D:\tools\cache\target-dev。
+  本机开发构建（Windows，msvc host）。默认走 dev 快档，落仓库内 cache\targets\target-dev。
 
 .DESCRIPTION
   - 所有源码路径都以「脚本自身位置」推导（仓库根 = scripts 的上一级），不写死盘符。
@@ -15,8 +15,8 @@
   以 release profile 构建（默认 dev 快档）。release 仅用于发版/性能/内存测量。
 
 .PARAMETER TargetDir
-  覆盖 CARGO_TARGET_DIR。dev 默认取 OREAD_TARGET_DEV，否则 D:\tools\cache\target-dev；
-  release 默认按 HEAD 的 tag 推导 D:\tools\oread-target-<tag>（禁止写运行目录 oread-target-win）。
+  覆盖 CARGO_TARGET_DIR。dev 默认取 OREAD_TARGET_DEV，否则 <repo>\cache\targets\target-dev；
+  release 默认按 HEAD 的 tag 推导 <repo>\cache\targets\target-<tag>（禁止写运行目录 cache\runtime）。
 
 .PARAMETER CargoArgs
   透传给 cargo build 的额外参数，例如 -CargoArgs '--bin','boranlib'。
@@ -27,7 +27,7 @@
 .EXAMPLE
   .\scripts\build-dev.ps1
 .EXAMPLE
-  .\scripts\build-dev.ps1 -Release -LogFile D:\tools\oread-target-v0316\dev-release.log
+  .\scripts\build-dev.ps1 -Release -LogFile cache\targets\target-v0316\dev-release.log
 #>
 param(
     [switch]$Release,
@@ -39,6 +39,7 @@ param(
 $ErrorActionPreference = 'Continue'
 $repoRoot  = Split-Path -Parent $PSScriptRoot
 $serverDir = Join-Path $repoRoot 'server'
+$cacheRoot = Join-Path $repoRoot 'cache'
 
 function Fail([string]$message, [string[]]$hints) {
     Write-Host ''
@@ -62,9 +63,9 @@ function Test-Writable([string]$path) {
     }
 }
 
-# 发布构建禁止写进运行目录：D:\tools\oread-target-win 是本机 :3000 的运行目录，
+# 发布构建禁止写进运行目录：cache\runtime 是本机 :3000 的运行目录，
 # 曾因未指定 -TargetDir 把 v0.3.12 的 release 产物直接写进它的 release\boranlib.exe。
-$RunDir = 'D:\tools\oread-target-win'
+$RunDir = Join-Path $cacheRoot 'runtime'
 if ($Release) {
     $dirExplicit = $PSBoundParameters.ContainsKey('TargetDir') -or $env:OREAD_TARGET_WIN
     if (-not $dirExplicit) {
@@ -74,15 +75,15 @@ if ($Release) {
         } else {
             'wip-' + (& git -C $repoRoot rev-parse --short HEAD 2>$null | Select-Object -First 1)
         }
-        $TargetDir = "D:\tools\oread-target-$suffix"
+        $TargetDir = Join-Path $cacheRoot "targets\target-$suffix"
         Write-Host "[build-dev] release 构建未指定 -TargetDir，改用版本目录 $TargetDir" -ForegroundColor Cyan
     } elseif (-not $PSBoundParameters.ContainsKey('TargetDir')) {
         $TargetDir = $env:OREAD_TARGET_WIN
     }
     if ($TargetDir.TrimEnd('\') -ieq $RunDir) {
         Fail "release 构建不能写进运行目录 $RunDir" @(
-            '改用版本目录：.\scripts\build-dev.ps1 -Release -TargetDir D:\tools\oread-target-vX.Y.Z',
-            'Windows 包交给 D:\tools\release-pack\make-pack.ps1 产出；Linux 包落 D:\tools\openstick\<version>',
+            '改用版本目录：.\scripts\build-dev.ps1 -Release -TargetDir cache\targets\target-vX.Y.Z',
+            'Windows 包交给 cache\releases\release-pack\make-pack.ps1 产出；Linux 包落 cache\releases\openstick\<version>',
             '运行目录只在人工升级时替换 exe，不要由构建脚本写入'
         )
     }
@@ -90,7 +91,7 @@ if ($Release) {
     # dev 快档与 release 分 target 目录：切档位不必重编依赖
     $TargetDir = if ($env:OREAD_TARGET_DEV) { $env:OREAD_TARGET_DEV }
                  elseif ($env:OREAD_TARGET_WIN) { $env:OREAD_TARGET_WIN }  # 兼容旧变量
-                 else { 'D:\tools\cache\target-dev' }
+                 else { Join-Path $cacheRoot 'targets\target-dev' }
 }
 
 $profileName = if ($Release) { 'release（发版/测量慢档）' } else { 'dev（本地快档）' }

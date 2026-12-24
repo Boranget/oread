@@ -25,7 +25,7 @@
 
 # 2. 运行；首次启动会创建管理员 admin/admin
 $env:BORANLIB_DATA_DIR  = 'D:\boranlib-data'
-& 'D:\tools\cache\target-dev\debug\boranlib.exe'   # 脚本默认 dev target，可用 OREAD_TARGET_DEV 覆盖
+& '.\cache\targets\target-dev\debug\boranlib.exe'   # 脚本默认 dev target，可用 OREAD_TARGET_DEV 覆盖
 ```
 
 打开 `http://127.0.0.1:8080`，用管理员 `admin` / `admin` 登录后导入书源 JSON，再搜索、入馆、阅读。

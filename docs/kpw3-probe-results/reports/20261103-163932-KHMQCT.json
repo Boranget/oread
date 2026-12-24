@@ -1,0 +1,2259 @@
+{
+  "run_id": "KHMQCT",
+  "probe_version": "2.0.0",
+  "server_python": "3.12.8",
+  "created_at": "2026-11-03 16:39:32",
+  "server_first_seen": "2026-11-03 16:39:32",
+  "server_last_seen": "2026-11-03 16:39:46",
+  "completed": true,
+  "total_chunks": 8,
+  "received_chunks": [
+    "start",
+    "A",
+    "B",
+    "C",
+    ":",
+    "E",
+    "F",
+    "G",
+    "H",
+    "complete"
+  ],
+  "missing_chunks": [],
+  "chunk_order": [
+    "start",
+    "A",
+    "B",
+    "C",
+    ":",
+    "E",
+    "F",
+    "G",
+    "H",
+    "complete"
+  ],
+  "total_elapsed_ms": 14329,
+  "client": {
+    "user_agent": "Mozilla/5.0 (X11; ; U; Linux armv7l; zh-cn) AppleWebKit/534.26+ (KHTML, like Gecko) Version/5.0 Safari/534.26+",
+    "url": "http://192.168.1.55:8899/",
+    "inner_width": 1072,
+    "inner_height": 1268,
+    "screen_width": 1072,
+    "screen_height": 1448,
+    "device_pixel_ratio": 1.7964072227478027,
+    "boot_ms": 0,
+    "server_time_at_open": "2026-11-03 16:39:31"
+  },
+  "chunks": {
+    "start": {
+      "seq": 0,
+      "total_chunks": 8,
+      "elapsed_ms": 0,
+      "errors": [],
+      "data": {
+        "ua": "Mozilla/5.0 (X11; ; U; Linux armv7l; zh-cn) AppleWebKit/534.26+ (KHTML, like Gecko) Version/5.0 Safari/534.26+",
+        "app_version": "5.0 (X11; ; U; Linux armv7l; zh-cn) AppleWebKit/534.26+ (KHTML, like Gecko) Version/5.0 Safari/534.26+",
+        "platform": "Linux armv7l",
+        "url": "http://192.168.1.55:8899/",
+        "title": "KPW3 PROBE v2.0.0 KHMQCT",
+        "referrer": "",
+        "ready_state": "complete",
+        "inner_width": 1072,
+        "inner_height": 1268,
+        "outer_width": 1072,
+        "outer_height": 1232,
+        "screen_width": 1072,
+        "screen_height": 1448,
+        "device_pixel_ratio": 1.7964072227478027,
+        "cookie_enabled": true,
+        "plugins_count": 0,
+        "server_time": "2026-11-03 16:39:31",
+        "server_view": {
+          "remote_addr": "192.168.1.186",
+          "user_agent": "Mozilla/5.0 (X11; U; Linux armv7l like Android; en-us) AppleWebKit/531.2+ (KHTML, like Gecko) Version/5.0 Safari/533.2+ Kindle/3.0+",
+          "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+          "accept_encoding": "gzip",
+          "accept_language": "zh-CN",
+          "connection": "Keep-Alive",
+          "host": "192.168.1.55:8899"
+        },
+        "boot_ms": 0
+      },
+      "received_at": "2026-11-03 16:39:32"
+    },
+    "A": {
+      "seq": 1,
+      "total_chunks": 8,
+      "elapsed_ms": 21,
+      "errors": [],
+      "data": {
+        "navigator": {
+          "value": {
+            "user_agent": "Mozilla/5.0 (X11; ; U; Linux armv7l; zh-cn) AppleWebKit/534.26+ (KHTML, like Gecko) Version/5.0 Safari/534.26+",
+            "app_version": "5.0 (X11; ; U; Linux armv7l; zh-cn) AppleWebKit/534.26+ (KHTML, like Gecko) Version/5.0 Safari/534.26+",
+            "platform": "Linux armv7l",
+            "vendor": "Apple Inc.",
+            "language": "zh-cn",
+            "languages": "",
+            "cookie_enabled": true,
+            "plugins_count": 0,
+            "mime_types_count": 0,
+            "do_not_track": "",
+            "on_line": true
+          },
+          "ms": 1
+        },
+        "viewport": {
+          "value": {
+            "inner_width": 1072,
+            "inner_height": 1268,
+            "outer_width": 1072,
+            "outer_height": 1232,
+            "doc_client_width": 1072,
+            "doc_client_height": 1268,
+            "body_client_width": 1072,
+            "body_client_height": 203,
+            "body_scroll_width": 1072,
+            "body_scroll_height": 1268,
+            "doc_scroll_height": 203,
+            "scroll_x": 0,
+            "scroll_y": 0,
+            "compat_mode": "CSS1Compat",
+            "ready_state": "complete"
+          },
+          "ms": 7
+        },
+        "screen": {
+          "value": {
+            "width": 1072,
+            "height": 1448,
+            "avail_width": 1072,
+            "avail_height": 1448,
+            "color_depth": 8,
+            "pixel_depth": 8,
+            "orientation_type": "",
+            "orientation_angle": null,
+            "device_pixel_ratio": 1.7964072227478027
+          },
+          "ms": 2
+        },
+        "timezone": {
+          "value": {
+            "offset_minutes": 0,
+            "date_string": "Tue Nov 03 2026 08:39:33 GMT+0000 (UTC)",
+            "gmt_part": "GMT+0000 (UT"
+          },
+          "ms": 1
+        },
+        "match_media": {
+          "value": {
+            "available": true,
+            "results": {
+              "(min-width:1000px)": true,
+              "(max-width:1200px)": true,
+              "(min-device-width:1000px)": true,
+              "(orientation:portrait)": true,
+              "(orientation:landscape)": false,
+              "(monochrome)": false,
+              "(color)": true,
+              "(min-device-pixel-ratio:1.5)": false,
+              "(-webkit-min-device-pixel-ratio:1.5)": true,
+              "(min-resolution:1.5dppx)": false,
+              "(hover:hover)": false,
+              "(pointer:coarse)": false,
+              "(any-pointer:coarse)": false,
+              "(update:slow)": false,
+              "(prefers-color-scheme:dark)": false
+            }
+          },
+          "ms": 8
+        },
+        "document_meta": {
+          "value": {
+            "charset": "UTF-8",
+            "title": "KPW3 PROBE v2.0.0 KHMQCT",
+            "referrer": "",
+            "history_length": 1,
+            "has_cookie": false,
+            "cookie_length": 0
+          },
+          "ms": 1
+        }
+      },
+      "received_at": "2026-11-03 16:39:33"
+    },
+    "B": {
+      "seq": 2,
+      "total_chunks": 8,
+      "elapsed_ms": 11,
+      "errors": [],
+      "data": {
+        "css_px": {
+          "value": {
+            "device_pixel_ratio": 1.7964072227478027,
+            "screen_width_css": 1072,
+            "screen_width_device_px_estimate": 1926,
+            "inner_width_css": 1072,
+            "inner_width_device_px_estimate": 1926,
+            "measurements": [
+              {
+                "declared": "1px",
+                "offset_width": 1,
+                "rect_width": 1,
+                "computed_width": "1px"
+              },
+              {
+                "declared": "10px",
+                "offset_width": 10,
+                "rect_width": 10,
+                "computed_width": "10px"
+              },
+              {
+                "declared": "100px",
+                "offset_width": 100,
+                "rect_width": 100,
+                "computed_width": "100px"
+              },
+              {
+                "declared": "0.5px",
+                "offset_width": 0,
+                "rect_width": 0,
+                "computed_width": "0px"
+              }
+            ],
+            "height_1px": {
+              "rect_height": 1,
+              "offset_height": 1,
+              "computed_height": "1px"
+            },
+            "border_1px": {
+              "computed_border_left": "1px",
+              "rect_width": 11
+            },
+            "css_px_equals_device_px": false,
+            "hundred_css_px_is_100_rect": true,
+            "fractional_px_supported": false
+          },
+          "ms": 10
+        }
+      },
+      "received_at": "2026-11-03 16:39:34"
+    },
+    "C": {
+      "seq": 3,
+      "total_chunks": 8,
+      "elapsed_ms": 259,
+      "errors": [],
+      "data": {
+        "xmlhttprequest": {
+          "name": "xmlhttprequest",
+          "typeofValue": "object",
+          "smoke": "pass",
+          "error": null,
+          "ms": 1,
+          "value": "GET 8B ok, status=200"
+        },
+        "websocket": {
+          "name": "websocket",
+          "typeofValue": "object",
+          "smoke": "pass",
+          "error": null,
+          "ms": 8,
+          "value": "constructed, readyState=0"
+        },
+        "filereader": {
+          "name": "filereader",
+          "typeofValue": "object",
+          "smoke": "pass",
+          "error": null,
+          "ms": 1,
+          "value": "constructed, readAsText present"
+        },
+        "blob": {
+          "name": "blob",
+          "typeofValue": "object",
+          "smoke": "fail",
+          "error": "TypeError: '[object BlobConstructor]' is not a constructor",
+          "ms": 1
+        },
+        "localstorage": {
+          "name": "localstorage",
+          "typeofValue": "object",
+          "smoke": "pass",
+          "error": null,
+          "ms": 0,
+          "value": "set/get/remove ok"
+        },
+        "sessionstorage": {
+          "name": "sessionstorage",
+          "typeofValue": "object",
+          "smoke": "pass",
+          "error": null,
+          "ms": 0,
+          "value": "set/get/remove ok"
+        },
+        "canvas2d": {
+          "name": "canvas2d",
+          "typeofValue": "canvas element",
+          "smoke": "pass",
+          "error": null,
+          "ms": 7,
+          "value": "fill+getImageData ok"
+        },
+        "addeventlistener": {
+          "name": "addeventlistener",
+          "typeofValue": "function",
+          "smoke": "pass",
+          "error": null,
+          "ms": 1,
+          "value": "addEventListener + dispatch fired"
+        },
+        "json": {
+          "name": "json",
+          "typeofValue": "object",
+          "smoke": "pass",
+          "error": null,
+          "ms": 0,
+          "value": "stringify/parse ok"
+        },
+        "date": {
+          "name": "date",
+          "typeofValue": "function",
+          "smoke": "pass",
+          "error": null,
+          "ms": 1,
+          "value": "getTime ok, Date.now=yes"
+        },
+        "array_foreach": {
+          "name": "array_foreach",
+          "typeofValue": "function",
+          "smoke": "pass",
+          "error": null,
+          "ms": 0,
+          "value": "forEach ok"
+        },
+        "array_map": {
+          "name": "array_map",
+          "typeofValue": "function",
+          "smoke": "pass",
+          "error": null,
+          "ms": 0,
+          "value": "map ok"
+        },
+        "array_filter": {
+          "name": "array_filter",
+          "typeofValue": "function",
+          "smoke": "pass",
+          "error": null,
+          "ms": 1,
+          "value": "filter ok"
+        },
+        "array_indexof": {
+          "name": "array_indexof",
+          "typeofValue": "function",
+          "smoke": "pass",
+          "error": null,
+          "ms": 0,
+          "value": "indexOf ok"
+        },
+        "array_sort": {
+          "name": "array_sort",
+          "typeofValue": "function",
+          "smoke": "pass",
+          "error": null,
+          "ms": 0,
+          "value": "sort ok"
+        },
+        "string_split": {
+          "name": "string_split",
+          "typeofValue": "function",
+          "smoke": "pass",
+          "error": null,
+          "ms": 0,
+          "value": "split ok"
+        },
+        "string_trim": {
+          "name": "string_trim",
+          "typeofValue": "function",
+          "smoke": "pass",
+          "error": null,
+          "ms": 0,
+          "value": "trim ok"
+        },
+        "string_replace": {
+          "name": "string_replace",
+          "typeofValue": "function",
+          "smoke": "pass",
+          "error": null,
+          "ms": 1,
+          "value": "replace ok"
+        },
+        "string_startswith": {
+          "name": "string_startswith",
+          "typeofValue": "undefined",
+          "smoke": "fail",
+          "error": "Error: absent",
+          "ms": 1
+        },
+        "array_includes": {
+          "name": "array_includes",
+          "typeofValue": "undefined",
+          "smoke": "fail",
+          "error": "Error: absent",
+          "ms": 0
+        },
+        "promise": {
+          "name": "promise",
+          "typeofValue": "undefined",
+          "smoke": "fail",
+          "error": "Error: absent (typeof undefined)",
+          "ms": 0
+        },
+        "fetch": {
+          "name": "fetch",
+          "typeofValue": "undefined",
+          "smoke": "fail",
+          "error": "Error: absent (typeof undefined)",
+          "ms": 0
+        },
+        "symbol": {
+          "name": "symbol",
+          "typeofValue": "undefined",
+          "smoke": "fail",
+          "error": "Error: absent (typeof undefined)",
+          "ms": 1
+        },
+        "map": {
+          "name": "map",
+          "typeofValue": "undefined",
+          "smoke": "fail",
+          "error": "Error: absent (typeof undefined)",
+          "ms": 0
+        },
+        "set": {
+          "name": "set",
+          "typeofValue": "undefined",
+          "smoke": "fail",
+          "error": "Error: absent (typeof undefined)",
+          "ms": 0
+        },
+        "weakmap": {
+          "name": "weakmap",
+          "typeofValue": "undefined",
+          "smoke": "fail",
+          "error": "Error: absent (typeof undefined)",
+          "ms": 0
+        },
+        "object_assign": {
+          "name": "object_assign",
+          "typeofValue": "undefined",
+          "smoke": "fail",
+          "error": "Error: absent",
+          "ms": 0
+        },
+        "array_from": {
+          "name": "array_from",
+          "typeofValue": "undefined",
+          "smoke": "fail",
+          "error": "Error: absent",
+          "ms": 1
+        },
+        "number_isnan": {
+          "name": "number_isnan",
+          "typeofValue": "undefined",
+          "smoke": "fail",
+          "error": "Error: absent",
+          "ms": 0
+        },
+        "sendbeacon": {
+          "name": "sendbeacon",
+          "typeofValue": "undefined",
+          "smoke": "fail",
+          "error": "Error: absent",
+          "ms": 0
+        },
+        "csssupports": {
+          "name": "csssupports",
+          "typeofValue": "undefined",
+          "smoke": "fail",
+          "error": "Error: absent",
+          "ms": 0
+        },
+        "matchmedia": {
+          "name": "matchmedia",
+          "typeofValue": "function",
+          "smoke": "pass",
+          "error": null,
+          "ms": 0,
+          "value": "matches=true"
+        },
+        "getcomputedstyle": {
+          "name": "getcomputedstyle",
+          "typeofValue": "function",
+          "smoke": "pass",
+          "error": null,
+          "ms": 1,
+          "value": "getPropertyValue ok"
+        },
+        "queryselector": {
+          "name": "queryselector",
+          "typeofValue": "function",
+          "smoke": "pass",
+          "error": null,
+          "ms": 0,
+          "value": "querySelector('body') ok"
+        },
+        "formdata": {
+          "name": "formdata",
+          "typeofValue": "object",
+          "smoke": "pass",
+          "error": null,
+          "ms": 12,
+          "value": "construct+append ok"
+        },
+        "postmessage": {
+          "name": "postmessage",
+          "typeofValue": "function",
+          "smoke": "pass",
+          "error": null,
+          "ms": 0,
+          "value": "present"
+        },
+        "console": {
+          "name": "console",
+          "typeofValue": "object",
+          "smoke": "pass",
+          "error": null,
+          "ms": 0,
+          "value": "present"
+        },
+        "xhr_get_8b": {
+          "status": 200,
+          "bytes": 8,
+          "note": ""
+        }
+      },
+      "received_at": "2026-11-03 16:39:34"
+    },
+    ":": {
+      "seq": 4,
+      "total_chunks": 8,
+      "elapsed_ms": 2,
+      "errors": [],
+      "data": {
+        "syntax_cases": {
+          "value": {
+            "let": {
+              "parsed": false,
+              "error": "SyntaxError: Parse error"
+            },
+            "const": {
+              "parsed": true
+            },
+            "arrow": {
+              "parsed": false,
+              "error": "SyntaxError: Parse error"
+            },
+            "template": {
+              "parsed": false,
+              "error": "SyntaxError: Parse error"
+            },
+            "default_param": {
+              "parsed": false,
+              "error": "SyntaxError: Parse error"
+            },
+            "destructure_array": {
+              "parsed": false,
+              "error": "SyntaxError: Parse error"
+            },
+            "destructure_obj": {
+              "parsed": false,
+              "error": "SyntaxError: Parse error"
+            },
+            "for_of": {
+              "parsed": false,
+              "error": "SyntaxError: Parse error"
+            },
+            "class_decl": {
+              "parsed": false,
+              "error": "SyntaxError: Parse error"
+            },
+            "spread_array": {
+              "parsed": false,
+              "error": "SyntaxError: Parse error"
+            },
+            "object_shorthand": {
+              "parsed": false,
+              "error": "SyntaxError: Parse error"
+            },
+            "computed_prop": {
+              "parsed": false,
+              "error": "SyntaxError: Parse error"
+            },
+            "generator": {
+              "parsed": false,
+              "error": "SyntaxError: Parse error"
+            },
+            "async_fn": {
+              "parsed": false,
+              "error": "SyntaxError: Parse error"
+            },
+            "optional_chaining": {
+              "parsed": false,
+              "error": "SyntaxError: Parse error"
+            },
+            "nullish": {
+              "parsed": false,
+              "error": "SyntaxError: Parse error"
+            }
+          },
+          "ms": 1
+        }
+      },
+      "received_at": "2026-11-03 16:39:35"
+    },
+    "E": {
+      "seq": 5,
+      "total_chunks": 8,
+      "elapsed_ms": 33,
+      "errors": [],
+      "data": {
+        "flex": {
+          "value": {
+            "computed_display": "block",
+            "child_tops": [
+              0,
+              20,
+              40
+            ],
+            "child_lefts": [
+              0,
+              0,
+              0
+            ],
+            "is_row": false,
+            "pass": false
+          },
+          "ms": 13
+        },
+        "webkit_box": {
+          "value": {
+            "computed_display": "-webkit-box",
+            "child_tops": [
+              0,
+              0
+            ],
+            "child_lefts": [
+              0,
+              60
+            ],
+            "is_row": true,
+            "pass": true
+          },
+          "ms": 3
+        },
+        "grid": {
+          "value": {
+            "computed_display": "block",
+            "computed_columns": "",
+            "child_a": {
+              "left": -4000,
+              "top": 0,
+              "width": 300,
+              "height": 20
+            },
+            "child_b": {
+              "left": -4000,
+              "top": 20,
+              "width": 300,
+              "height": 20
+            },
+            "two_columns": false,
+            "pass": false
+          },
+          "ms": 2
+        },
+        "vw": {
+          "value": {
+            "declared": "20vw",
+            "computed_width": "320px",
+            "rect_width": 320,
+            "expected_px": 214.4,
+            "pass": false
+          },
+          "ms": 1
+        },
+        "vh": {
+          "value": {
+            "declared": "20vh",
+            "computed_height": "0px",
+            "rect_height": 0,
+            "expected_px": 253.6,
+            "pass": false
+          },
+          "ms": 1
+        },
+        "calc": {
+          "value": {
+            "declared": "calc(100px + 20px)",
+            "computed_width": "320px",
+            "rect_width": 320,
+            "expected_px": 120,
+            "pass": false
+          },
+          "ms": 1
+        },
+        "clamp": {
+          "value": {
+            "declared": "clamp(40px,50px,60px)",
+            "computed_width": "320px",
+            "rect_width": 320,
+            "expected_px": 50,
+            "pass": false
+          },
+          "ms": 1
+        },
+        "position_fixed": {
+          "value": {
+            "computed_position": "fixed",
+            "rect_left": 0,
+            "rect_top": 0,
+            "pass": true
+          },
+          "ms": 1
+        },
+        "position_sticky": {
+          "value": {
+            "computed_position": "static",
+            "declared_readback": "",
+            "pass": false
+          },
+          "ms": 1
+        },
+        "border_radius": {
+          "value": {
+            "computed_radius": "10px",
+            "pass": true
+          },
+          "ms": 1
+        },
+        "border_radius_prefixed": {
+          "value": {
+            "computed_radius": "10px",
+            "pass": true
+          },
+          "ms": 1
+        },
+        "box_shadow": {
+          "value": {
+            "computed_shadow": "rgb(0, 0, 0) 2px 2px 2px 0px",
+            "pass": true
+          },
+          "ms": 1
+        },
+        "transform": {
+          "value": {
+            "computed_transform": "",
+            "rect_width": 30,
+            "rect_height": 30,
+            "pass": false
+          },
+          "ms": 1
+        },
+        "transition": {
+          "value": {
+            "computed_duration": "",
+            "computed_property": "",
+            "pass": false
+          },
+          "ms": 1
+        },
+        "opacity": {
+          "value": {
+            "computed_opacity": "0.5",
+            "pass": true
+          },
+          "ms": 1
+        },
+        "object_fit": {
+          "value": {
+            "computed_object_fit": "",
+            "pass": false
+          },
+          "ms": 0
+        },
+        "float": {
+          "value": {
+            "a_left": 0,
+            "b_left": 100,
+            "same_top": true,
+            "pass": true
+          },
+          "ms": 2
+        }
+      },
+      "received_at": "2026-11-03 16:39:35"
+    },
+    "F": {
+      "seq": 6,
+      "total_chunks": 8,
+      "elapsed_ms": 769,
+      "errors": [],
+      "data": {
+        "dom_insert_200": {
+          "value": {
+            "insert_ms": 31,
+            "remove_ms": 5,
+            "nodes": 200,
+            "forced_height": 100
+          },
+          "ms": 36
+        },
+        "dom_insert_1000": {
+          "value": {
+            "insert_ms": 55,
+            "remove_ms": 32,
+            "nodes": 1000,
+            "forced_height": 100
+          },
+          "ms": 88
+        },
+        "text_layout_5000": {
+          "value": {
+            "chars": 5000,
+            "height": 4780,
+            "ms": 18
+          },
+          "ms": 20
+        },
+        "text_layout_20000": {
+          "value": {
+            "chars": 20000,
+            "height": 19060,
+            "ms": 67
+          },
+          "ms": 70
+        },
+        "date_now_resolution": {
+          "value": {
+            "samples": 0,
+            "min_delta_ms": null,
+            "date_now_present": true
+          },
+          "ms": 1
+        },
+        "performance": {
+          "value": {
+            "exists": false,
+            "timing_exists": false,
+            "navigation_start": null,
+            "now_present": false,
+            "timing_fields": [],
+            "unavailable": true
+          },
+          "ms": 0
+        },
+        "raf": {
+          "value": {
+            "exists": false,
+            "webkit_prefix": false
+          },
+          "ms": 1
+        },
+        "image_decode": {
+          "url": "/assets/test.jpg",
+          "ok": true,
+          "decode_ms": 287,
+          "width": 640,
+          "height": 480,
+          "natural_width": 640,
+          "natural_height": 480,
+          "draw_ms": 263,
+          "canvas_ok": true
+        }
+      },
+      "received_at": "2026-11-03 16:39:37"
+    },
+    "G": {
+      "seq": 7,
+      "total_chunks": 8,
+      "elapsed_ms": 3344,
+      "errors": [
+        "download_262144: status=0 bytes=0 timeout 2800ms"
+      ],
+      "data": {
+        "client_header_intent": {
+          "value": {
+            "method": "GET",
+            "url_scheme": "same-origin",
+            "body": "none",
+            "note": "服务端看到的请求头记录在 run JSON 的 server_requests / server_requests_seen_on_get"
+          },
+          "ms": 0
+        },
+        "navigator_online": {
+          "value": {
+            "on_line": true
+          },
+          "ms": 0
+        },
+        "download_32768": {
+          "url_bytes": 32768,
+          "status": 200,
+          "got_bytes": 32768,
+          "ms": 416,
+          "kb_per_s": 76.92,
+          "ok": true,
+          "note": "",
+          "phases": {
+            "2": 213,
+            "3": 414,
+            "4": 415
+          }
+        },
+        "download_262144": {
+          "url_bytes": 262144,
+          "status": 0,
+          "got_bytes": 0,
+          "ms": 2805,
+          "kb_per_s": 91.27,
+          "ok": false,
+          "note": "timeout 2800ms",
+          "phases": {
+            "2": 65,
+            "3": 2016
+          }
+        }
+      },
+      "received_at": "2026-11-03 16:39:41"
+    },
+    "H": {
+      "seq": 8,
+      "total_chunks": 8,
+      "elapsed_ms": 2021,
+      "errors": [],
+      "data": {
+        "localstorage_quota_100kb": {
+          "value": {
+            "requested_bytes": 102400,
+            "write_ok": true,
+            "readback_length": 102400,
+            "ms": 7
+          },
+          "ms": 8
+        },
+        "cookie_roundtrip": {
+          "value": {
+            "cookie_enabled": true,
+            "write_ok": true,
+            "cookie_length": 0,
+            "raw_cookie": ""
+          },
+          "ms": 3
+        },
+        "storage_apis": {
+          "value": {
+            "indexeddb": "undefined",
+            "webkit_indexeddb": "undefined",
+            "serviceworker": "undefined",
+            "caches": "undefined",
+            "appcache": "object",
+            "open_database": "function",
+            "html5_databases": "undefined"
+          },
+          "ms": 1
+        },
+        "canvas_todataurl": {
+          "value": {
+            "png_prefix": "data:,",
+            "png_length": 6,
+            "jpeg_prefix": "data:,",
+            "jpeg_length": 6,
+            "pass": false
+          },
+          "ms": 5
+        },
+        "image_data_uri_gif": {
+          "ok": true,
+          "ms": 209,
+          "width": 1,
+          "height": 1,
+          "note": ""
+        },
+        "image_png": {
+          "ok": true,
+          "ms": 1825,
+          "width": 64,
+          "height": 64,
+          "note": ""
+        },
+        "image_webp": {
+          "ok": false,
+          "ms": 1858,
+          "width": 0,
+          "height": 0,
+          "note": "onerror"
+        },
+        "image_gif": {
+          "ok": true,
+          "ms": 1864,
+          "width": 1,
+          "height": 1,
+          "note": ""
+        },
+        "image_jpeg": {
+          "ok": false,
+          "ms": 2002,
+          "width": 640,
+          "height": 480,
+          "note": "timeout 2000ms"
+        }
+      },
+      "received_at": "2026-11-03 16:39:45"
+    },
+    "complete": {
+      "seq": 9,
+      "total_chunks": 8,
+      "elapsed_ms": 14329,
+      "errors": [],
+      "data": {
+        "chunks": {
+          "A": {
+            "data": {
+              "navigator": {
+                "value": {
+                  "user_agent": "Mozilla/5.0 (X11; ; U; Linux armv7l; zh-cn) AppleWebKit/534.26+ (KHTML, like Gecko) Version/5.0 Safari/534.26+",
+                  "app_version": "5.0 (X11; ; U; Linux armv7l; zh-cn) AppleWebKit/534.26+ (KHTML, like Gecko) Version/5.0 Safari/534.26+",
+                  "platform": "Linux armv7l",
+                  "vendor": "Apple Inc.",
+                  "language": "zh-cn",
+                  "languages": "",
+                  "cookie_enabled": true,
+                  "plugins_count": 0,
+                  "mime_types_count": 0,
+                  "do_not_track": "",
+                  "on_line": true
+                },
+                "ms": 1
+              },
+              "viewport": {
+                "value": {
+                  "inner_width": 1072,
+                  "inner_height": 1268,
+                  "outer_width": 1072,
+                  "outer_height": 1232,
+                  "doc_client_width": 1072,
+                  "doc_client_height": 1268,
+                  "body_client_width": 1072,
+                  "body_client_height": 203,
+                  "body_scroll_width": 1072,
+                  "body_scroll_height": 1268,
+                  "doc_scroll_height": 203,
+                  "scroll_x": 0,
+                  "scroll_y": 0,
+                  "compat_mode": "CSS1Compat",
+                  "ready_state": "complete"
+                },
+                "ms": 7
+              },
+              "screen": {
+                "value": {
+                  "width": 1072,
+                  "height": 1448,
+                  "avail_width": 1072,
+                  "avail_height": 1448,
+                  "color_depth": 8,
+                  "pixel_depth": 8,
+                  "orientation_type": "",
+                  "orientation_angle": null,
+                  "device_pixel_ratio": 1.7964072227478027
+                },
+                "ms": 2
+              },
+              "timezone": {
+                "value": {
+                  "offset_minutes": 0,
+                  "date_string": "Tue Nov 03 2026 08:39:33 GMT+0000 (UTC)",
+                  "gmt_part": "GMT+0000 (UT"
+                },
+                "ms": 1
+              },
+              "match_media": {
+                "value": {
+                  "available": true,
+                  "results": {
+                    "(min-width:1000px)": true,
+                    "(max-width:1200px)": true,
+                    "(min-device-width:1000px)": true,
+                    "(orientation:portrait)": true,
+                    "(orientation:landscape)": false,
+                    "(monochrome)": false,
+                    "(color)": true,
+                    "(min-device-pixel-ratio:1.5)": false,
+                    "(-webkit-min-device-pixel-ratio:1.5)": true,
+                    "(min-resolution:1.5dppx)": false,
+                    "(hover:hover)": false,
+                    "(pointer:coarse)": false,
+                    "(any-pointer:coarse)": false,
+                    "(update:slow)": false,
+                    "(prefers-color-scheme:dark)": false
+                  }
+                },
+                "ms": 8
+              },
+              "document_meta": {
+                "value": {
+                  "charset": "UTF-8",
+                  "title": "KPW3 PROBE v2.0.0 KHMQCT",
+                  "referrer": "",
+                  "history_length": 1,
+                  "has_cookie": false,
+                  "cookie_length": 0
+                },
+                "ms": 1
+              }
+            },
+            "errors": [],
+            "elapsed_ms": 21
+          },
+          "B": {
+            "data": {
+              "css_px": {
+                "value": {
+                  "device_pixel_ratio": 1.7964072227478027,
+                  "screen_width_css": 1072,
+                  "screen_width_device_px_estimate": 1926,
+                  "inner_width_css": 1072,
+                  "inner_width_device_px_estimate": 1926,
+                  "measurements": [
+                    {
+                      "declared": "1px",
+                      "offset_width": 1,
+                      "rect_width": 1,
+                      "computed_width": "1px"
+                    },
+                    {
+                      "declared": "10px",
+                      "offset_width": 10,
+                      "rect_width": 10,
+                      "computed_width": "10px"
+                    },
+                    {
+                      "declared": "100px",
+                      "offset_width": 100,
+                      "rect_width": 100,
+                      "computed_width": "100px"
+                    },
+                    {
+                      "declared": "0.5px",
+                      "offset_width": 0,
+                      "rect_width": 0,
+                      "computed_width": "0px"
+                    }
+                  ],
+                  "height_1px": {
+                    "rect_height": 1,
+                    "offset_height": 1,
+                    "computed_height": "1px"
+                  },
+                  "border_1px": {
+                    "computed_border_left": "1px",
+                    "rect_width": 11
+                  },
+                  "css_px_equals_device_px": false,
+                  "hundred_css_px_is_100_rect": true,
+                  "fractional_px_supported": false
+                },
+                "ms": 10
+              }
+            },
+            "errors": [],
+            "elapsed_ms": 11
+          },
+          "C": {
+            "data": {
+              "xmlhttprequest": {
+                "name": "xmlhttprequest",
+                "typeofValue": "object",
+                "smoke": "pass",
+                "error": null,
+                "ms": 1,
+                "value": "GET 8B ok, status=200"
+              },
+              "websocket": {
+                "name": "websocket",
+                "typeofValue": "object",
+                "smoke": "pass",
+                "error": null,
+                "ms": 8,
+                "value": "constructed, readyState=0"
+              },
+              "filereader": {
+                "name": "filereader",
+                "typeofValue": "object",
+                "smoke": "pass",
+                "error": null,
+                "ms": 1,
+                "value": "constructed, readAsText present"
+              },
+              "blob": {
+                "name": "blob",
+                "typeofValue": "object",
+                "smoke": "fail",
+                "error": "TypeError: '[object BlobConstructor]' is not a constructor",
+                "ms": 1
+              },
+              "localstorage": {
+                "name": "localstorage",
+                "typeofValue": "object",
+                "smoke": "pass",
+                "error": null,
+                "ms": 0,
+                "value": "set/get/remove ok"
+              },
+              "sessionstorage": {
+                "name": "sessionstorage",
+                "typeofValue": "object",
+                "smoke": "pass",
+                "error": null,
+                "ms": 0,
+                "value": "set/get/remove ok"
+              },
+              "canvas2d": {
+                "name": "canvas2d",
+                "typeofValue": "canvas element",
+                "smoke": "pass",
+                "error": null,
+                "ms": 7,
+                "value": "fill+getImageData ok"
+              },
+              "addeventlistener": {
+                "name": "addeventlistener",
+                "typeofValue": "function",
+                "smoke": "pass",
+                "error": null,
+                "ms": 1,
+                "value": "addEventListener + dispatch fired"
+              },
+              "json": {
+                "name": "json",
+                "typeofValue": "object",
+                "smoke": "pass",
+                "error": null,
+                "ms": 0,
+                "value": "stringify/parse ok"
+              },
+              "date": {
+                "name": "date",
+                "typeofValue": "function",
+                "smoke": "pass",
+                "error": null,
+                "ms": 1,
+                "value": "getTime ok, Date.now=yes"
+              },
+              "array_foreach": {
+                "name": "array_foreach",
+                "typeofValue": "function",
+                "smoke": "pass",
+                "error": null,
+                "ms": 0,
+                "value": "forEach ok"
+              },
+              "array_map": {
+                "name": "array_map",
+                "typeofValue": "function",
+                "smoke": "pass",
+                "error": null,
+                "ms": 0,
+                "value": "map ok"
+              },
+              "array_filter": {
+                "name": "array_filter",
+                "typeofValue": "function",
+                "smoke": "pass",
+                "error": null,
+                "ms": 1,
+                "value": "filter ok"
+              },
+              "array_indexof": {
+                "name": "array_indexof",
+                "typeofValue": "function",
+                "smoke": "pass",
+                "error": null,
+                "ms": 0,
+                "value": "indexOf ok"
+              },
+              "array_sort": {
+                "name": "array_sort",
+                "typeofValue": "function",
+                "smoke": "pass",
+                "error": null,
+                "ms": 0,
+                "value": "sort ok"
+              },
+              "string_split": {
+                "name": "string_split",
+                "typeofValue": "function",
+                "smoke": "pass",
+                "error": null,
+                "ms": 0,
+                "value": "split ok"
+              },
+              "string_trim": {
+                "name": "string_trim",
+                "typeofValue": "function",
+                "smoke": "pass",
+                "error": null,
+                "ms": 0,
+                "value": "trim ok"
+              },
+              "string_replace": {
+                "name": "string_replace",
+                "typeofValue": "function",
+                "smoke": "pass",
+                "error": null,
+                "ms": 1,
+                "value": "replace ok"
+              },
+              "string_startswith": {
+                "name": "string_startswith",
+                "typeofValue": "undefined",
+                "smoke": "fail",
+                "error": "Error: absent",
+                "ms": 1
+              },
+              "array_includes": {
+                "name": "array_includes",
+                "typeofValue": "undefined",
+                "smoke": "fail",
+                "error": "Error: absent",
+                "ms": 0
+              },
+              "promise": {
+                "name": "promise",
+                "typeofValue": "undefined",
+                "smoke": "fail",
+                "error": "Error: absent (typeof undefined)",
+                "ms": 0
+              },
+              "fetch": {
+                "name": "fetch",
+                "typeofValue": "undefined",
+                "smoke": "fail",
+                "error": "Error: absent (typeof undefined)",
+                "ms": 0
+              },
+              "symbol": {
+                "name": "symbol",
+                "typeofValue": "undefined",
+                "smoke": "fail",
+                "error": "Error: absent (typeof undefined)",
+                "ms": 1
+              },
+              "map": {
+                "name": "map",
+                "typeofValue": "undefined",
+                "smoke": "fail",
+                "error": "Error: absent (typeof undefined)",
+                "ms": 0
+              },
+              "set": {
+                "name": "set",
+                "typeofValue": "undefined",
+                "smoke": "fail",
+                "error": "Error: absent (typeof undefined)",
+                "ms": 0
+              },
+              "weakmap": {
+                "name": "weakmap",
+                "typeofValue": "undefined",
+                "smoke": "fail",
+                "error": "Error: absent (typeof undefined)",
+                "ms": 0
+              },
+              "object_assign": {
+                "name": "object_assign",
+                "typeofValue": "undefined",
+                "smoke": "fail",
+                "error": "Error: absent",
+                "ms": 0
+              },
+              "array_from": {
+                "name": "array_from",
+                "typeofValue": "undefined",
+                "smoke": "fail",
+                "error": "Error: absent",
+                "ms": 1
+              },
+              "number_isnan": {
+                "name": "number_isnan",
+                "typeofValue": "undefined",
+                "smoke": "fail",
+                "error": "Error: absent",
+                "ms": 0
+              },
+              "sendbeacon": {
+                "name": "sendbeacon",
+                "typeofValue": "undefined",
+                "smoke": "fail",
+                "error": "Error: absent",
+                "ms": 0
+              },
+              "csssupports": {
+                "name": "csssupports",
+                "typeofValue": "undefined",
+                "smoke": "fail",
+                "error": "Error: absent",
+                "ms": 0
+              },
+              "matchmedia": {
+                "name": "matchmedia",
+                "typeofValue": "function",
+                "smoke": "pass",
+                "error": null,
+                "ms": 0,
+                "value": "matches=true"
+              },
+              "getcomputedstyle": {
+                "name": "getcomputedstyle",
+                "typeofValue": "function",
+                "smoke": "pass",
+                "error": null,
+                "ms": 1,
+                "value": "getPropertyValue ok"
+              },
+              "queryselector": {
+                "name": "queryselector",
+                "typeofValue": "function",
+                "smoke": "pass",
+                "error": null,
+                "ms": 0,
+                "value": "querySelector('body') ok"
+              },
+              "formdata": {
+                "name": "formdata",
+                "typeofValue": "object",
+                "smoke": "pass",
+                "error": null,
+                "ms": 12,
+                "value": "construct+append ok"
+              },
+              "postmessage": {
+                "name": "postmessage",
+                "typeofValue": "function",
+                "smoke": "pass",
+                "error": null,
+                "ms": 0,
+                "value": "present"
+              },
+              "console": {
+                "name": "console",
+                "typeofValue": "object",
+                "smoke": "pass",
+                "error": null,
+                "ms": 0,
+                "value": "present"
+              },
+              "xhr_get_8b": {
+                "status": 200,
+                "bytes": 8,
+                "note": ""
+              }
+            },
+            "errors": [],
+            "elapsed_ms": 259
+          },
+          ":": {
+            "data": {
+              "syntax_cases": {
+                "value": {
+                  "let": {
+                    "parsed": false,
+                    "error": "SyntaxError: Parse error"
+                  },
+                  "const": {
+                    "parsed": true
+                  },
+                  "arrow": {
+                    "parsed": false,
+                    "error": "SyntaxError: Parse error"
+                  },
+                  "template": {
+                    "parsed": false,
+                    "error": "SyntaxError: Parse error"
+                  },
+                  "default_param": {
+                    "parsed": false,
+                    "error": "SyntaxError: Parse error"
+                  },
+                  "destructure_array": {
+                    "parsed": false,
+                    "error": "SyntaxError: Parse error"
+                  },
+                  "destructure_obj": {
+                    "parsed": false,
+                    "error": "SyntaxError: Parse error"
+                  },
+                  "for_of": {
+                    "parsed": false,
+                    "error": "SyntaxError: Parse error"
+                  },
+                  "class_decl": {
+                    "parsed": false,
+                    "error": "SyntaxError: Parse error"
+                  },
+                  "spread_array": {
+                    "parsed": false,
+                    "error": "SyntaxError: Parse error"
+                  },
+                  "object_shorthand": {
+                    "parsed": false,
+                    "error": "SyntaxError: Parse error"
+                  },
+                  "computed_prop": {
+                    "parsed": false,
+                    "error": "SyntaxError: Parse error"
+                  },
+                  "generator": {
+                    "parsed": false,
+                    "error": "SyntaxError: Parse error"
+                  },
+                  "async_fn": {
+                    "parsed": false,
+                    "error": "SyntaxError: Parse error"
+                  },
+                  "optional_chaining": {
+                    "parsed": false,
+                    "error": "SyntaxError: Parse error"
+                  },
+                  "nullish": {
+                    "parsed": false,
+                    "error": "SyntaxError: Parse error"
+                  }
+                },
+                "ms": 1
+              }
+            },
+            "errors": [],
+            "elapsed_ms": 2
+          },
+          "E": {
+            "data": {
+              "flex": {
+                "value": {
+                  "computed_display": "block",
+                  "child_tops": [
+                    0,
+                    20,
+                    40
+                  ],
+                  "child_lefts": [
+                    0,
+                    0,
+                    0
+                  ],
+                  "is_row": false,
+                  "pass": false
+                },
+                "ms": 13
+              },
+              "webkit_box": {
+                "value": {
+                  "computed_display": "-webkit-box",
+                  "child_tops": [
+                    0,
+                    0
+                  ],
+                  "child_lefts": [
+                    0,
+                    60
+                  ],
+                  "is_row": true,
+                  "pass": true
+                },
+                "ms": 3
+              },
+              "grid": {
+                "value": {
+                  "computed_display": "block",
+                  "computed_columns": "",
+                  "child_a": {
+                    "left": -4000,
+                    "top": 0,
+                    "width": 300,
+                    "height": 20
+                  },
+                  "child_b": {
+                    "left": -4000,
+                    "top": 20,
+                    "width": 300,
+                    "height": 20
+                  },
+                  "two_columns": false,
+                  "pass": false
+                },
+                "ms": 2
+              },
+              "vw": {
+                "value": {
+                  "declared": "20vw",
+                  "computed_width": "320px",
+                  "rect_width": 320,
+                  "expected_px": 214.4,
+                  "pass": false
+                },
+                "ms": 1
+              },
+              "vh": {
+                "value": {
+                  "declared": "20vh",
+                  "computed_height": "0px",
+                  "rect_height": 0,
+                  "expected_px": 253.6,
+                  "pass": false
+                },
+                "ms": 1
+              },
+              "calc": {
+                "value": {
+                  "declared": "calc(100px + 20px)",
+                  "computed_width": "320px",
+                  "rect_width": 320,
+                  "expected_px": 120,
+                  "pass": false
+                },
+                "ms": 1
+              },
+              "clamp": {
+                "value": {
+                  "declared": "clamp(40px,50px,60px)",
+                  "computed_width": "320px",
+                  "rect_width": 320,
+                  "expected_px": 50,
+                  "pass": false
+                },
+                "ms": 1
+              },
+              "position_fixed": {
+                "value": {
+                  "computed_position": "fixed",
+                  "rect_left": 0,
+                  "rect_top": 0,
+                  "pass": true
+                },
+                "ms": 1
+              },
+              "position_sticky": {
+                "value": {
+                  "computed_position": "static",
+                  "declared_readback": "",
+                  "pass": false
+                },
+                "ms": 1
+              },
+              "border_radius": {
+                "value": {
+                  "computed_radius": "10px",
+                  "pass": true
+                },
+                "ms": 1
+              },
+              "border_radius_prefixed": {
+                "value": {
+                  "computed_radius": "10px",
+                  "pass": true
+                },
+                "ms": 1
+              },
+              "box_shadow": {
+                "value": {
+                  "computed_shadow": "rgb(0, 0, 0) 2px 2px 2px 0px",
+                  "pass": true
+                },
+                "ms": 1
+              },
+              "transform": {
+                "value": {
+                  "computed_transform": "",
+                  "rect_width": 30,
+                  "rect_height": 30,
+                  "pass": false
+                },
+                "ms": 1
+              },
+              "transition": {
+                "value": {
+                  "computed_duration": "",
+                  "computed_property": "",
+                  "pass": false
+                },
+                "ms": 1
+              },
+              "opacity": {
+                "value": {
+                  "computed_opacity": "0.5",
+                  "pass": true
+                },
+                "ms": 1
+              },
+              "object_fit": {
+                "value": {
+                  "computed_object_fit": "",
+                  "pass": false
+                },
+                "ms": 0
+              },
+              "float": {
+                "value": {
+                  "a_left": 0,
+                  "b_left": 100,
+                  "same_top": true,
+                  "pass": true
+                },
+                "ms": 2
+              }
+            },
+            "errors": [],
+            "elapsed_ms": 33
+          },
+          "F": {
+            "data": {
+              "dom_insert_200": {
+                "value": {
+                  "insert_ms": 31,
+                  "remove_ms": 5,
+                  "nodes": 200,
+                  "forced_height": 100
+                },
+                "ms": 36
+              },
+              "dom_insert_1000": {
+                "value": {
+                  "insert_ms": 55,
+                  "remove_ms": 32,
+                  "nodes": 1000,
+                  "forced_height": 100
+                },
+                "ms": 88
+              },
+              "text_layout_5000": {
+                "value": {
+                  "chars": 5000,
+                  "height": 4780,
+                  "ms": 18
+                },
+                "ms": 20
+              },
+              "text_layout_20000": {
+                "value": {
+                  "chars": 20000,
+                  "height": 19060,
+                  "ms": 67
+                },
+                "ms": 70
+              },
+              "date_now_resolution": {
+                "value": {
+                  "samples": 0,
+                  "min_delta_ms": null,
+                  "date_now_present": true
+                },
+                "ms": 1
+              },
+              "performance": {
+                "value": {
+                  "exists": false,
+                  "timing_exists": false,
+                  "navigation_start": null,
+                  "now_present": false,
+                  "timing_fields": [],
+                  "unavailable": true
+                },
+                "ms": 0
+              },
+              "raf": {
+                "value": {
+                  "exists": false,
+                  "webkit_prefix": false
+                },
+                "ms": 1
+              },
+              "image_decode": {
+                "url": "/assets/test.jpg",
+                "ok": true,
+                "decode_ms": 287,
+                "width": 640,
+                "height": 480,
+                "natural_width": 640,
+                "natural_height": 480,
+                "draw_ms": 263,
+                "canvas_ok": true
+              }
+            },
+            "errors": [],
+            "elapsed_ms": 769
+          },
+          "G": {
+            "data": {
+              "client_header_intent": {
+                "value": {
+                  "method": "GET",
+                  "url_scheme": "same-origin",
+                  "body": "none",
+                  "note": "服务端看到的请求头记录在 run JSON 的 server_requests / server_requests_seen_on_get"
+                },
+                "ms": 0
+              },
+              "navigator_online": {
+                "value": {
+                  "on_line": true
+                },
+                "ms": 0
+              },
+              "download_32768": {
+                "url_bytes": 32768,
+                "status": 200,
+                "got_bytes": 32768,
+                "ms": 416,
+                "kb_per_s": 76.92,
+                "ok": true,
+                "note": "",
+                "phases": {
+                  "2": 213,
+                  "3": 414,
+                  "4": 415
+                }
+              },
+              "download_262144": {
+                "url_bytes": 262144,
+                "status": 0,
+                "got_bytes": 0,
+                "ms": 2805,
+                "kb_per_s": 91.27,
+                "ok": false,
+                "note": "timeout 2800ms",
+                "phases": {
+                  "2": 65,
+                  "3": 7168,
+                  "4": 7173
+                }
+              }
+            },
+            "errors": [
+              "download_262144: status=0 bytes=0 timeout 2800ms"
+            ],
+            "elapsed_ms": 3344
+          },
+          "H": {
+            "data": {
+              "localstorage_quota_100kb": {
+                "value": {
+                  "requested_bytes": 102400,
+                  "write_ok": true,
+                  "readback_length": 102400,
+                  "ms": 7
+                },
+                "ms": 8
+              },
+              "cookie_roundtrip": {
+                "value": {
+                  "cookie_enabled": true,
+                  "write_ok": true,
+                  "cookie_length": 0,
+                  "raw_cookie": ""
+                },
+                "ms": 3
+              },
+              "storage_apis": {
+                "value": {
+                  "indexeddb": "undefined",
+                  "webkit_indexeddb": "undefined",
+                  "serviceworker": "undefined",
+                  "caches": "undefined",
+                  "appcache": "object",
+                  "open_database": "function",
+                  "html5_databases": "undefined"
+                },
+                "ms": 1
+              },
+              "canvas_todataurl": {
+                "value": {
+                  "png_prefix": "data:,",
+                  "png_length": 6,
+                  "jpeg_prefix": "data:,",
+                  "jpeg_length": 6,
+                  "pass": false
+                },
+                "ms": 5
+              },
+              "image_data_uri_gif": {
+                "ok": true,
+                "ms": 209,
+                "width": 1,
+                "height": 1,
+                "note": ""
+              },
+              "image_png": {
+                "ok": true,
+                "ms": 1825,
+                "width": 64,
+                "height": 64,
+                "note": ""
+              },
+              "image_webp": {
+                "ok": false,
+                "ms": 1858,
+                "width": 0,
+                "height": 0,
+                "note": "onerror"
+              },
+              "image_gif": {
+                "ok": true,
+                "ms": 1864,
+                "width": 1,
+                "height": 1,
+                "note": ""
+              },
+              "image_jpeg": {
+                "ok": false,
+                "ms": 2002,
+                "width": 640,
+                "height": 480,
+                "note": "timeout 2000ms"
+              }
+            },
+            "errors": [],
+            "elapsed_ms": 2021
+          }
+        },
+        "summary": {
+          "probe_version": "2.0.0",
+          "total_ms": 14329,
+          "chunk_order": [
+            "A",
+            "B",
+            "C",
+            ":",
+            "E",
+            "F",
+            "G",
+            "H"
+          ],
+          "chunk_status": {
+            "A": {
+              "received": true,
+              "errors": 0,
+              "elapsed_ms": 21,
+              "skipped": false
+            },
+            "B": {
+              "received": true,
+              "errors": 0,
+              "elapsed_ms": 11,
+              "skipped": false
+            },
+            "C": {
+              "received": true,
+              "errors": 0,
+              "elapsed_ms": 259,
+              "skipped": false
+            },
+            ":": {
+              "received": true,
+              "errors": 0,
+              "elapsed_ms": 2,
+              "skipped": false
+            },
+            "E": {
+              "received": true,
+              "errors": 0,
+              "elapsed_ms": 33,
+              "skipped": false
+            },
+            "F": {
+              "received": true,
+              "errors": 0,
+              "elapsed_ms": 769,
+              "skipped": false
+            },
+            "G": {
+              "received": true,
+              "errors": 1,
+              "elapsed_ms": 3344,
+              "skipped": false
+            },
+            "H": {
+              "received": true,
+              "errors": 0,
+              "elapsed_ms": 2021,
+              "skipped": false
+            }
+          },
+          "js_errors": {
+            "count": 0,
+            "first": "",
+            "list": []
+          },
+          "post_failures": 0,
+          "ua": "Mozilla/5.0 (X11; ; U; Linux armv7l; zh-cn) AppleWebKit/534.26+ (KHTML, like Gecko) Version/5.0 Safari/534.26+",
+          "url": "http://192.168.1.55:8899/"
+        }
+      },
+      "received_at": "2026-11-03 16:39:46"
+    }
+  },
+  "server_requests": [
+    {
+      "at": "2026-11-03 16:39:32",
+      "chunk": "start",
+      "seq": 0,
+      "remote_addr": "192.168.1.186",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (X11; U; Linux armv7l like Android; en-us) AppleWebKit/531.2+ (KHTML, like Gecko) Version/5.0 Safari/533.2+ Kindle/3.0+",
+        "Accept": "*/*",
+        "Accept-Encoding": "gzip",
+        "Accept-Language": "zh-CN",
+        "Connection": "Keep-Alive",
+        "Host": "192.168.1.55:8899",
+        "Referer": "http://192.168.1.55:8899/",
+        "Content-Type": "application/x-www-form-urlencoded",
+        "Content-Length": "1650"
+      }
+    },
+    {
+      "at": "2026-11-03 16:39:33",
+      "chunk": "A",
+      "seq": 1,
+      "remote_addr": "192.168.1.186",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (X11; U; Linux armv7l like Android; en-us) AppleWebKit/531.2+ (KHTML, like Gecko) Version/5.0 Safari/533.2+ Kindle/3.0+",
+        "Accept": "*/*",
+        "Accept-Encoding": "gzip",
+        "Accept-Language": "zh-CN",
+        "Connection": "Keep-Alive",
+        "Host": "192.168.1.55:8899",
+        "Referer": "http://192.168.1.55:8899/",
+        "Content-Type": "application/x-www-form-urlencoded",
+        "Content-Length": "2868"
+      }
+    },
+    {
+      "at": "2026-11-03 16:39:34",
+      "chunk": "B",
+      "seq": 2,
+      "remote_addr": "192.168.1.186",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (X11; U; Linux armv7l like Android; en-us) AppleWebKit/531.2+ (KHTML, like Gecko) Version/5.0 Safari/533.2+ Kindle/3.0+",
+        "Accept": "*/*",
+        "Accept-Encoding": "gzip",
+        "Accept-Language": "zh-CN",
+        "Connection": "Keep-Alive",
+        "Host": "192.168.1.55:8899",
+        "Referer": "http://192.168.1.55:8899/",
+        "Content-Type": "application/x-www-form-urlencoded",
+        "Content-Length": "1292"
+      }
+    },
+    {
+      "at": "2026-11-03 16:39:34",
+      "chunk": "C",
+      "seq": 3,
+      "remote_addr": "192.168.1.186",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (X11; U; Linux armv7l like Android; en-us) AppleWebKit/531.2+ (KHTML, like Gecko) Version/5.0 Safari/533.2+ Kindle/3.0+",
+        "Accept": "*/*",
+        "Accept-Encoding": "gzip",
+        "Accept-Language": "zh-CN",
+        "Connection": "Keep-Alive",
+        "Host": "192.168.1.55:8899",
+        "Referer": "http://192.168.1.55:8899/",
+        "Content-Type": "application/x-www-form-urlencoded",
+        "Content-Length": "7536"
+      }
+    },
+    {
+      "at": "2026-11-03 16:39:35",
+      "chunk": ":",
+      "seq": 4,
+      "remote_addr": "192.168.1.186",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (X11; U; Linux armv7l like Android; en-us) AppleWebKit/531.2+ (KHTML, like Gecko) Version/5.0 Safari/533.2+ Kindle/3.0+",
+        "Accept": "*/*",
+        "Accept-Encoding": "gzip",
+        "Accept-Language": "zh-CN",
+        "Connection": "Keep-Alive",
+        "Host": "192.168.1.55:8899",
+        "Referer": "http://192.168.1.55:8899/",
+        "Content-Type": "application/x-www-form-urlencoded",
+        "Content-Length": "1822"
+      }
+    },
+    {
+      "at": "2026-11-03 16:39:35",
+      "chunk": "E",
+      "seq": 5,
+      "remote_addr": "192.168.1.186",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (X11; U; Linux armv7l like Android; en-us) AppleWebKit/531.2+ (KHTML, like Gecko) Version/5.0 Safari/533.2+ Kindle/3.0+",
+        "Accept": "*/*",
+        "Accept-Encoding": "gzip",
+        "Accept-Language": "zh-CN",
+        "Connection": "Keep-Alive",
+        "Host": "192.168.1.55:8899",
+        "Referer": "http://192.168.1.55:8899/",
+        "Content-Type": "application/x-www-form-urlencoded",
+        "Content-Length": "3233"
+      }
+    },
+    {
+      "at": "2026-11-03 16:39:37",
+      "chunk": "F",
+      "seq": 6,
+      "remote_addr": "192.168.1.186",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (X11; U; Linux armv7l like Android; en-us) AppleWebKit/531.2+ (KHTML, like Gecko) Version/5.0 Safari/533.2+ Kindle/3.0+",
+        "Accept": "*/*",
+        "Accept-Encoding": "gzip",
+        "Accept-Language": "zh-CN",
+        "Connection": "Keep-Alive",
+        "Host": "192.168.1.55:8899",
+        "Referer": "http://192.168.1.55:8899/",
+        "Content-Type": "application/x-www-form-urlencoded",
+        "Content-Length": "1512"
+      }
+    },
+    {
+      "at": "2026-11-03 16:39:41",
+      "chunk": "G",
+      "seq": 7,
+      "remote_addr": "192.168.1.186",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (X11; U; Linux armv7l like Android; en-us) AppleWebKit/531.2+ (KHTML, like Gecko) Version/5.0 Safari/533.2+ Kindle/3.0+",
+        "Accept": "*/*",
+        "Accept-Encoding": "gzip",
+        "Accept-Language": "zh-CN",
+        "Connection": "Keep-Alive",
+        "Host": "192.168.1.55:8899",
+        "Referer": "http://192.168.1.55:8899/",
+        "Content-Type": "application/x-www-form-urlencoded",
+        "Content-Length": "1229"
+      }
+    },
+    {
+      "at": "2026-11-03 16:39:45",
+      "chunk": "H",
+      "seq": 8,
+      "remote_addr": "192.168.1.186",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (X11; U; Linux armv7l like Android; en-us) AppleWebKit/531.2+ (KHTML, like Gecko) Version/5.0 Safari/533.2+ Kindle/3.0+",
+        "Accept": "*/*",
+        "Accept-Encoding": "gzip",
+        "Accept-Language": "zh-CN",
+        "Connection": "Keep-Alive",
+        "Host": "192.168.1.55:8899",
+        "Referer": "http://192.168.1.55:8899/",
+        "Content-Type": "application/x-www-form-urlencoded",
+        "Content-Length": "1724"
+      }
+    },
+    {
+      "at": "2026-11-03 16:39:46",
+      "chunk": "complete",
+      "seq": 9,
+      "remote_addr": "192.168.1.186",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (X11; U; Linux armv7l like Android; en-us) AppleWebKit/531.2+ (KHTML, like Gecko) Version/5.0 Safari/533.2+ Kindle/3.0+",
+        "Accept": "*/*",
+        "Accept-Encoding": "gzip",
+        "Accept-Language": "zh-CN",
+        "Connection": "Keep-Alive",
+        "Host": "192.168.1.55:8899",
+        "Referer": "http://192.168.1.55:8899/",
+        "Content-Type": "application/x-www-form-urlencoded",
+        "Content-Length": "21984"
+      }
+    }
+  ],
+  "notes": [],
+  "server_requests_seen_on_get": {
+    "remote_addr": "192.168.1.186",
+    "user_agent": "Mozilla/5.0 (X11; U; Linux armv7l like Android; en-us) AppleWebKit/531.2+ (KHTML, like Gecko) Version/5.0 Safari/533.2+ Kindle/3.0+",
+    "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "accept_encoding": "gzip",
+    "accept_language": "zh-CN",
+    "connection": "Keep-Alive",
+    "host": "192.168.1.55:8899"
+  },
+  "client_summary": {
+    "probe_version": "2.0.0",
+    "total_ms": 14329,
+    "chunk_order": [
+      "A",
+      "B",
+      "C",
+      ":",
+      "E",
+      "F",
+      "G",
+      "H"
+    ],
+    "chunk_status": {
+      "A": {
+        "received": true,
+        "errors": 0,
+        "elapsed_ms": 21,
+        "skipped": false
+      },
+      "B": {
+        "received": true,
+        "errors": 0,
+        "elapsed_ms": 11,
+        "skipped": false
+      },
+      "C": {
+        "received": true,
+        "errors": 0,
+        "elapsed_ms": 259,
+        "skipped": false
+      },
+      ":": {
+        "received": true,
+        "errors": 0,
+        "elapsed_ms": 2,
+        "skipped": false
+      },
+      "E": {
+        "received": true,
+        "errors": 0,
+        "elapsed_ms": 33,
+        "skipped": false
+      },
+      "F": {
+        "received": true,
+        "errors": 0,
+        "elapsed_ms": 769,
+        "skipped": false
+      },
+      "G": {
+        "received": true,
+        "errors": 1,
+        "elapsed_ms": 3344,
+        "skipped": false
+      },
+      "H": {
+        "received": true,
+        "errors": 0,
+        "elapsed_ms": 2021,
+        "skipped": false
+      }
+    },
+    "js_errors": {
+      "count": 0,
+      "first": "",
+      "list": []
+    },
+    "post_failures": 0,
+    "ua": "Mozilla/5.0 (X11; ; U; Linux armv7l; zh-cn) AppleWebKit/534.26+ (KHTML, like Gecko) Version/5.0 Safari/534.26+",
+    "url": "http://192.168.1.55:8899/"
+  }
+}

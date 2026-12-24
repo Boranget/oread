@@ -1,8 +1,8 @@
 # KPW3 真机能力事实表（Boranlib `/k` 与漫画阅读器基线）
 
 > 生成时间：2026-11-03（Asia/Shanghai）。本文只记录**真机实测**与**明确未验证**项，不写“我记得”“应该可以”。
-> 数据源：`D:\tools\kpw3-probe\reports\20261103-172026-B4YFGB.json`（探针 v2.1.0，run `B4YFGB`）。
-> 说明：`D:\tools\kpw3-probe\analysis\report.md` 是 v1.0.1 的旧结论；v2.0 run `KHMQCT` 的部分网络/图片口径已被本次 v2.1 复测取代，冲突处一律以本 run 为准。
+> 数据源：`docs/kpw3-probe-results/reports/20261103-172026-B4YFGB.json`（探针 v2.1.0，run `B4YFGB`）。
+> 说明：`docs/kpw3-probe-results/analysis/report.md` 是 v1.0.1 的旧结论；v2.0 run `KHMQCT` 的部分网络/图片口径已被本次 v2.1 复测取代，冲突处一律以本 run 为准。
 
 ## 1. 设备基线
 
@@ -159,9 +159,9 @@
 
 ## 7. 数据来源与版本
 
-- 真机 run：`D:\tools\kpw3-probe\reports\20261103-172026-B4YFGB.json`
+- 真机 run：`docs/kpw3-probe-results/reports/20261103-172026-B4YFGB.json`
 - 探针版本：**v2.1.0**；run_id：`B4YFGB`；server_python：`3.12.8`
 - 采集时间：`2026-11-03 17:20:26`；总耗时：**7,564ms**
 - 完整性：**10 个块全部到齐**（`start` + A–H 8 个数据块 + `complete`）；`missing_chunks` 为空、`post_failures=0`、`js_errors=0`
-- 参考分析：`D:\tools\kpw3-probe\analysis\report.md`（v1.0.1 旧结论，冲突处以本 run 为准）
+- 参考分析：`docs/kpw3-probe-results/analysis/report.md`（v1.0.1 旧结论，冲突处以本 run 为准）
 - **v2.1 复测已完成，吞吐/回落/图片数值已更新**；v2.0 的 2805ms 超时、PNG/GIF≈1.8s、cookie 不可依赖等口径均为探针缺陷或旧值，已作废。

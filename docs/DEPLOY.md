@@ -71,7 +71,7 @@ $env:OREAD_DEVICE = '192.168.1.191'
 | `-Port` | `22` | SSH 端口 |
 | `-SshKey` | 无 | 私钥路径；默认走 ssh-agent / `~/.ssh/config` |
 | `-Binary` | 交叉编译产物 | 直接指定现成的 aarch64 静态二进制（常用于部署已核对过的 Release 产物） |
-| `-TargetDir` | `D:\tools\cargo-target-musl` | 交叉编译输出目录（兼容 `OREAD_TARGET_MUSL`） |
+| `-TargetDir` | `<repo>\cache\targets\target-musl` | 交叉编译输出目录（兼容 `OREAD_TARGET_MUSL`） |
 | `-SkipBuild` | 关 | 跳过 cargo 交叉编译 |
 | `-SkipWebBuild` | 关 | 跳过 `npm run build`，直接用现有 `server\web\dist` |
 | `-DryRun` | 关 | 只构建打包，不连接设备 |

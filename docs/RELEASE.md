@@ -16,7 +16,7 @@
    - `cargo clippy --all-targets --locked -- -D warnings`
    - `cargo test --locked`
    - 前端 `npm test` / `npm run build` / `npm run check`
-   - `node scripts/eink-lint.mjs`、`node scripts/check-budget.mjs`、`D:\tools\golden-check.ps1`
+   - `node scripts/eink-lint.mjs`、`node scripts/check-budget.mjs`、`scripts\golden-check.ps1`
 2. 更新 `CHANGELOG.md`：把 `[Unreleased]` 改成 `## [vX.Y.Z] - YYYY-MM-DD`，只留用户可感知的变化与升级注意事项。
 3. 提交（`docs: 发布 vX.Y.Z`）后打 tag：`git tag vX.Y.Z`，确认 tag 与提交对应。
 4. 推送：`git push origin main --tags`（由人执行；不要强推、不要重写历史）。

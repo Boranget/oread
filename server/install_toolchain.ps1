@@ -4,7 +4,7 @@
   一次性/幂等地准备本机交叉编译环境（aarch64-unknown-linux-musl + Zig + cargo-zigbuild）。
 
 .DESCRIPTION
-  - 所有路径基于脚本自身位置，不再写死 d:\projects\read 与 D:\tools\rust。
+  - 所有路径基于脚本自身位置，不再写死 本机绝对路径。
   - rustup 发行源默认 USTC（已实测可用且最快）；旧的「中科大 rust-static 403」结论已过期。
   - 每一步都会检查结果，缺工具时给出可直接照做的提示。
   - 不再自动后台启动编译（历史上会隐藏拉起 run_build.ps1，容易误判构建结果）。
@@ -100,7 +100,8 @@ if ($env:OREAD_ZIG -and (Test-Path $env:OREAD_ZIG)) {
     if ($cmd) { $zigPath = $cmd.Source }
 }
 if (-not $zigPath) {
-    $roots = @('D:\tools\zig', (Join-Path $env:LOCALAPPDATA 'zig'))
+    $roots = @((Join-Path $env:LOCALAPPDATA 'zig'))
+    if ($env:OREAD_ZIG_ROOT) { $roots = @($env:OREAD_ZIG_ROOT) + $roots }
     $found = @()
     foreach ($root in $roots) {
         if (Test-Path $root) {
@@ -118,7 +119,7 @@ if ($zigPath) {
 } else {
     Write-Host '[install]    未找到 zig，交叉编译会失败' -ForegroundColor Yellow
     Write-Host '            下载：https://ziglang.org/download/ （Windows x86_64 压缩包）'
-    Write-Host '            解压到 D:\tools\zig\<版本>\ ，或设置 OREAD_ZIG 指向 zig.exe'
+    Write-Host '            解压到 <tools>\zig\<版本>\ ，或设置 OREAD_ZIG 指向 zig.exe'
 }
 
 # ---------- 4. cargo-zigbuild ----------
@@ -168,7 +169,7 @@ if (-not $GnuHost) {
     if (-not (Get-Command x86_64-w64-mingw32-gcc -ErrorAction SilentlyContinue) -and
         -not (Get-Command gcc -ErrorAction SilentlyContinue)) {
         Write-Host '[install]    警告：仍未找到 MinGW gcc，build_gnu.bat 会失败' -ForegroundColor Yellow
-        Write-Host '            WinLibs GCC 解压到 D:\tools\MinGW\mingw64，并把其 bin 加入 PATH'
+        Write-Host '            WinLibs GCC 解压到 <tools>\MinGW\mingw64，并把其 bin 加入 PATH'
     }
     Write-Host '[install]    注意：默认 host 保持不变（msvc），需要时手工 rustup default stable-x86_64-pc-windows-gnu'
 }

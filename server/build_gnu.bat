@@ -2,7 +2,7 @@
 rem ============================================================
 rem  [optional] x86_64-pc-windows-gnu local debug build
 rem  - all paths derive from this script's own location (%~dp0)
-rem  - output dir: D:\tools\oread-target-gnu  (override: OREAD_TARGET_GNU)
+rem  - output dir: <repo>\cache\targets\target-gnu  (override: OREAD_TARGET_GNU)
 rem  - needs: rustup target x86_64-pc-windows-gnu + MinGW-w64 gcc on PATH
 rem  - for everyday msvc-host development use scripts\build-dev.ps1 instead
 rem  - messages are ASCII on purpose: .bat cannot rely on UTF-8 codepage
@@ -16,11 +16,11 @@ if errorlevel 1 (
 )
 
 rem ---- target dir convention ----
-set "CARGO_TARGET_DIR=D:\tools\oread-target-gnu"
+for %%I in ("%~dp0..\cache\targets\target-gnu") do set "CARGO_TARGET_DIR=%%~fI"
 if defined OREAD_TARGET_GNU set "CARGO_TARGET_DIR=%OREAD_TARGET_GNU%"
 
 rem ---- MinGW discovery (gnu target only) ----
-if not defined OREAD_MINGW if exist "D:\tools\MinGW\mingw64\bin\gcc.exe" set "OREAD_MINGW=D:\tools\MinGW\mingw64"
+rem MinGW root must be on PATH or provided via OREAD_MINGW
 if defined OREAD_MINGW set "PATH=%OREAD_MINGW%\bin;%PATH%"
 
 rem ---- tool checks ----
@@ -44,8 +44,8 @@ if errorlevel 1 (
     where /q gcc
     if errorlevel 1 (
         echo [ERROR] MinGW-w64 compiler not found ^(x86_64-w64-mingw32-gcc.exe or gcc.exe^)
-        echo    - install WinLibs GCC, e.g. extract to D:\tools\MinGW\mingw64
-        echo    - add D:\tools\MinGW\mingw64\bin to PATH, or set OREAD_MINGW to that dir
+        echo    - install WinLibs GCC, e.g. extract its mingw64 dir to any tools location
+        echo    - add the mingw64\bin dir to PATH, or set OREAD_MINGW to that dir
         echo    - for local debugging only, prefer scripts\build-dev.ps1 ^(msvc host, no MinGW^)
         goto :fail
     )

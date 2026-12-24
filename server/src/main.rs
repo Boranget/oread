@@ -264,7 +264,7 @@ async fn run(cfg: Config) -> anyhow::Result<()> {
     let api = routes::build_router_with_state(state);
 
     // 前端静态资源（Svelte 构建产物 web/dist）；目录不存在时该路由返回 404，不影响 API。
-    // 路径可被 WEB_DIR 覆盖（生产从 D:\tools\oread-target-win 启动，不能依赖 cwd 相对路径）。
+    // 路径可被 WEB_DIR 覆盖（生产从 运行目录 启动，不能依赖 cwd 相对路径）。
     let mut app = api
         .fallback_service(ServeDir::new(&cfg.web_dir))
         // 入口门禁：Kindle/Silk UA 访问 `/`（及 SPA 路由入口）303 到 `/k`
