@@ -158,8 +158,12 @@ impl Vp {
             2
         }
     }
+    /// 书架用户区与封面网格之间的留白（1072 → 16px，390 → 8px）
+    pub(super) fn shelf_gap(self) -> usize {
+        self.len(16)
+    }
     /// 书架封面网格：封面按 3:4 竖版，书名固定两行，行高由封面 + 书名 + 留白算出。
-    /// 每页本数 = 列数 × 可用高能放下的行数（`layout_h − 用户信息区 − 翻页条`）。
+    /// 每页本数 = 列数 × 可用高能放下的行数（`layout_h − 用户信息区 − 顶部留白 − 翻页条`）。
     pub(super) fn shelf_grid(self) -> ShelfGrid {
         let cols = self.shelf_cols();
         let gap = self.len(32);
@@ -169,7 +173,7 @@ impl Vp {
         let row_h = cover_h + self.len(10) + title_line * 2 + self.len(28);
         let avail = self
             .layout_h()
-            .saturating_sub(self.shelf_header_h() + self.pager_h());
+            .saturating_sub(self.shelf_header_h() + self.shelf_gap() + self.pager_h());
         let rows = (avail / row_h.max(1)).max(1);
         ShelfGrid {
             cols,

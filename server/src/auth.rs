@@ -411,6 +411,10 @@ pub async fn register(
     State(state): State<AppState>,
     Json(req): Json<RegisterReq>,
 ) -> AppResult<Json<TokenRes>> {
+    // 家庭图书馆默认不开放自助注册：账号由管理员在「管理 → 用户」创建并分配角色。
+    if !state.cfg.allow_registration {
+        return Err(AppError::Forbidden);
+    }
     let username = req.username.trim().to_string();
     if !valid_username(&username) {
         return Err(AppError::BadRequest(
@@ -1089,15 +1093,35 @@ mod tests {
         .execute(&pool)
         .await
         .unwrap();
+        let mut cfg = crate::config::Config::from_env();
+        cfg.allow_registration = true;
         AppState {
             shared: pool.clone(),
             library: pool.clone(),
-            cfg: crate::config::Config::from_env(),
+            cfg,
             user_pools: Default::default(),
             fetcher: std::sync::Arc::new(crate::web_book::ReqFetcher::new()),
             images: crate::image_fetch::default_image_fetcher(),
             sources: crate::state::default_sources(&pool),
             library_repo: crate::state::default_library_repo(&pool),
+        }
+    }
+
+    #[tokio::test]
+    async fn register_is_forbidden_unless_explicitly_enabled() {
+        let mut state = register_state().await;
+        state.cfg.allow_registration = false;
+        let res = register(
+            State(state),
+            Json(RegisterReq {
+                username: "alice".into(),
+                password: "123456".into(),
+            }),
+        )
+        .await;
+        match res {
+            Ok(_) => panic!("关闭注册后不应成功"),
+            Err(e) => assert_eq!(e.into_response().status(), 403),
         }
     }
 

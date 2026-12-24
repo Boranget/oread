@@ -261,7 +261,7 @@ pub(super) fn read_bar(
         "<div id=\"k-bar\" style=\"position:absolute;left:0;right:0;bottom:0;height:{h}px;padding-bottom:{safe}px;background:#fff;border-top:1px solid #ccc;z-index:10\">\
          <table width=\"{pw}\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin-left:{pad}px;table-layout:fixed;white-space:nowrap\"><tr>\
          <td width=\"42%\" height=\"{ch}\" align=\"left\" valign=\"middle\" style=\"height:{ch}px\">{left}</td>\
-         <td width=\"16%\" height=\"{ch}\" align=\"center\" valign=\"middle\" style=\"height:{ch}px;font-size:{mf}px;color:#999\">{meta}</td>\
+         <td width=\"16%\" height=\"{ch}\" align=\"center\" valign=\"middle\" style=\"height:{ch}px;font-size:{mf}px;color:#555\">{meta}</td>\
          <td width=\"42%\" height=\"{ch}\" align=\"right\" valign=\"middle\" style=\"height:{ch}px\">{right}</td>\
          </tr></table></div>",
         h = h,
@@ -316,9 +316,15 @@ pub(super) fn pager_bar(
     )
 }
 
-/// 书架翻页条：一条细分隔线 + 右对齐的「上一页 / 下一页」文字，不再用两个大格子。
+/// 书架翻页条：一条细分隔线 + 左侧页码 + 右对齐的「上一页 / 下一页」文字。
 /// 禁用态仍是同一行灰字，保证底部横线始终存在、版面不跳动。
-pub(super) fn shelf_pager(prev: Option<&str>, next: Option<&str>, vp: Vp) -> String {
+pub(super) fn shelf_pager(
+    prev: Option<&str>,
+    next: Option<&str>,
+    page: usize,
+    pages: usize,
+    vp: Vp,
+) -> String {
     let h = vp.pager_h();
     let ch = h.saturating_sub(1);
     let link = |href: &str, label: &str| {
@@ -348,18 +354,27 @@ pub(super) fn shelf_pager(prev: Option<&str>, next: Option<&str>, vp: Vp) -> Str
         .unwrap_or_else(|| off("下一页"));
     format!(
         "<div id=\"k-pager\" style=\"position:absolute;left:0;right:0;bottom:0;height:{h}px;background:#fff;border-top:1px solid #ccc;z-index:8\">\
-         <div style=\"height:{ch}px;line-height:{ch}px;text-align:right;padding-right:{pad}px\">{p}{n}</div></div>",
+         <table width=\"{pw}\" cellpadding=\"0\" cellspacing=\"0\" style=\"table-layout:fixed\"><tr>\
+         <td height=\"{ch}\" valign=\"middle\" style=\"height:{ch}px;line-height:{ch}px;font-size:{mf}px;color:#555;padding-left:{pad}px;white-space:nowrap;overflow:hidden\">第 {page} / {pages} 页</td>\
+         <td height=\"{ch}\" valign=\"middle\" align=\"right\" style=\"height:{ch}px;line-height:{ch}px;text-align:right;padding-right:{pad}px;white-space:nowrap\">{p}{n}</td>\
+         </tr></table></div>",
         h = h,
         ch = ch,
+        pw = vp.page_w(),
+        mf = vp.px(24),
         pad = vp.pad(),
+        page = page,
+        pages = pages,
         p = p,
         n = n
     )
 }
 
-/// 书架顶部用户区：方形灰底首字头像 + 用户名 + 小「书」徽标。无顶栏、无边框。
-pub(super) fn shelf_header(username: &str, vp: Vp) -> String {
+/// 书架顶部用户区：方形灰底首字头像 + 标题/用户名/藏书数 + 右侧退出按钮。
+/// 底部一条 1px 细线与网格分开，避免封面直接顶在文字下面。
+pub(super) fn shelf_header(username: &str, total: usize, vp: Vp) -> String {
     let hh = vp.shelf_header_h();
+    let inner_h = hh.saturating_sub(1);
     let av = vp.len(96).max(vp.tap(56));
     let name = if username.trim().is_empty() {
         "读者"
@@ -368,23 +383,30 @@ pub(super) fn shelf_header(username: &str, vp: Vp) -> String {
     };
     let first = name.chars().next().unwrap_or('读');
     format!(
-        "<div id=\"k-shelf-head\" style=\"height:{hh}px;padding:0 {pad}px;white-space:nowrap;overflow:hidden\">\
-         <table width=\"{pw}\" height=\"{hh}\" cellpadding=\"0\" cellspacing=\"0\" style=\"table-layout:fixed\"><tr>\
+        "<div id=\"k-shelf-head\" style=\"height:{hh}px;padding:0 {pad}px;border-bottom:1px solid #ccc;white-space:nowrap;overflow:hidden\">\
+         <table width=\"{pw}\" height=\"{ih}\" cellpadding=\"0\" cellspacing=\"0\" style=\"table-layout:fixed\"><tr>\
          <td width=\"{av}\" valign=\"middle\"><div style=\"width:{av}px;height:{av}px;border:1px solid #000;background:#eee;color:#555;font-size:{af}px;line-height:{al}px;text-align:center\">{first}</div></td>\
-         <td valign=\"middle\" style=\"padding-left:{gap}px\">\
-         <span style=\"font-size:{nf}px;line-height:{nl}px;font-weight:700\">{name}</span>\
-         <a href=\"/k/logout\" style=\"display:inline-block;margin-left:{gap2}px;padding:0 {bp}px;border:1px solid #000;font-size:{bf}px;line-height:{bl}px;color:#000;text-decoration:none\">退出</a>\
-         </td></tr></table></div>",
+         <td valign=\"middle\" style=\"padding-left:{gap}px;overflow:hidden\">\
+         <div style=\"font-size:{tf}px;line-height:{tl}px;font-weight:700\">我的书架</div>\
+         <div style=\"font-size:{nf}px;line-height:{nl}px;color:#555;margin-top:{mt}px;white-space:nowrap;overflow:hidden\">{name} · 共 {total} 本</div>\
+         </td>\
+         <td width=\"{bw}\" align=\"right\" valign=\"middle\"><a href=\"/k/logout\" style=\"display:inline-block;padding:0 {bp}px;border:1px solid #000;font-size:{bf}px;line-height:{bl}px;color:#000;text-decoration:none\">退出</a></td>\
+         </tr></table></div>",
         hh = hh,
+        ih = inner_h,
         pad = vp.pad(),
         pw = vp.page_w(),
         av = av,
         af = vp.px(40),
         al = av.saturating_sub(2),
         gap = vp.len(24),
-        gap2 = vp.len(16),
-        nf = vp.px(32),
-        nl = vp.px(44),
+        tf = vp.px(30),
+        tl = vp.px(42),
+        nf = vp.px(20),
+        nl = vp.px(30),
+        mt = vp.len(4),
+        total = total,
+        bw = vp.len(120).max(vp.tap(64)),
         bp = vp.px(14),
         bf = vp.px(24),
         bl = vp.px(38),
@@ -461,12 +483,25 @@ pub(super) fn shelf_grid(items: &[BookshelfItem], grid: &ShelfGrid, fs: usize, v
                     cover = qenc(&cover)
                 )
             };
+            let pct = b.reading_progress.clamp(0.0, 100.0).round() as i64;
+            let meter = if pct > 0 {
+                format!(
+                    "<div style=\"width:{cov}px;height:{ph}px;border:1px solid #999;background:#fff;margin-top:{pmt}px;overflow:hidden\"><div style=\"width:{pct}%;height:100%;background:#000\"></div></div>",
+                    cov = grid.cover_w,
+                    ph = vp.len(8).max(4),
+                    pmt = vp.len(8),
+                    pct = pct
+                )
+            } else {
+                String::new()
+            };
             rows.push_str(&format!(
                 "<td width=\"{cw}\" height=\"{rh}\" valign=\"top\">\
                  <a href=\"{read}\" style=\"display:block;width:{cov}px;color:#000\">\
-                 <div style=\"position:relative;width:{cov}px;height:{covh}px;border:1px solid #000;background:#eee;overflow:hidden\">\
-                 <div style=\"position:absolute;top:0;left:0;width:{iw}px;height:{ih}px;font-size:{cf}px;line-height:{cl}px;text-align:center;color:#999\">{first}</div>{img}</div>\
+                 <div style=\"position:relative;width:{cov}px;height:{covh}px;border:1px solid #999;background:#eee;overflow:hidden\">\
+                 <div style=\"position:absolute;top:0;left:0;width:{iw}px;height:{ih}px;font-size:{cf}px;line-height:{cl}px;text-align:center;color:#555\">{first}</div>{img}</div>\
                  <div style=\"width:{cov}px;height:{th}px;overflow:hidden;font-size:{tf}px;line-height:{tl}px;margin-top:{mt}px;word-wrap:break-word\">{title}</div>\
+                 {meter}\
                  </a></td>",
                 cw = cell_w,
                 rh = grid.row_h,
@@ -483,6 +518,7 @@ pub(super) fn shelf_grid(items: &[BookshelfItem], grid: &ShelfGrid, fs: usize, v
                 tf = vp.px(28),
                 tl = grid.title_line,
                 mt = vp.len(10),
+                meter = meter,
                 title = esc(&title)
             ));
         }
@@ -494,12 +530,12 @@ pub(super) fn shelf_grid(items: &[BookshelfItem], grid: &ShelfGrid, fs: usize, v
     format!(
         "<div id=\"k-grid\" style=\"position:absolute;top:{top}px;left:{pad}px;width:{pw}px;height:{gh}px;overflow:hidden\">\
          <table width=\"{pw}\" cellpadding=\"0\" cellspacing=\"0\" style=\"table-layout:fixed\">{rows}</table></div>",
-        top = vp.shelf_header_h(),
+        top = vp.shelf_header_h() + vp.shelf_gap(),
         pad = vp.pad(),
         pw = pw,
         gh = vp
             .layout_h()
-            .saturating_sub(vp.shelf_header_h() + vp.pager_h()),
+            .saturating_sub(vp.shelf_header_h() + vp.shelf_gap() + vp.pager_h()),
         rows = rows
     )
 }

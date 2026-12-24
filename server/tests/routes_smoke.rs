@@ -40,6 +40,8 @@ fn test_config(dir: &Path) -> Config {
     cfg.migration_repair = true;
     // 冒烟测试固定按开发语义跑，避免本机环境变量把 bootstrap 口令校验切到生产。
     cfg.production = false;
+    // 测试夹具用自助注册造普通账号；生产默认关闭（见 auth::register）。
+    cfg.allow_registration = true;
     cfg
 }
 

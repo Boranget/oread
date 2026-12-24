@@ -15,8 +15,8 @@ use crate::routes::bookshelf::{dedup_shelf, SHELF_LIST_SQL};
 use crate::state::AppState;
 
 use super::kindle_pages::{
-    empty_shelf, err_to_page, esc, fit_px, page, page_head, qenc, qlink, remember_fs, resolve_fs,
-    shelf_grid, shelf_header, shelf_pager, toc_bg_html, toc_pager, visible_chapters, with_vp,
+    empty_shelf, err_to_page, esc, fit_px, page, qenc, qlink, remember_fs, resolve_fs, shelf_grid,
+    shelf_header, shelf_pager, toc_bg_html, toc_pager, visible_chapters, with_vp,
 };
 use super::kindle_vp::toc_page_size;
 use super::{load_book_meta, vp_of, FsQ, LoginQ, TocQ};
@@ -59,60 +59,94 @@ pub(super) async fn login_form(
     } else {
         String::new()
     };
-    // 窄屏（手机）：标签在上、输入框占满整行；宽屏（Kindle）：标签左置、输入框占满剩余宽度。
-    // 表格宽度取版心内容宽，任何视口都不会横向溢出。
-    let cw = vp.content_w();
+    // 一栏到底的卡片：标签在上、输入框占满卡片内容宽，窄屏与 Kindle 共用同一套结构。
+    // 卡片宽度：手机用版心内容宽（318），Kindle 用 720，居中放置，任何视口都不横向溢出。
+    let card_w = if vp.narrow() {
+        vp.content_w()
+    } else {
+        vp.len(720)
+    };
+    let card_pad = vp.len(40).max(vp.pad());
     let field = format!(
-        "font-size:{f24}px;height:{h}px;border:1px solid #000;padding:0 {pad}px;font-family:serif",
-        f24 = vp.px(28),
-        h = vp.tap(56),
-        pad = vp.px(12)
+        "font-size:{f}px;height:{h}px;line-height:{h}px;border:1px solid #000;padding:0 {pad}px;background:#fff;color:#000;font-family:serif;width:100%",
+        f = vp.px(26),
+        h = vp.tap(64),
+        pad = vp.px(14)
     );
-    let label_h = vp.tap(40);
-    let row_h = vp.tap(76);
-    let btn_h = vp.tap(88);
-    let form = if vp.narrow() {
-        format!(
-            "<table width=\"{cw}\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin-top:{mt}px\">\
-             <tr><td height=\"{label_h}\" style=\"font-size:{f24}px\">账号</td></tr>\
-             <tr><td><input type=\"text\" name=\"username\" style=\"{field};width:100%\"></td></tr>\
-             <tr><td height=\"{label_h}\" style=\"font-size:{f24}px\">密码</td></tr>\
-             <tr><td><input type=\"password\" name=\"password\" style=\"{field};width:100%\"></td></tr>\
-             <tr><td height=\"{btn_h}\"><input type=\"submit\" value=\"登录\" style=\"{field};width:100%;background:#fff;color:#000\"></td></tr>\
-             </table>",
-            mt = vp.len(24),
-            f24 = vp.px(24)
-        )
+    let label = format!(
+        "font-size:{f}px;line-height:{l}px;color:#333",
+        f = vp.px(22),
+        l = vp.px(34)
+    );
+    let btn_h = vp.tap(72);
+    let btn_w = if vp.narrow() {
+        "100%".to_string()
+    } else {
+        format!("{}px", vp.len(240))
+    };
+    let btn = format!(
+        "font-size:{f}px;height:{h}px;line-height:{h}px;border:1px solid #000;background:#000;color:#fff;padding:0 {pad}px;font-family:serif;width:{bw}",
+        f = vp.px(26),
+        h = btn_h,
+        pad = vp.px(14),
+        bw = btn_w
+    );
+    let gap = vp.len(10);
+    let row_gap = vp.len(24);
+    let err_html = if err.is_empty() {
+        String::new()
     } else {
         format!(
-            "<table width=\"{cw}\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin-top:{mt}px\">\
-             <tr><td width=\"{label_w}\" height=\"{row_h}\" style=\"font-size:{f24}px\">账号</td>\
-             <td><input type=\"text\" name=\"username\" style=\"{field};width:100%\"></td></tr>\
-             <tr><td height=\"{row_h}\" style=\"font-size:{f24}px\">密码</td>\
-             <td><input type=\"password\" name=\"password\" style=\"{field};width:100%\"></td></tr>\
-             <tr><td height=\"{btn_h}\"></td>\
-             <td><input type=\"submit\" value=\"登录\" style=\"{field};width:{btn_w}px;background:#fff;color:#000\"></td></tr>\
-             </table>",
-            mt = vp.len(24),
-            label_w = vp.len(120),
-            f24 = vp.px(24),
-            btn_w = vp.len(240)
+            "<div style=\"font-size:{f}px;line-height:{l}px;color:#000;border-left:{bw}px solid #000;padding-left:{pl}px;margin-bottom:{mb}px\">{err}</div>",
+            f = vp.px(22),
+            l = vp.px(34),
+            bw = vp.len(6).max(3),
+            pl = vp.px(14),
+            mb = vp.len(24),
+            err = err
         )
     };
     page(
         "登录",
         2,
         &format!(
-            "{head}\
-             <div style=\"padding:{pad}px\">\
-             <p style=\"font-size:{f20}px;line-height:{l32}px;color:#555\">Kindle 极简阅读 · 请用网页端账号登录</p>\
-             <p style=\"font-size:{f20}px;line-height:{l32}px;color:#555\">没有账号请先在电脑浏览器打开主站注册。</p>{err}\
-             <form method=\"post\" action=\"/k/login\">{form}</form></div>",
-            head = page_head("登录", vp),
+            "<div style=\"padding:{pad}px\">\
+             <div style=\"text-align:center;margin-top:{top}px\">\
+             <div style=\"font-size:{bf}px;line-height:{bl}px;font-weight:700;letter-spacing:{ls}px\">Boranlib</div>\
+             <div style=\"font-size:{sf}px;line-height:{sl}px;color:#555;margin-top:{smt}px\">个人图书馆 · Kindle 极简阅读</div></div>\
+             <form method=\"post\" action=\"/k/login\">\
+             <table width=\"{cw}\" align=\"center\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin-top:{cmt}px;border:1px solid #000\">\
+             <tr><td style=\"padding:{cp}px\">\
+             <table width=\"100%\" cellpadding=\"0\" cellspacing=\"0\">\
+             <tr><td>{err}</td></tr>\
+             <tr><td style=\"{label}\">账号</td></tr>\
+             <tr><td style=\"padding-top:{gap}px\"><input type=\"text\" name=\"username\" autocomplete=\"username\" style=\"{field}\"></td></tr>\
+             <tr><td style=\"{label};padding-top:{row_gap}px\">密码</td></tr>\
+             <tr><td style=\"padding-top:{gap}px\"><input type=\"password\" name=\"password\" autocomplete=\"current-password\" style=\"{field}\"></td></tr>\
+             <tr><td style=\"padding-top:{row_gap}px\"><input type=\"submit\" value=\"登录\" style=\"{btn}\"></td></tr>\
+             </table></td></tr></table></form>\
+             <div style=\"text-align:center;margin-top:{fmt}px;font-size:{ff}px;line-height:{fl}px;color:#555\">没有账号？请联系管理员开通。</div>\
+             </div>",
             pad = vp.pad(),
-            f20 = vp.px(20),
-            l32 = vp.px(32),
-            err = err
+            top = if vp.narrow() { vp.len(56) } else { vp.len(160) },
+            bf = vp.px(52),
+            bl = vp.px(64),
+            ls = vp.len(2),
+            sf = vp.px(24),
+            sl = vp.px(36),
+            smt = vp.len(8),
+            cw = card_w,
+            cmt = if vp.narrow() { vp.len(32) } else { vp.len(56) },
+            cp = card_pad,
+            label = label,
+            field = field,
+            btn = btn,
+            gap = gap,
+            row_gap = row_gap,
+            err = err_html,
+            fmt = vp.len(36),
+            ff = vp.px(20),
+            fl = vp.px(30)
         ),
         vp,
     )
@@ -253,10 +287,10 @@ pub(super) async fn shelf(
     } else {
         None
     };
-    let pager = shelf_pager(prev.as_deref(), next.as_deref(), vp);
+    let pager = shelf_pager(prev.as_deref(), next.as_deref(), sp, t_pages as usize, vp);
     let stage = format!(
         "<div id=\"k-shelf\" style=\"position:absolute;top:0;left:0;right:0;bottom:0;overflow:hidden\">{head}{list}{pager}</div>",
-        head = shelf_header(&u.username, vp),
+        head = shelf_header(&u.username, total_books, vp),
         list = list,
         pager = pager
     );

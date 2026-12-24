@@ -59,7 +59,7 @@ function finish(status, text, path, opts = {}) {
   if (status >= 200 && status < 300) return data;
 
   if (status === 401) {
-    const isLogin = path === '/auth/login' || path === '/auth/register';
+    const isLogin = path === '/auth/login';
     if (isLogin) throw apiError('用户名或密码不正确', status, data);
     if (opts.noAuthReload) throw apiError('登录已失效，请重新登录', status, data);
     clearToken();
@@ -315,7 +315,6 @@ async function fetchComicImage(source, url, chapterUrl = '', bookUrl = '') {
 export const api = {
   // ---- auth ----
   login: (username, password) => request('POST', '/auth/login', { username, password }),
-  register: (username, password) => request('POST', '/auth/register', { username, password }),
   // 自助改密：成功即递增 token_version，当前 token 立即失效，需要重新登录
   changePassword: (old_password, new_password) =>
     request('POST', '/auth/password', { old_password, new_password }),

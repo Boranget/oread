@@ -205,6 +205,9 @@ pub struct Config {
     pub jwt_secret: String,
     /// 是否生产环境：显式 `BORANLIB_ENV=production`，未设置时 release 视为生产、debug 视为开发。
     pub production: bool,
+    /// 是否允许公开自助注册（默认关闭）。家庭图书馆的账号由管理员在后台创建；
+    /// 仅开发/测试需要时用 `BORANLIB_ALLOW_REGISTRATION=1` 临时打开。
+    pub allow_registration: bool,
     /// CORS 白名单（精确 origin）；为空表示不添加 CORS 层（同源部署）。
     pub cors_origins: Vec<String>,
 
@@ -365,6 +368,7 @@ impl Config {
             data_dir: env_prefixed("DATA_DIR").unwrap_or_else(|| "data".into()),
             jwt_secret: env_prefixed("JWT_SECRET").unwrap_or_else(|| DEFAULT_JWT_SECRET.into()),
             production,
+            allow_registration: env_bool("ALLOW_REGISTRATION", false),
             cors_origins,
 
             // 并发默认 16：扫参照显示同预算下 8→16 命中源 +3.3pt、首屏不变；上限 16。

@@ -246,13 +246,16 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
 
 ### 3.1 `POST /api/auth/register`
 
-- 鉴权：公开
+> 家庭图书馆默认关闭自助注册：账号由管理员在 [`POST /api/admin/users`](#36-post-apiadminusers)
+> 创建并分配角色。只有显式设置 `BORANLIB_ALLOW_REGISTRATION=1` 时才开放本接口（开发/测试用）。
+
+- 鉴权：公开（但受 `BORANLIB_ALLOW_REGISTRATION` 开关控制）
 - 请求体：
 
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
-| `username` | string | 是 | 唯一；无格式/长度校验 |
-| `password` | string | 是 | 直接 bcrypt 哈希（`DEFAULT_COST`），无强度校验 |
+| `username` | string | 是 | 唯一；2–32 个字符且不含空白 |
+| `password` | string | 是 | 6–128 个字符；bcrypt 哈希（`DEFAULT_COST`） |
 
 示例请求（伪造值）：
 
@@ -271,10 +274,14 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
 | `token` | string | 否 |
 
 - 错误：
+  - `403 {"error":"forbidden"}`：`BORANLIB_ALLOW_REGISTRATION` 未开启（默认）。
+  - `400 {"error":"用户名需为 2–32 个字符且不含空白"}`：用户名格式不合法。
+  - `400 {"error":"密码长度需在 6–128 个字符之间"}`：密码长度不合法。
   - `400 {"error":"username exists"}`：用户名已存在。注意这是 `BadRequest` 而非 409。
   - `500 {"error":"db error: ..."}` / bcrypt 错误。
 - 行为：
   - 新用户 `role = "user"`；注册成功直接返回 token（不要求再登录）。
+  - 家庭账号请改用管理员接口 `POST /api/admin/users`，可直接指定 `admin` / `user` / `readonly`。
   - 首次访问任何需登录接口时，按 `sub` 自动创建 `users/{id}.db` 并跑用户库迁移（[auth.rs](../server/src/auth.rs#L56-L96)）。
   - 不存在的 `/api/auth/me`、`logout`、`refresh` 仍未实现（已记入 TODO）；自助改密已实现，见 3.3。
 
@@ -400,7 +407,8 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
 ### 3.6 `POST /api/admin/users`
 
 - 鉴权：登录 + 管理员。
-- 用途：管理员直接新建账号并指定角色；自助注册（3.1）仍固定为 `user`。
+- 用途：管理员直接新建账号并指定角色；这是家庭图书馆的默认开户方式。自助注册（3.1）默认关闭，
+  仅在显式开启时可用，且固定为 `user`。
 - 请求体：
 
 | 字段 | 类型 | 必填 | 说明 |
@@ -4087,6 +4095,7 @@ token 无效/过期/文件已删除 → `401`（鉴权中间件）；token 在�
 | `BORANLIB_DATA_DIR` | `LEGADO_DATA_DIR` | `data` | `shared.db` 与 `users/{uid}.db` 位置 |
 | `BORANLIB_WEB_DIR` | `LEGADO_WEB_DIR` | `web/dist`（相对工作目录） | 静态资源目录；`:3000` 实际设为 `<repo>/server/web/dist`。`/`、`/assets/*`、`/k/*` 由它提供 |
 | `BORANLIB_ENV` | `LEGADO_ENV` | 未设置时：debug=开发、release=生产 | `production`/`prod`/`release` 视为生产；生产环境会校验 JWT secret 与首次管理员口令 |
+| `BORANLIB_ALLOW_REGISTRATION` | `LEGADO_ALLOW_REGISTRATION` | `false` | 是否开放公开自助注册。家庭图书馆默认关闭，账号由管理员在 `POST /api/admin/users` 创建；仅开发/测试需要时设为 `1` |
 | `BORANLIB_JWT_SECRET` | `LEGADO_JWT_SECRET` | `<寮€鍙戝崰浣嶅瘑閽?` | token 签名；**生产环境必须设置且至少 32 字节**，否则拒绝启动 |
 | `BORANLIB_CORS_ORIGINS` | `LEGADO_CORS_ORIGINS` | 空（不添加 CORS 层） | 逗号分隔的精确来源白名单，如 `https://reader.example,http://127.0.0.1:5173`；拒绝 `*` |
 | `BORANLIB_HTTP_CONCURRENCY` | `LEGADO_HTTP_CONCURRENCY` | `16`（1..16） | **出站 HTTP 请求并发**（进程级全局信号量），与「每源在飞上限」叠加：单源先受 `concurrentRate`（默认 8）约束，再参与全局 16 槽竞争。默认 16：2026-11-04 扫参照（同预算 10s、单源 8s）下 8→16 命中源 12.5%→15.8%（+3.3pt），首屏不变；显式设置时 `scope=all` 也取该值（上限 16） |

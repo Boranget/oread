@@ -1014,7 +1014,7 @@ fn top_nav_is_single_and_has_no_gray_fill() {
 #[test]
 fn shelf_page_has_header_grid_and_right_aligned_pager() {
     let v = vp();
-    let head = shelf_header("阿读", v);
+    let head = shelf_header("阿读", 6, v);
     assert!(head.contains("id=\"k-shelf-head\""), "{head}");
     assert!(
         head.contains("阿读") && head.contains(">退出<") && head.contains("/k/logout"),
@@ -1023,6 +1023,14 @@ fn shelf_page_has_header_grid_and_right_aligned_pager() {
     assert!(
         head.contains("background:#eee") && !head.contains("border-radius"),
         "头像用灰底方形首字，不得圆角：{head}"
+    );
+    assert!(
+        head.contains("我的书架") && head.contains("阿读 · 共 6 本"),
+        "用户区带标题和藏书数：{head}"
+    );
+    assert!(
+        head.contains("border-bottom:1px solid #ccc"),
+        "用户区与网格之间用细线分开：{head}"
     );
 
     let items: Vec<BookshelfItem> = (0..6)
@@ -1052,13 +1060,19 @@ fn shelf_page_has_header_grid_and_right_aligned_pager() {
         "封面走墨水屏代理：{html}"
     );
 
-    let pager = shelf_pager(None, Some("/k?sp=2"), v);
+    assert!(
+        html.contains("width:30%") && html.contains("background:#000"),
+        "书名下方显示阅读进度：{html}"
+    );
+
+    let pager = shelf_pager(None, Some("/k?sp=2"), 1, 2, v);
     assert!(pager.contains("border-top:1px solid #ccc"), "{pager}");
     assert!(pager.contains("text-align:right"), "{pager}");
     assert!(
         pager.contains("上一页") && pager.contains("下一页"),
         "{pager}"
     );
+    assert!(pager.contains("第 1 / 2 页"), "左侧显示页码：{pager}");
     assert!(pager.contains("color:#555"), "单页时灰字禁用：{pager}");
 }
 

@@ -47,6 +47,7 @@ fn test_config(dir: &Path) -> Config {
     cfg.db_backup_keep = 1;
     cfg.migration_repair = true;
     cfg.production = false;
+    cfg.allow_registration = true;
     cfg
 }
 
