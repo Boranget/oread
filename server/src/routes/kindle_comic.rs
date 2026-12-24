@@ -130,7 +130,7 @@ pub(super) fn comic_stage(
     }
     let img = if pg.height > 0 {
         format!(
-            "<img src=\"{src}\" width=\"{w}\" height=\"{h}\" style=\"display:block;max-width:100%\">",
+            "<img src=\"{src}\" width=\"{w}\" height=\"{h}\" style=\"display:block;margin:0 auto;max-width:100%\">",
             src = src,
             w = pg.width,
             h = pg.height
@@ -138,13 +138,13 @@ pub(super) fn comic_stage(
     } else if pg.width > 0 {
         // 切片：真实高度由服务端按落点决定，这里只给宽度，避免把图拉扁
         format!(
-            "<img src=\"{src}\" width=\"{w}\" style=\"display:block;max-width:100%\">",
+            "<img src=\"{src}\" width=\"{w}\" style=\"display:block;margin:0 auto;max-width:100%\">",
             src = src,
             w = pg.width
         )
     } else {
         format!(
-            "<img src=\"{src}\" style=\"display:block;max-width:100%\">",
+            "<img src=\"{src}\" style=\"display:block;margin:0 auto;max-width:100%\">",
             src = src
         )
     };

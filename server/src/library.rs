@@ -621,47 +621,65 @@ pub struct LibraryStats {
     pub temp_expired_books: i64,
 }
 
-/// `stats()` 的聚合行：顺序与 SQL 的 SELECT 列表一一对应。
-type StatsRow = (i64, i64, i64, i64, i64, i64, i64, i64, i64);
-
-pub async fn stats(pool: &SqlitePool, ttl_secs: i64) -> LibraryStats {
-    let row: StatsRow = sqlx::query_as(
+pub async fn stats(pool: &SqlitePool, store: &Store, ttl_secs: i64) -> LibraryStats {
+    let (c_books, c_chapters, c_text, c_image): (i64, i64, i64, i64) = sqlx::query_as(
         "SELECT \
                COALESCE(SUM(CASE WHEN tier='collection' THEN 1 ELSE 0 END),0), \
                COALESCE(SUM(CASE WHEN tier='collection' THEN cached_chapters ELSE 0 END),0), \
                COALESCE(SUM(CASE WHEN tier='collection' THEN content_bytes ELSE 0 END),0), \
-               COALESCE(SUM(CASE WHEN tier='collection' THEN image_bytes ELSE 0 END),0), \
-               COALESCE(SUM(CASE WHEN tier='temp' THEN 1 ELSE 0 END),0), \
-               COALESCE(SUM(CASE WHEN tier='temp' THEN cached_chapters ELSE 0 END),0), \
-               COALESCE(SUM(CASE WHEN tier='temp' THEN content_bytes ELSE 0 END),0), \
-               COALESCE(SUM(CASE WHEN tier='temp' THEN image_bytes ELSE 0 END),0), \
-               COALESCE(SUM(CASE WHEN tier='temp' AND last_accessed_at < ?1 THEN 1 ELSE 0 END),0) \
+               COALESCE(SUM(CASE WHEN tier='collection' THEN image_bytes ELSE 0 END),0) \
              FROM library_books",
     )
-    .bind(now_ms() - ttl_secs.max(0) * 1000)
     .fetch_one(pool)
     .await
-    .unwrap_or((0, 0, 0, 0, 0, 0, 0, 0, 0));
-    let text_bytes = row.2 + row.6;
-    let image_bytes = row.3 + row.7;
+    .unwrap_or((0, 0, 0, 0));
+
+    // 临时层以目录为准：试读/搜索会先建书目行，但用户没读到正文时不会落书目录，
+    // 临时缓存页（由 index 扫描目录生成）也不会列出它。按行直接 SUM 会出现
+    // 「4 本 / 0 B」且点进去是空页，所以这里跳过没有书目录的孤儿行。
+    let cutoff = now_ms() - ttl_secs.max(0) * 1000;
+    let temp_rows: Vec<(String, i64, i64, i64, i64)> = sqlx::query_as(
+        "SELECT book_url, cached_chapters, content_bytes, image_bytes, last_accessed_at \
+         FROM library_books WHERE tier='temp'",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+    let (mut t_books, mut t_chapters, mut t_text, mut t_image, mut t_expired) =
+        (0i64, 0i64, 0i64, 0i64, 0i64);
+    for (url, chapters, text, image, accessed) in temp_rows {
+        if store.find(&url).is_none() {
+            continue;
+        }
+        t_books += 1;
+        t_chapters += chapters;
+        t_text += text;
+        t_image += image;
+        if accessed < cutoff {
+            t_expired += 1;
+        }
+    }
+
+    let text_bytes = c_text + t_text;
+    let image_bytes = c_image + t_image;
     LibraryStats {
-        collection_books: row.0,
-        collection_chapters: row.1,
-        collection_text_bytes: row.2,
-        collection_image_bytes: row.3,
-        collection_bytes: row.2 + row.3,
-        temp_books: row.4,
-        temp_chapters: row.5,
-        temp_text_bytes: row.6,
-        temp_image_bytes: row.7,
-        temp_bytes: row.6 + row.7,
-        total_chapters: row.1 + row.5,
-        content_rows: row.1 + row.5,
+        collection_books: c_books,
+        collection_chapters: c_chapters,
+        collection_text_bytes: c_text,
+        collection_image_bytes: c_image,
+        collection_bytes: c_text + c_image,
+        temp_books: t_books,
+        temp_chapters: t_chapters,
+        temp_text_bytes: t_text,
+        temp_image_bytes: t_image,
+        temp_bytes: t_text + t_image,
+        total_chapters: c_chapters + t_chapters,
+        content_rows: c_chapters + t_chapters,
         content_bytes: text_bytes,
         image_rows: 0,
         image_bytes,
         total_bytes: text_bytes + image_bytes,
-        temp_expired_books: row.8,
+        temp_expired_books: t_expired,
     }
 }
 

@@ -1445,6 +1445,7 @@ fn comic_stage_uses_explicit_height_and_slice_only_for_long_pages() {
     // 1024×1200 缩到 928 宽 → 高 1088（≤ 运行时漫画可用高），显式宽高防抖动
     assert!(html.contains("width=\"928\" height=\"1088\""), "{html}");
     assert!(html.contains("max-width:100%"), "禁止横向溢出");
+    assert!(html.contains("margin:0 auto"), "竖图在版心里水平居中");
     // 漫画页保留像素高（运行时 1268），底栏由 padding-bottom 让位
     assert!(html.contains("id=\"k-stage\"") && html.contains("height:1268px"));
     // 漫画页同样清零 read_only_css 的绝对定位偏移，否则整页会被 right 挤向右
@@ -1494,5 +1495,53 @@ fn comic_stage_uses_explicit_height_and_slice_only_for_long_pages() {
     assert!(
         !s2.contains("height=\""),
         "切片页不写死高度，避免与真实落点错位拉扁"
+    );
+}
+
+/// `/k` 书架与 SPA 同口径：只列永久馆藏，遗留的试读/已移出行不显示。
+#[tokio::test]
+async fn kindle_shelf_hides_non_collection_rows() {
+    use crate::library::LibraryBook;
+    use crate::library_query::MockLibraryRepo;
+    use crate::models::BookshelfItem;
+
+    fn item(id: &str) -> BookshelfItem {
+        BookshelfItem {
+            book_id: id.into(),
+            title: Some(id.into()),
+            author: None,
+            cover: None,
+            source_id: None,
+            chapter_index: 0,
+            position: 0.0,
+            total_chapter_num: 0,
+            total_chapters: 0,
+            reading_progress: 0.0,
+            added_at: None,
+            last_read_at: None,
+        }
+    }
+
+    let repo = MockLibraryRepo::new()
+        .with_book(LibraryBook {
+            book_url: "https://keep".into(),
+            tier: "collection".into(),
+            ..Default::default()
+        })
+        .with_book(LibraryBook {
+            book_url: "https://stale".into(),
+            tier: "temp".into(),
+            ..Default::default()
+        });
+    let mut rows = vec![
+        item("https://keep"),
+        item("https://stale"),
+        item("https://missing"),
+    ];
+    super::kindle_shelf::retain_collection_books(&mut rows, &repo).await;
+    assert_eq!(
+        rows.iter().map(|r| r.book_id.as_str()).collect::<Vec<_>>(),
+        vec!["https://keep"],
+        "临时书与无馆藏行的书都不应出现在 /k 书架"
     );
 }

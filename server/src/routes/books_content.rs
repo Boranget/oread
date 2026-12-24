@@ -476,7 +476,7 @@ pub(super) async fn cache_all(
     let limited = pending.len() > max_chapters;
     pending.truncate(max_chapters);
 
-    let used_before = library::stats(&s.library, s.cfg.library_temp_ttl_secs)
+    let used_before = library::stats(&s.library, &s.store(), s.cfg.library_temp_ttl_secs)
         .await
         .total_bytes;
     let attempted = pending.len();
@@ -689,11 +689,11 @@ pub(super) async fn cache_trim(
     _db: UserDb,
 ) -> AppResult<Json<serde_json::Value>> {
     crate::auth::ensure_admin(&u)?;
-    let used_before = library::stats(&s.library, s.cfg.library_temp_ttl_secs)
+    let used_before = library::stats(&s.library, &s.store(), s.cfg.library_temp_ttl_secs)
         .await
         .total_bytes;
     let report = library::cleanup_temp(&s.library, s.cfg.library_temp_ttl_secs).await?;
-    let used_after = library::stats(&s.library, s.cfg.library_temp_ttl_secs)
+    let used_after = library::stats(&s.library, &s.store(), s.cfg.library_temp_ttl_secs)
         .await
         .total_bytes;
     Ok(Json(json!({

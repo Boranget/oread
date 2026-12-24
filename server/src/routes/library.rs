@@ -50,7 +50,7 @@ fn mb(bytes: i64) -> f64 {
 
 /// 馆藏汇总 + 磁盘水位。任何登录账号可读（占用监控不需要管理员）。
 async fn stats(State(s): State<AppState>, _u: AuthUser) -> AppResult<Json<serde_json::Value>> {
-    let st = library::stats(&s.library, s.cfg.library_temp_ttl_secs).await;
+    let st = library::stats(&s.library, &s.store(), s.cfg.library_temp_ttl_secs).await;
     let free = library::free_bytes(std::path::Path::new(&s.cfg.data_dir));
     let floor = s.cfg.library_disk_floor_bytes;
     let paused = free.map(|f| f < floor).unwrap_or(false);

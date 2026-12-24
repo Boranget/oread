@@ -95,6 +95,30 @@ async fn load_user_state(pool: &SqlitePool) -> AppResult<UserState> {
     Ok(st)
 }
 
+/// 「我的」书架状态卡：(在书架, 在读, 已读, 未读)。
+///
+/// 只统计仍在永久馆藏里的书，与书架页的 `catalog?shelf=1` 同口径；
+/// `bookshelf` 里指向已移出馆藏或试读占位的行不参与计数。
+fn shelf_counts(user: &UserState, collection_urls: &HashSet<&str>) -> (i64, i64, i64, i64) {
+    let shelf_books: Vec<&String> = user
+        .on_shelf
+        .iter()
+        .filter(|id| collection_urls.contains(id.as_str()))
+        .collect();
+    let shelf = shelf_books.len() as i64;
+    let reading = shelf_books
+        .iter()
+        .filter(|id| user.status.get(id.as_str()).map(String::as_str) == Some(STATUS_READING))
+        .count() as i64;
+    let finished = shelf_books
+        .iter()
+        .filter(|id| user.status.get(id.as_str()).map(String::as_str) == Some(STATUS_FINISHED))
+        .count() as i64;
+    // 未读 = 在书架且没有进入在读/已读（含无状态与历史 want），与 status=none 同口径。
+    let unread = shelf - reading - finished;
+    (shelf, reading, finished, unread)
+}
+
 // ---------------------------------------------------------------- 馆藏行
 
 #[derive(Debug, Clone)]
@@ -750,28 +774,18 @@ async fn home(
         sqlx::query_scalar("SELECT COUNT(*) FROM library_books WHERE tier = 'collection'")
             .fetch_one(&s.library)
             .await?;
-    let reading: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM reading_status WHERE status = 'reading'")
-            .fetch_one(&db.0)
-            .await?;
-    let finished: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM reading_status WHERE status = 'finished'")
-            .fetch_one(&db.0)
-            .await?;
     let want: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM reading_status WHERE status = 'want'")
         .fetch_one(&db.0)
         .await?;
-    let shelf: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM bookshelf")
-        .fetch_one(&db.0)
-        .await?;
-    // 未读 = 在书架且没有进入在读/已读（含无状态与历史 want），与 status=none 同口径。
-    let unread: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM bookshelf bs WHERE NOT EXISTS (\
-            SELECT 1 FROM reading_status rs WHERE rs.book_id = bs.book_id \
-            AND rs.status IN ('reading', 'finished'))",
-    )
-    .fetch_one(&db.0)
-    .await?;
+    // 书架状态卡与书架页（catalog?shelf=1）保持同一口径：只统计仍在永久馆藏里的书。
+    // bookshelf / reading_status 会留下已移出馆藏或只剩试读占位的历史行，直接 COUNT
+    // 会比书架页显示的条目多（例如显示 7 本、书架里只有 3 本）。
+    let collection_urls: HashSet<&str> = all_rows
+        .iter()
+        .filter(|r| r.tier == "collection")
+        .map(|r| r.book_url.as_str())
+        .collect();
+    let (shelf, reading, finished, unread) = shelf_counts(&user, &collection_urls);
 
     Ok(Json(json!({
         "ok": true,
@@ -857,6 +871,32 @@ async fn set_status(
 #[cfg(test)]
 mod tests {
     use super::status_matches;
+
+    #[test]
+    fn shelf_counts_only_books_still_in_collection() {
+        use super::{shelf_counts, UserState};
+        use std::collections::HashSet;
+
+        let mut user = UserState::default();
+        for id in ["reading", "finished", "unread", "want", "left-collection"] {
+            user.on_shelf.insert(id.to_string());
+        }
+        user.status.insert("reading".into(), "reading".into());
+        user.status.insert("finished".into(), "finished".into());
+        user.status.insert("want".into(), "want".into());
+        // 已移出馆藏的书仍留在 bookshelf / reading_status，不能出现在书架状态卡。
+        user.status
+            .insert("left-collection".into(), "reading".into());
+
+        let urls: HashSet<&str> = ["reading", "finished", "unread", "want"]
+            .into_iter()
+            .collect();
+        assert_eq!(
+            shelf_counts(&user, &urls),
+            (4, 1, 1, 2),
+            "want 与无状态都算未读；不在馆藏的行不计入"
+        );
+    }
 
     #[test]
     fn unread_includes_unset_and_legacy_want() {

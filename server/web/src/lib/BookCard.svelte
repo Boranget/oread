@@ -66,7 +66,7 @@
     </div>
   </div>
 
-  <div class="actions">
+  <div class="actions" class:admin-actions={adminActions}>
     <button class="ghost mini" on:click={() => dispatch('read', book)}>
       {book.on_shelf || readonly ? '阅读' : '加入书架并阅读'}
     </button>
@@ -175,6 +175,14 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
+  }
+  /* 管理视图多出「编辑 / 移出馆藏」：窄卡片里四个按钮排一排会把两字标签挤成竖排，
+     改为两行两列；三件套时第二行按钮仍会撑满整行。 */
+  .actions.admin-actions {
+    flex-wrap: wrap;
+  }
+  .actions.admin-actions > * {
+    flex: 1 1 calc(50% - 3px);
   }
   .mini { padding: 6px 10px; font-size: 12px; min-height: 32px; }
   .detail-link {

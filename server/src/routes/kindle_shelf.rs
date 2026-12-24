@@ -9,6 +9,7 @@ use axum::response::Response;
 use crate::auth::{self, AuthUser, UserDb};
 use crate::entities::{BookChapter, BookSource};
 use crate::error::{AppError, AppResult};
+use crate::library_query::LibraryRepo;
 use crate::models::BookshelfItem;
 use crate::routes::bookshelf::{dedup_shelf, SHELF_LIST_SQL};
 use crate::state::AppState;
@@ -178,6 +179,23 @@ pub(super) async fn logout() -> Response {
 
 // ---------------- 书架 ----------------
 
+/// `/k` 书架只展示永久馆藏（借阅关系）。
+///
+/// `bookshelf` 里可能残留旧版「加入书架」产生的试读行或已移出馆藏的行；
+/// 这些书没有馆藏目录，点开也读不到正文，不能出现在 Kindle 书架上。
+/// 读取馆藏失败时保留原列表，宁可多显示也不把书架清空。
+pub(super) async fn retain_collection_books(rows: &mut Vec<BookshelfItem>, repo: &dyn LibraryRepo) {
+    let ids: Vec<String> = rows.iter().map(|r| r.book_id.clone()).collect();
+    let Ok(books) = repo.books_by_urls(&ids).await else {
+        return;
+    };
+    rows.retain(|r| {
+        books
+            .get(&r.book_id)
+            .is_some_and(|b| b.tier == crate::library::TIER_COLLECTION)
+    });
+}
+
 pub(super) async fn shelf(
     State(s): State<AppState>,
     u: AuthUser,
@@ -196,6 +214,8 @@ pub(super) async fn shelf(
     };
     // 同一本书可能从不同书源加入（book_id 不同）：书架只保留一条。
     dedup_shelf(&mut rows);
+    // 与 SPA 书架同口径：只列永久馆藏。
+    retain_collection_books(&mut rows, &*s.library_repo).await;
     // 书目录里有封面就优先用本地 `oread-img://`，不依赖 DB 里可能过期的远端地址。
     let store = s.store();
     for row in rows.iter_mut() {

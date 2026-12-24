@@ -223,7 +223,12 @@ pub async fn healthz_user(
     u: AuthUser,
     db: UserDb,
 ) -> AppResult<Json<serde_json::Value>> {
-    let stats = crate::library::stats(&state.library, state.cfg.library_temp_ttl_secs).await;
+    let stats = crate::library::stats(
+        &state.library,
+        &state.store(),
+        state.cfg.library_temp_ttl_secs,
+    )
+    .await;
     let books = cache_usage_by_book(&state.library).await;
     // 书名只存在书目录里（library.db 不存），批量取一次，避免逐本打开目录。
     let book_urls: Vec<String> = books.iter().map(|(url, _)| url.clone()).collect();

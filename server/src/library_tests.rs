@@ -135,18 +135,33 @@ async fn stats_report_layers_and_expired_books() {
     insert_book(&p, "c1", TIER_COLLECTION, Some(old), old).await;
     insert_book(&p, "t1", TIER_TEMP, None, old).await;
     insert_book(&p, "t2", TIER_TEMP, None, now_ms()).await;
+    // 试读/搜索会先建书目行；没有书目录的行不算临时缓存（临时缓存页也不会列出）。
+    insert_book(&p, "t3-orphan", TIER_TEMP, None, now_ms()).await;
     insert_cached(&p, "c1", 1, 10, 300).await;
     insert_cached(&p, "t1", 1, 20, 40).await;
+    insert_cached(&p, "t2", 2, 5, 5).await;
+    // 即使孤儿行带着计数，目录不存在也不计入。
+    insert_cached(&p, "t3-orphan", 5, 99, 99).await;
 
-    let st = stats(&p, 30 * 86_400).await;
+    let store = test_store("stats");
+    store.create_layout().unwrap();
+    for url in ["t1", "t2"] {
+        store
+            .ensure_dirs(crate::library_store::Tier::Temp, url)
+            .await
+            .unwrap();
+    }
+
+    let st = stats(&p, &store, 30 * 86_400).await;
     assert_eq!(st.collection_books, 1);
-    assert_eq!(st.temp_books, 2);
-    assert_eq!(st.content_rows, 2);
-    assert_eq!(st.content_bytes, 30);
+    assert_eq!(st.temp_books, 2, "没有书目录的孤儿行不计入临时缓存");
+    assert_eq!(st.temp_chapters, 3);
+    assert_eq!(st.content_rows, 4);
+    assert_eq!(st.content_bytes, 10 + 20 + 5);
     assert_eq!(st.image_rows, 0);
     assert_eq!(st.collection_bytes, 10 + 300);
-    assert_eq!(st.temp_bytes, 20 + 40);
-    assert_eq!(st.total_bytes, 10 + 20 + 300 + 40);
+    assert_eq!(st.temp_bytes, 20 + 40 + 5 + 5);
+    assert_eq!(st.total_bytes, 10 + 20 + 5 + 300 + 40 + 5);
     assert_eq!(st.temp_expired_books, 1, "只有 t1 过期");
 }
 
