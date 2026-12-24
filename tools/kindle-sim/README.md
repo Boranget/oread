@@ -7,7 +7,7 @@
 ## 快速开始
 
 ```powershell
-cd D:\boraget\oread\tools\kindle-sim
+cd tools\kindle-sim   # 在仓库根执行
 
 # 依赖（已安装；重装时用 npmmirror）
 npm install --registry=https://registry.npmmirror.com

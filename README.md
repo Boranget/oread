@@ -24,7 +24,7 @@
 .\scripts\build-dev.ps1
 
 # 2. 运行；首次启动会创建管理员 admin/admin
-$env:BORANLIB_DATA_DIR  = 'D:\boranlib-data'
+$env:BORANLIB_DATA_DIR  = "$env:USERPROFILE\boranlib-data"   # 也可用相对路径；默认 ./data
 & '.\cache\targets\target-dev\debug\boranlib.exe'   # 脚本默认 dev target，可用 OREAD_TARGET_DEV 覆盖
 ```
 

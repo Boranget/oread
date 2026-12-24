@@ -18,15 +18,21 @@ const MISSING_GLOBALS = `(() => {
   try { window.fetch = undefined; } catch (e) {}
 })();`;
 
+const programFiles = process.env.ProgramFiles || 'C:/Program Files';
+const programFilesX86 = process.env['ProgramFiles(x86)'] || 'C:/Program Files (x86)';
+const localAppData = process.env.LOCALAPPDATA || '';
+
 const BROWSER_PATHS = {
   edge: [
-    'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
-    'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
-  ],
+    path.join(programFilesX86, 'Microsoft/Edge/Application/msedge.exe'),
+    path.join(programFiles, 'Microsoft/Edge/Application/msedge.exe'),
+    localAppData && path.join(localAppData, 'Microsoft/Edge/Application/msedge.exe'),
+  ].filter(Boolean),
   chrome: [
-    'C:/Program Files/Google/Chrome/Application/chrome.exe',
-    'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
-  ],
+    path.join(programFiles, 'Google/Chrome/Application/chrome.exe'),
+    path.join(programFilesX86, 'Google/Chrome/Application/chrome.exe'),
+    localAppData && path.join(localAppData, 'Google/Chrome/Application/chrome.exe'),
+  ].filter(Boolean),
 };
 
 export async function launchBrowser(options = {}) {

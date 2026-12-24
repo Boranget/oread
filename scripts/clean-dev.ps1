@@ -133,11 +133,23 @@ $targets = @($candidates | Where-Object { (Test-Path -LiteralPath $_) -and -not 
              Sort-Object -Unique)
 $skipped = @(@($candidates | Where-Object { Test-IsKept $_ }) + $browserSkip | Sort-Object -Unique)
 
-$freeBeforeD = Get-FreeGB 'D'
-$freeBeforeC = Get-FreeGB 'C'
+function Get-DriveLetterOf([string]$p) {
+    $root = [System.IO.Path]::GetPathRoot([System.IO.Path]::GetFullPath($p))
+    if (-not $root) { return $null }
+    return $root.Substring(0, 1).ToUpperInvariant()
+}
+
+# 按实际目标所在磁盘统计可用空间，不写死盘符
+$drives = @($repoRoot, $DevTarget, $env:TEMP) |
+    Where-Object { $_ } |
+    ForEach-Object { Get-DriveLetterOf $_ } |
+    Where-Object { $_ -match '^[A-Z]$' } |
+    Select-Object -Unique
+$freeBefore = @{}
+foreach ($d in $drives) { $freeBefore[$d] = Get-FreeGB $d }
 $totalMB = 0
 Write-Host ("[clean-dev] 模式：" + $(if ($DryRun) { 'DryRun（只预览）' } else { '实际清理' }))
-Write-Host ("[clean-dev] 清理前可用空间：D: {0} GB / C: {1} GB" -f $freeBeforeD, $freeBeforeC)
+Write-Host ("[clean-dev] 清理前可用空间：" + (($drives | ForEach-Object { "{0}: {1} GB" -f $_, $freeBefore[$_] }) -join ' / '))
 Write-Host '[clean-dev] 白名单内待处理：'
 foreach ($t in $targets) {
     $mb = Get-SizeMB $t
@@ -181,10 +193,15 @@ foreach ($t in $targets) {
     }
 }
 
-$freeAfterD = Get-FreeGB 'D'
-$freeAfterC = Get-FreeGB 'C'
-Write-Host ("[clean-dev] 清理后可用空间：D: {0} GB (Δ {1}) / C: {2} GB (Δ {3})" -f `
-        $freeAfterD, [math]::Round($freeAfterD - $freeBeforeD, 2), `
-        $freeAfterC, [math]::Round($freeAfterC - $freeBeforeC, 2))
+$freeAfter = @{}
+foreach ($d in $drives) { $freeAfter[$d] = Get-FreeGB $d }
+$freeParts = $drives | ForEach-Object {
+    if ($null -eq $freeAfter[$_] -or $null -eq $freeBefore[$_]) {
+        "{0}: n/a" -f $_
+    } else {
+        "{0}: {1} GB (Δ {2})" -f $_, $freeAfter[$_], [math]::Round(($freeAfter[$_] - $freeBefore[$_]), 2)
+    }
+}
+Write-Host ("[clean-dev] 清理后可用空间：" + ($freeParts -join ' / '))
 Write-Host ("[clean-dev] 完成：删除 {0} 项，失败 {1} 项，保留 {2} 项。" -f $removed.Count, $failed.Count, $skipped.Count)
 if ($failed.Count -gt 0) { exit 2 }

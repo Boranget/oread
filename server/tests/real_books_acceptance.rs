@@ -4,7 +4,7 @@
 //! 覆盖：批量导入 → 目录/详情 → 分面/首页 → 抽样章节正文与语义块。
 //!
 //! ```powershell
-//! $env:BORANLIB_BOOKS_DIR='D:\boraget\books'
+//! $env:BORANLIB_BOOKS_DIR='..\..\books'   # 仓库同级的 books 目录（也可用绝对路径）
 //! cargo test --test real_books_acceptance -- --ignored --nocapture
 //! ```
 //!

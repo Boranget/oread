@@ -3855,12 +3855,12 @@ token 无效/过期/文件已删除 → `401`（鉴权中间件）；token 在�
     "books": [{ "book_url": "https://example.com/book/123", "name": "示例书名", "bytes": 8388608 }]
   },
   "storage": {
-    "data_dir": "D:/boranlib-data",
-    "library_dir": "D:/boranlib-data/library",
-    "index_db": "D:/boranlib-data/library/index.db",
-    "shared_db": "D:/boranlib-data/shared.db",
-    "users_dir": "D:/boranlib-data/users",
-    "exports_dir": "D:/boranlib-data/exports"
+    "data_dir": "<data_dir>",
+    "library_dir": "<data_dir>/library",
+    "index_db": "<data_dir>/library/index.db",
+    "shared_db": "<data_dir>/shared.db",
+    "users_dir": "<data_dir>/users",
+    "exports_dir": "<data_dir>/exports"
   }
 }
 ```

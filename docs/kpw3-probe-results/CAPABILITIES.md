@@ -2,7 +2,7 @@
 
 > 数据源：`reports/20261103-172026-B4YFGB.json`（探针 **v2.1.0**，run `B4YFGB`，2026-11-03 17:20:26，总耗时 **7,564ms**；10 块全到、`js_errors=0`、`post_failures=0`）。
 > 用途：在改 `/k`、SPA 或漫画阅读器之前，先查这张表；**未测项一律不写成结论**。
-> 仓库文档版：`D:\boraget\oread\docs\KPW3.md`（同口径，以仓库文档为评审口径）。
+> 仓库文档版：`<repo>\docs\KPW3.md`（同口径，以仓库文档为评审口径）。
 >
 > **旧口径勘误（勿引用）**：v2.0 run `KHMQCT` 的「32KB 76.92KB/s」和「PNG/GIF ≈1.8s（JPEG 2s 超时）」是**探针缺陷/污染**——G 块 2.8s 截断后，中断的 256KB 响应仍在途，拖慢了随后的 H 图片请求。它们不代表设备能力，v2.1 复测已作废。
 
@@ -147,7 +147,7 @@
 
 ## 10. 版本与复测口径
 
-- 本表全部数值来自 **v2.1.0 真机 run `B4YFGB`**（`D:\tools\oread\tools\kpw3-probe\reports\20261103-172026-B4YFGB.json`）：10 块全到、`completed=true`、`js_errors=0`、`post_failures=0`、总耗时 **7,564ms**。
+- 本表全部数值来自 **v2.1.0 真机 run `B4YFGB`**（`reports/20261103-172026-B4YFGB.json`）：10 块全到、`completed=true`、`js_errors=0`、`post_failures=0`、总耗时 **7,564ms**。
 - v2.1 的采集口径（本表已按此更新）：
   - 吞吐只按 `got_bytes`（实收字节）计算；未完成时 `kb_per_s=null` 且 `incomplete=true`；下载超时 6.5s。
   - `vw/vh/calc/clamp` 带 `declared_accepted` 与 `fallback_used`，320px 明确标注为宿主宽度回落。

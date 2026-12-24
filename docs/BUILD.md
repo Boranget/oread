@@ -19,7 +19,7 @@
 | 清理本轮临时产物 | `.\scripts\clean-dev.ps1`（`-DryRun` 预览） | 白名单删除，打印清理前后可用空间 |
 
 所有脚本的源码路径都由脚本自身位置推导（PowerShell 用 `$PSScriptRoot`，批处理用 `%~dp0`），
-不再依赖 `d:\projects\read\server` 之类的历史绝对路径，可以在任意位置 clone。
+不再依赖任何写死的历史绝对路径，可以在任意位置 clone。
 
 ## 1. 目录约定
 
@@ -49,8 +49,8 @@
 ### 2.1 本机现状（2026-11-02 实测）
 
 ```
-rustup home:  D:\rust\rustup
-CARGO_HOME:   D:\rust\cargo
+rustup home:  %USERPROFILE%\.rustup   # 自定义 RUSTUP_HOME 时以实际值为准
+CARGO_HOME:   %USERPROFILE%\.cargo    # 自定义 CARGO_HOME 时以实际值为准
 默认工具链:   stable-x86_64-pc-windows-msvc，rustc 1.96.0
 已装目标:     aarch64-unknown-linux-musl、x86_64-pc-windows-msvc
 zig:          <tools>\zig\zig-x86_64-windows-0.17.0\zig.exe（0.17.0，未加入 PATH）
@@ -152,7 +152,7 @@ aarch64-musl ≈5.5s），随后由 rust-cache 固化；`rustup target add` 步�
 .\scripts\build-dev.ps1                       # dev 快档（默认）
 .\scripts\build-dev.ps1 -Release              # release（自动落 <repo>\cache\targets\target-v<版本>）
 .\scripts\build-dev.ps1 -Release -TargetDir <repo>\cache\targets\target-v0.3.16   # 显式版本目录
-.\scripts\build-dev.ps1 -TargetDir D:\tmp\oread-win
+.\scripts\build-dev.ps1 -TargetDir "$env:TEMP\oread-win"
 .\scripts\build-dev.ps1 -CargoArgs '--bin','boranlib'
 .\scripts\build-dev.ps1 -LogFile <repo>\cache\targets\target-dev\build.log
 ```
@@ -285,7 +285,7 @@ target 分流的意义：dev 与 release 用不同 `CARGO_TARGET_DIR`，切档�
 
 安全前置：检测到 `cargo` / `rustc` / `clippy-driver` / `rustdoc` / `MSBuild` / `dotnet` / `link`
 进程时拒绝执行；每个目标先**重命名探测**（改名成功才算无占用、可再生），再删除；
-结尾打印 D:/C: 清理前后可用空间与删除明细。
+结尾按目标所在磁盘打印清理前后可用空间与删除明细。
 
 ## 4. 交叉编译发布（aarch64-unknown-linux-musl）
 
@@ -306,7 +306,7 @@ target 分流的意义：dev 与 release 用不同 `CARGO_TARGET_DIR`，切档�
 ```powershell
 .\scripts\build-release.ps1                    # fat LTO（Cargo.toml: lto=true, codegen-units=1）
 .\scripts\build-release.ps1 -ThinLto           # thin LTO + codegen-units=16，明显更快、体积略大
-.\scripts\build-release.ps1 -TargetDir D:\tmp\oread-musl
+.\scripts\build-release.ps1 -TargetDir "$env:TEMP\oread-musl"
 .\scripts\build-release.ps1 -RustupMirror https://mirrors.tuna.tsinghua.edu.cn/rustup
 ```
 
@@ -524,8 +524,8 @@ ssh root@<device> "chmod +x /opt/boranlib/boranlib && /opt/boranlib/boranlib"
 症状：编译时间异常长、`target` 目录 CPU 满、`rustc` 进程反复读写同一文件。
 
 ```powershell
-# 管理员 PowerShell
-Add-MpPreference -ExclusionPath '<repo>\cache\runtime','<repo>\cache\targets\target-musl','<repo>\cache\targets\target-gnu','D:\rust\cargo','D:\rust\rustup'
+# 管理员 PowerShell；若自定义了 CARGO_HOME / RUSTUP_HOME，把最后两项换成实际目录
+Add-MpPreference -ExclusionPath '<repo>\cache\runtime','<repo>\cache\targets\target-musl','<repo>\cache\targets\target-gnu',"$env:USERPROFILE\.cargo","$env:USERPROFILE\.rustup"
 ```
 
 ### 7.3 gnu target 缺失
@@ -565,7 +565,7 @@ Add-MpPreference -ExclusionPath '<repo>\cache\runtime','<repo>\cache\targets\tar
 产出 8,530,216 B（v0.3.1 口径）的静态 musl 二进制，无 PT_INTERP）。出现 linker 报错时先在临时小 crate 上验证：
 
 ```powershell
-cargo new D:\tmp\zigtest; cd D:\tmp\zigtest
+cargo new "$env:TEMP\zigtest"; cd "$env:TEMP\zigtest"
 cargo zigbuild --target aarch64-unknown-linux-musl --release
 ```
 
