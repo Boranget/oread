@@ -387,14 +387,15 @@ pub(super) struct RateGate {
 
 impl ReqRuntime {
     /// 拿一个全局在飞抓取许可；排队超过全局超时视为队列拥塞。
-    pub(super) async fn acquire_permit(
-        &self,
-    ) -> anyhow::Result<tokio::sync::SemaphorePermit<'_>> {
+    pub(super) async fn acquire_permit(&self) -> anyhow::Result<tokio::sync::SemaphorePermit<'_>> {
         let c = self.conf;
-        tokio::time::timeout(Duration::from_secs(c.timeout_secs), self.semaphore().acquire())
-            .await
-            .map_err(|_| anyhow!("fetch queue timeout after {}s", c.timeout_secs))?
-            .map_err(|_| anyhow!("fetch semaphore closed"))
+        tokio::time::timeout(
+            Duration::from_secs(c.timeout_secs),
+            self.semaphore().acquire(),
+        )
+        .await
+        .map_err(|_| anyhow!("fetch queue timeout after {}s", c.timeout_secs))?
+        .map_err(|_| anyhow!("fetch semaphore closed"))
     }
 
     /// 取（或建）该源的在飞信号量；上限变了就重建。
@@ -513,9 +514,9 @@ impl ReqRuntime {
     /// 聚合搜索的源级槽：小说 / 漫画各一份，按 scope 再分 curated / all。
     pub(super) fn search_slot_pool(&self, comic: bool, scope: SearchScope) -> &Arc<Semaphore> {
         match (scope, comic) {
-            (SearchScope::Curated, true) => self.comic.get_or_init(|| {
-                Arc::new(Semaphore::new(comic_slot_count(self.conf.concurrency)))
-            }),
+            (SearchScope::Curated, true) => self
+                .comic
+                .get_or_init(|| Arc::new(Semaphore::new(comic_slot_count(self.conf.concurrency)))),
             (SearchScope::Curated, false) => self
                 .novel
                 .get_or_init(|| Arc::new(Semaphore::new(self.conf.concurrency))),

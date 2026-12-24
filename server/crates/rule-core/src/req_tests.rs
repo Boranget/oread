@@ -799,12 +799,12 @@ async fn runtime_source_slots_are_isolated_between_instances() {
     let key = "https://phase2-isolation.test/source";
 
     let _hold = a.acquire_source_slot(key, 1).await.expect("a 的首个许可");
-    let a_again = tokio::time::timeout(Duration::from_millis(120), a.acquire_source_slot(key, 1))
-        .await;
+    let a_again =
+        tokio::time::timeout(Duration::from_millis(120), a.acquire_source_slot(key, 1)).await;
     assert!(a_again.is_err(), "同一 runtime 的同源第二发应排队");
 
-    let b_first = tokio::time::timeout(Duration::from_millis(120), b.acquire_source_slot(key, 1))
-        .await;
+    let b_first =
+        tokio::time::timeout(Duration::from_millis(120), b.acquire_source_slot(key, 1)).await;
     assert!(b_first.is_ok(), "另一个 runtime 的同源请求不应受影响");
 }
 

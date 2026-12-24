@@ -316,8 +316,17 @@ pub async fn fetch_for_source_limited(
     timeout: Option<Duration>,
     limit: SourceLimit,
 ) -> anyhow::Result<String> {
-    fetch_for_source_limited_with(runtime(), url, method, headers, body, source_key, timeout, limit)
-        .await
+    fetch_for_source_limited_with(
+        runtime(),
+        url,
+        method,
+        headers,
+        body,
+        source_key,
+        timeout,
+        limit,
+    )
+    .await
 }
 
 /// 页面抓取结果：保留状态码与 Content-Type，供「按链接导入」区分登录页 / 非 HTML。
@@ -360,7 +369,9 @@ pub async fn fetch_page_for_source_limited_with(
     limit: SourceLimit,
 ) -> anyhow::Result<PageResponse> {
     rt.acquire_source_rate(source_key, limit).await?;
-    let _source_permit = rt.acquire_source_slot(source_key, limit.concurrency).await?;
+    let _source_permit = rt
+        .acquire_source_slot(source_key, limit.concurrency)
+        .await?;
     let _permit = rt.acquire_permit().await?;
     let scope = cookie_scope(url, Some(source_key));
     let resp = execute_request(
