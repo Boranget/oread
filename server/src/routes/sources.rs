@@ -6,15 +6,15 @@ use axum::{
 use crate::state::AppState;
 
 #[cfg(test)]
+use crate::auth::AuthUser;
+#[cfg(test)]
+use crate::entities::BookSource;
+#[cfg(test)]
 use axum::extract::{Query, State};
 #[cfg(test)]
 use axum::Json;
 #[cfg(test)]
 use serde_json::json;
-#[cfg(test)]
-use crate::auth::AuthUser;
-#[cfg(test)]
-use crate::entities::BookSource;
 
 pub fn routes() -> Router<AppState> {
     Router::new()

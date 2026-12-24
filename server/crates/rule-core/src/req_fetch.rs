@@ -280,6 +280,7 @@ pub async fn fetch_for_source_timed(
 }
 
 /// 与 [`fetch_for_source_timed`] 相同，但调用方已知书源的在飞上限（`concurrentRate`）。
+#[allow(clippy::too_many_arguments)] // 与 `fetch_text` 同源：rt/url/method/headers/body/source/timeout/limit 均为透传参数
 pub async fn fetch_for_source_limited_with(
     rt: &ReqRuntime,
     url: &str,

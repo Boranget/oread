@@ -93,13 +93,9 @@ pub(super) async fn book_info(
     }
     let key = web_book::book_key(&source, &book.book_url);
     let store = crate::library_store::scope::BookScope::load(&db.0, &key).await;
-    let extras = web_book::book_info_book(
-        s.fetcher.as_ref(),
-        &source,
-        &mut book,
-        Some(store.store()),
-    )
-    .await?;
+    let extras =
+        web_book::book_info_book(s.fetcher.as_ref(), &source, &mut book, Some(store.store()))
+            .await?;
     store.flush().await;
     save_book_meta(&s.store(), &s.library, &db.0, &book).await?;
     // 详情页的系列/标签只补馆藏层的空缺，管理员改过的值不会被覆盖。

@@ -31,7 +31,7 @@ pub struct ChapterRequest<'a> {
 /// 加载结果：本地馆藏尚未下载完成时由调用方决定提示方式。
 pub enum ChapterLoad {
     LocalOnly,
-    Loaded(BookContent),
+    Loaded(Box<BookContent>),
 }
 
 /// 目录命中直接返回；否则在 local-only / inflight 闸门后回源并落盘。
@@ -104,8 +104,7 @@ pub async fn load_chapter(
                             &loaded
                         }
                     };
-                    let mut c =
-                        fetch_content(pool, fetcher, source, req.chapter, book_url).await?;
+                    let mut c = fetch_content(pool, fetcher, source, req.chapter, book_url).await?;
                     if c.book_url.trim().is_empty() {
                         if let Some(bu) = book_url {
                             c.book_url = bu.to_string();
@@ -115,8 +114,7 @@ pub async fn load_chapter(
                         c.url = req.chapter_url.to_string();
                     }
                     // 书目录是正文唯一副本；目录里还没有这一章时只返回本次结果，不落盘。
-                    save_text_prefer_dir(&state.store(), &state.library, &c, Some(source))
-                        .await?;
+                    save_text_prefer_dir(&state.store(), &state.library, &c, Some(source)).await?;
                     c
                 }
             }
@@ -125,7 +123,7 @@ pub async fn load_chapter(
     if content.content_type.trim().is_empty() {
         content.content_type = "text".into();
     }
-    Ok(ChapterLoad::Loaded(content))
+    Ok(ChapterLoad::Loaded(Box::new(content)))
 }
 
 /// 回源抓取一章正文（文本或图片列表），并持久化书源作用域状态。

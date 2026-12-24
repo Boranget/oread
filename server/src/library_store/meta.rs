@@ -130,7 +130,12 @@ pub async fn local_cover_url(store: &Store, book_url: &str) -> Option<String> {
     let row = index.get(book_url).await.ok().flatten()?;
     let href = row.cover_href?;
     let book_id = Store::book_id(book_url);
-    Some(cover_url(&book_id, &href, row.revision, row.kind == "comic"))
+    Some(cover_url(
+        &book_id,
+        &href,
+        row.revision,
+        row.kind == "comic",
+    ))
 }
 
 /// 读一本书的元数据：文字书读 OPF，漫画读 `oread.json`。

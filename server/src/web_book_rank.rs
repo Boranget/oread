@@ -366,4 +366,3 @@ pub async fn search_all_with_policy(
     outcome.books = dedupe_and_sort(outcome.books, sources, key);
     (outcome, evidence)
 }
-

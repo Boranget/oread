@@ -16,6 +16,7 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
+use crate::library_query::LibraryRepo;
 use axum::{
     body::Body,
     extract::{Query, State},
@@ -25,7 +26,6 @@ use axum::{
     Router,
 };
 use serde::Deserialize;
-use crate::library_query::LibraryRepo;
 
 use crate::auth::AuthUser;
 use crate::ebook::format::txt::normalize_author;
@@ -516,7 +516,10 @@ fn write_entry(x: &mut String, base: &str, b: &OpdsRow, tags: Option<&Vec<String
     x.push_str("</entry>\n");
 }
 
-async fn load_tags(repo: &dyn LibraryRepo, urls: &[String]) -> AppResult<HashMap<String, Vec<String>>> {
+async fn load_tags(
+    repo: &dyn LibraryRepo,
+    urls: &[String],
+) -> AppResult<HashMap<String, Vec<String>>> {
     Ok(repo.tags_by_urls(urls).await?)
 }
 
@@ -793,8 +796,14 @@ mod tests {
         });
         let urls = vec!["https://a/x".to_string(), "https://a/y".to_string()];
         let got = load_status_map(&repo, &urls).await.expect("status map");
-        assert_eq!(got.get("https://a/x").map(|b| b.tier.as_str()), Some("collection"));
-        assert!(got.get("https://a/y").is_none(), "mock 未预置的 URL 不应出现");
+        assert_eq!(
+            got.get("https://a/x").map(|b| b.tier.as_str()),
+            Some("collection")
+        );
+        assert!(
+            !got.contains_key("https://a/y"),
+            "mock 未预置的 URL 不应出现"
+        );
     }
 
     #[tokio::test]

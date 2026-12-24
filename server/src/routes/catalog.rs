@@ -19,9 +19,9 @@ use sqlx::SqlitePool;
 use crate::auth::{AuthUser, UserDb};
 use crate::error::{AppError, AppResult};
 use crate::library::{self, LibraryBook};
+use crate::library_query::LibraryRepo;
 use crate::library_store::index::{self, IndexRow};
 use crate::library_store::{comic as store_comic, meta, Store};
-use crate::library_query::LibraryRepo;
 use crate::routes::bookshelf::progress_percent;
 use crate::state::AppState;
 
@@ -884,7 +884,10 @@ mod tests {
             tags.get("https://a/x"),
             Some(&vec!["科幻".to_string(), "连载".to_string()])
         );
-        assert!(tags.get("https://a/y").is_none(), "mock 未预置的 URL 不应出现");
+        assert!(
+            !tags.contains_key("https://a/y"),
+            "mock 未预置的 URL 不应出现"
+        );
     }
 
     #[tokio::test]
@@ -899,8 +902,14 @@ mod tests {
         });
         let urls = vec!["https://a/x".to_string(), "https://a/y".to_string()];
         let got = load_status_by_urls(&repo, &urls).await.expect("status");
-        assert_eq!(got.get("https://a/x").map(|b| b.tier.as_str()), Some("collection"));
-        assert!(got.get("https://a/y").is_none(), "mock 未预置的 URL 不应出现");
+        assert_eq!(
+            got.get("https://a/x").map(|b| b.tier.as_str()),
+            Some("collection")
+        );
+        assert!(
+            !got.contains_key("https://a/y"),
+            "mock 未预置的 URL 不应出现"
+        );
     }
 
     #[tokio::test]

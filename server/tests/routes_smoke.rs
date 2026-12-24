@@ -1106,7 +1106,11 @@ async fn toc_resolves_toc_url_from_book_info_when_missing() {
             .fetch_one(&library)
             .await
             .unwrap();
-    assert_eq!(origin.as_deref(), Some("https://mock.example"), "试读应落库来源");
+    assert_eq!(
+        origin.as_deref(),
+        Some("https://mock.example"),
+        "试读应落库来源"
+    );
     assert_eq!(origin_name.as_deref(), Some("Mock"), "试读应落库来源名");
 
     let _ = std::fs::remove_dir_all(dir);
@@ -1831,10 +1835,12 @@ async fn library_browse_and_admin_actions() {
         .await
         .unwrap();
     let user_db = db::user_pool(&test_config(&dir), uid).await.unwrap();
-    sqlx::query("INSERT INTO book_meta (book_url, name) VALUES ('https://lib.test/legacy', '旧缓存书')")
-        .execute(&user_db)
-        .await
-        .unwrap();
+    sqlx::query(
+        "INSERT INTO book_meta (book_url, name) VALUES ('https://lib.test/legacy', '旧缓存书')",
+    )
+    .execute(&user_db)
+    .await
+    .unwrap();
     let resp = app
         .clone()
         .oneshot(authed_get("/api/healthz", &user))

@@ -14,8 +14,8 @@ use crate::entities::SearchBook;
 use crate::state::AppState;
 
 use super::kindle_pages::{
-    cycle_fs, err_to_page, esc, nav_link, notice_page, outline_button, page, page_refresh, pager_bar,
-    qenc, qlink, remember_fs, resolve_fs, top_bar, with_fs, with_vp,
+    cycle_fs, err_to_page, esc, nav_link, notice_page, outline_button, page, page_refresh,
+    pager_bar, qenc, qlink, remember_fs, resolve_fs, top_bar, with_fs, with_vp,
 };
 use super::kindle_vp::{search_page_size_extra, FS_SPECS};
 use super::{k_scope, vp_of, Response, SearchQ, Vp, SAFE_BOTTOM};

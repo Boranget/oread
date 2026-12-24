@@ -62,14 +62,24 @@ mod tests {
 
     #[test]
     fn sniff_falls_back_to_octet_stream() {
-        assert_eq!(sniff_image_mime(b"not an image"), "application/octet-stream");
+        assert_eq!(
+            sniff_image_mime(b"not an image"),
+            "application/octet-stream"
+        );
     }
 
     #[test]
     fn referer_prefers_chapter_url() {
         let source = BookSource::default();
-        let h = source_referer(&source, Some("https://a.test/c/1"), Some("https://a.test/b"));
-        assert_eq!(h.get("Referer").map(String::as_str), Some("https://a.test/c/1"));
+        let h = source_referer(
+            &source,
+            Some("https://a.test/c/1"),
+            Some("https://a.test/b"),
+        );
+        assert_eq!(
+            h.get("Referer").map(String::as_str),
+            Some("https://a.test/c/1")
+        );
         assert!(h.keys().any(|k| k.eq_ignore_ascii_case("accept")));
     }
 
@@ -77,6 +87,9 @@ mod tests {
     fn referer_skips_non_http_chapter_url() {
         let source = BookSource::default();
         let h = source_referer(&source, Some("file:///tmp/x"), Some("https://a.test/b"));
-        assert_eq!(h.get("Referer").map(String::as_str), Some("https://a.test/b"));
+        assert_eq!(
+            h.get("Referer").map(String::as_str),
+            Some("https://a.test/b")
+        );
     }
 }

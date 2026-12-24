@@ -388,7 +388,10 @@ async fn ensure_cover(
             .ok()
             .flatten()
             .flatten();
-    let Some(cover) = cover.map(|c| c.trim().to_string()).filter(|c| !c.is_empty()) else {
+    let Some(cover) = cover
+        .map(|c| c.trim().to_string())
+        .filter(|c| !c.is_empty())
+    else {
         return true;
     };
     if has_local_cover(state, &job.book_url).await {
@@ -589,7 +592,10 @@ async fn fetch_comic_images(
                 if img.url.trim().is_empty() {
                     return (i, Ok(None));
                 }
-                match images.fetch(source, &img.url, Some(&referer), max_body).await {
+                match images
+                    .fetch(source, &img.url, Some(&referer), max_body)
+                    .await
+                {
                     Ok(f) => (
                         i,
                         Ok(Some(FetchedImage {

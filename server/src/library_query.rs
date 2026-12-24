@@ -62,17 +62,15 @@ pub async fn load_tags_by_urls(
 use std::future::Future;
 use std::pin::Pin;
 
+type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+type BooksByUrlsFuture<'a> = BoxFuture<'a, anyhow::Result<HashMap<String, LibraryBook>>>;
+type TagsByUrlsFuture<'a> = BoxFuture<'a, anyhow::Result<HashMap<String, Vec<String>>>>;
+
 /// 批量查询端口：生产实现 [`DbLibraryRepo`]，测试实现 [`MockLibraryRepo`]。
 pub trait LibraryRepo: Send + Sync {
-    fn books_by_urls<'a>(
-        &'a self,
-        urls: &'a [String],
-    ) -> Pin<Box<dyn Future<Output = anyhow::Result<HashMap<String, LibraryBook>>> + Send + 'a>>;
+    fn books_by_urls<'a>(&'a self, urls: &'a [String]) -> BooksByUrlsFuture<'a>;
 
-    fn tags_by_urls<'a>(
-        &'a self,
-        urls: &'a [String],
-    ) -> Pin<Box<dyn Future<Output = anyhow::Result<HashMap<String, Vec<String>>>> + Send + 'a>>;
+    fn tags_by_urls<'a>(&'a self, urls: &'a [String]) -> TagsByUrlsFuture<'a>;
 }
 
 /// 生产实现：直接查馆藏库连接池。
@@ -88,40 +86,22 @@ impl DbLibraryRepo {
 }
 
 impl LibraryRepo for DbLibraryRepo {
-    fn books_by_urls<'a>(
-        &'a self,
-        urls: &'a [String],
-    ) -> Pin<Box<dyn Future<Output = anyhow::Result<HashMap<String, LibraryBook>>> + Send + 'a>>
-    {
+    fn books_by_urls<'a>(&'a self, urls: &'a [String]) -> BooksByUrlsFuture<'a> {
         Box::pin(async move { load_books_by_urls(&self.pool, urls).await })
     }
 
-    fn tags_by_urls<'a>(
-        &'a self,
-        urls: &'a [String],
-    ) -> Pin<Box<dyn Future<Output = anyhow::Result<HashMap<String, Vec<String>>>> + Send + 'a>>
-    {
+    fn tags_by_urls<'a>(&'a self, urls: &'a [String]) -> TagsByUrlsFuture<'a> {
         Box::pin(async move { load_tags_by_urls(&self.pool, urls).await })
     }
 }
 
 /// 测试替身：只返回预置的行（按入参 URL 过滤）；`error` 非空时两个方法都直接失败。
 #[cfg(test)]
+#[derive(Default)]
 pub struct MockLibraryRepo {
     pub books: HashMap<String, LibraryBook>,
     pub tags: HashMap<String, Vec<String>>,
     pub error: Option<String>,
-}
-
-#[cfg(test)]
-impl Default for MockLibraryRepo {
-    fn default() -> Self {
-        Self {
-            books: HashMap::new(),
-            tags: HashMap::new(),
-            error: None,
-        }
-    }
 }
 
 #[cfg(test)]
@@ -136,7 +116,10 @@ impl MockLibraryRepo {
     }
 
     pub fn with_tag(mut self, book_url: &str, tag: &str) -> Self {
-        self.tags.entry(book_url.to_string()).or_default().push(tag.to_string());
+        self.tags
+            .entry(book_url.to_string())
+            .or_default()
+            .push(tag.to_string());
         self
     }
 
@@ -148,11 +131,7 @@ impl MockLibraryRepo {
 
 #[cfg(test)]
 impl LibraryRepo for MockLibraryRepo {
-    fn books_by_urls<'a>(
-        &'a self,
-        urls: &'a [String],
-    ) -> Pin<Box<dyn Future<Output = anyhow::Result<HashMap<String, LibraryBook>>> + Send + 'a>>
-    {
+    fn books_by_urls<'a>(&'a self, urls: &'a [String]) -> BooksByUrlsFuture<'a> {
         let books = self.books.clone();
         let error = self.error.clone();
         Box::pin(async move {
@@ -166,11 +145,7 @@ impl LibraryRepo for MockLibraryRepo {
         })
     }
 
-    fn tags_by_urls<'a>(
-        &'a self,
-        urls: &'a [String],
-    ) -> Pin<Box<dyn Future<Output = anyhow::Result<HashMap<String, Vec<String>>>> + Send + 'a>>
-    {
+    fn tags_by_urls<'a>(&'a self, urls: &'a [String]) -> TagsByUrlsFuture<'a> {
         let tags = self.tags.clone();
         let error = self.error.clone();
         Box::pin(async move {
@@ -200,7 +175,7 @@ mod repo_tests {
             tags.get("https://a/x").map(|v| v.as_slice()),
             Some(["科幻".to_string(), "连载".to_string()].as_slice())
         );
-        assert!(tags.get("https://a/none").is_none());
+        assert!(!tags.contains_key("https://a/none"));
     }
 
     #[tokio::test]

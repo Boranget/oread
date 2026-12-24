@@ -34,7 +34,8 @@ pub async fn list(
     // 覆盖 `book_meta.cover_url` 里可能过期、403 或相对路径的书源原始地址。
     let store = s.store();
     for row in rows.iter_mut() {
-        if let Some(local) = crate::library_store::meta::local_cover_url(&store, &row.book_id).await {
+        if let Some(local) = crate::library_store::meta::local_cover_url(&store, &row.book_id).await
+        {
             row.cover = Some(local);
         }
     }

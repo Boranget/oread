@@ -22,6 +22,8 @@
 //! - 分页按字符切（`char_indices`），同一章同一档字号的页码恒定，与渲染无关。
 //! - 登录：两个字段的 table 表单 + HttpOnly Cookie（`k_session`，30 天）；字号存 `k_fs` Cookie。
 
+#[cfg(test)]
+use axum::http::header::SET_COOKIE;
 use axum::{
     body::Body,
     extract::Request,
@@ -30,8 +32,6 @@ use axum::{
     routing::get,
     Router,
 };
-#[cfg(test)]
-use axum::http::header::SET_COOKIE;
 
 use serde::Deserialize;
 

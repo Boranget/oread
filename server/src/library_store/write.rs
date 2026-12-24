@@ -170,8 +170,8 @@ pub async fn ingest_cover(
     let parsed = match url::Url::parse(raw) {
         Ok(u) => u,
         Err(_) => {
-            let base = url::Url::parse(&source.book_source_url)
-                .or_else(|_| url::Url::parse(book_url));
+            let base =
+                url::Url::parse(&source.book_source_url).or_else(|_| url::Url::parse(book_url));
             match base.and_then(|b| b.join(raw)) {
                 Ok(u) => u,
                 Err(_) => return Ok(false),

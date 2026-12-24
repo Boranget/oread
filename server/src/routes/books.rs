@@ -1,10 +1,8 @@
+#[cfg(test)]
+use axum::extract::{Query, State};
 use axum::{
     routing::{get, post},
     Router,
-};
-#[cfg(test)]
-use axum::{
-    extract::{Query, State},
 };
 use serde::Deserialize;
 use sqlx::SqlitePool;
@@ -20,15 +18,15 @@ use std::time::{Duration, Instant};
 #[cfg(test)]
 use crate::auth::AuthUser;
 #[cfg(test)]
-use crate::entities::SearchBook;
+use crate::entities::Book;
 #[cfg(test)]
 use crate::entities::BookChapter;
 #[cfg(test)]
-use crate::entities::Book;
+use crate::entities::SearchBook;
 use crate::routes::replace;
-use crate::state::AppState;
 #[cfg(test)]
 use crate::source_health;
+use crate::state::AppState;
 #[cfg(test)]
 use crate::web_book;
 

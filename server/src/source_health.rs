@@ -22,9 +22,9 @@ use crate::source_quality::{self, Evaluation, Network, ScoreInput, TierConfig};
 
 // 引擎侧只依赖中立事件模块；这里重新导出，保持既有 `source_health::*` 调用路径。
 pub use crate::source_event::{
-    classify, classify_search_failure, is_timeout_message, note_rule_error,
-    reset_rule_anomalies, rule_anomaly, rule_anomaly_map, FailureKind, Outcome, RuleAnomaly,
-    STATUS_FAIL, STATUS_NEVER, STATUS_OK, STATUS_PARTIAL,
+    classify, classify_search_failure, is_timeout_message, note_rule_error, reset_rule_anomalies,
+    rule_anomaly, rule_anomaly_map, FailureKind, Outcome, RuleAnomaly, STATUS_FAIL, STATUS_NEVER,
+    STATUS_OK, STATUS_PARTIAL,
 };
 
 /// 连续站点失败达到该值后进入冷却。

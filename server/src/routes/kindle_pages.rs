@@ -9,7 +9,7 @@ use crate::models::BookshelfItem;
 use super::kindle_vp::{
     k_vp_js, para_gap_px, toc_page_size, FsSpec, ShelfGrid, K_GUARD_JS, K_PROBE_JS,
 };
-use super::{ReadQ, Response, K_FS_COOKIE, SAFE_BOTTOM, Vp};
+use super::{ReadQ, Response, Vp, K_FS_COOKIE, SAFE_BOTTOM};
 
 // ---------------- HTML 工具 ----------------
 
@@ -1067,6 +1067,7 @@ pub(super) fn plan_doc_pages_lead(
     }
 
     /// 表格按行转文本：表头在每页重复，按行预算分页，不做横向滚动。
+    #[allow(clippy::too_many_arguments)] // 与表格分页渲染共享调用方上下文，参数较多但均不可省略
     fn push_table(
         table: &boranlib_ebook::html::Table,
         pages: &mut Vec<KPage>,

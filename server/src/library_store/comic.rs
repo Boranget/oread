@@ -255,7 +255,11 @@ pub fn to_comic_info(meta: &ComicMeta) -> String {
         }
     }
     let pages: Vec<&ComicPage> = meta.chapters.iter().flat_map(|c| c.pages.iter()).collect();
-    let cover = meta.cover.as_deref().map(str::trim).filter(|c| !c.is_empty());
+    let cover = meta
+        .cover
+        .as_deref()
+        .map(str::trim)
+        .filter(|c| !c.is_empty());
     // 封面可以是章节里的一页，也可以是根目录下的独立封面页（`0000-001.jpg`）。
     // 后者不在章节页表里，导出时必须补成第 0 页，否则标准阅读器找不到封面。
     let standalone = cover
@@ -348,10 +352,7 @@ async fn synth_meta(dir: &Path, book_url: &str) -> io::Result<ComicMeta> {
     files.sort();
     // 独立封面页 `0000-*` 不属于任何章节：否则会被反推成「第 0 章」，
     // 阅读时多出一章只有封面的内容。
-    let standalone_cover = files
-        .iter()
-        .find(|file| is_standalone_cover(file))
-        .cloned();
+    let standalone_cover = files.iter().find(|file| is_standalone_cover(file)).cloned();
     files.retain(|file| !is_standalone_cover(file));
     if files.is_empty() {
         meta.cover = standalone_cover;

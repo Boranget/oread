@@ -36,10 +36,7 @@ pub fn routes() -> Router<AppState> {
             get(load_chapter).post(save_chapter),
         )
         .route("/api/library/book/edit/cover", post(save_cover))
-        .route(
-            "/api/library/book/edit/comic/cover",
-            post(save_comic_cover),
-        )
+        .route("/api/library/book/edit/comic/cover", post(save_comic_cover))
         .route("/api/library/book/edit/page", post(save_page))
         .route(
             "/api/library/book/edit/chapter/create",

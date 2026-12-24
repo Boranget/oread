@@ -13,8 +13,7 @@ use super::kindle_comic_read::comic_read;
 use super::kindle_pages::{
     chapter_title_lead, cycle_fs, err_page, err_to_page, hot_zones, notice_page, page_css,
     page_refresh, plan_doc_pages_lead, qlink, read_bar, read_link, read_nav, read_only_css,
-    remember_fs, render_page_html, resolve_fs, resolve_page, toc_link, volume_entry,
-    volume_notice,
+    remember_fs, render_page_html, resolve_fs, resolve_page, toc_link, volume_entry, volume_notice,
 };
 use super::kindle_shelf::ensure_chapters;
 use super::kindle_vp::{line_budget, K_MAX_TEXT_CHARS};
@@ -66,7 +65,7 @@ pub(super) async fn read(
     )
     .await
     {
-        Ok(crate::service::chapter::ChapterLoad::Loaded(c)) => c,
+        Ok(crate::service::chapter::ChapterLoad::Loaded(c)) => *c,
         Ok(crate::service::chapter::ChapterLoad::LocalOnly) => {
             let body = notice_page(
                 "尚未完成",

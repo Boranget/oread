@@ -9,8 +9,8 @@ use crate::auth::AuthUser;
 use crate::entities::BookSource;
 use crate::error::{AppError, AppResult};
 use crate::models::BookSourceListItem;
-use crate::state::AppState;
 use crate::source_ledger;
+use crate::state::AppState;
 
 // 读取实现已下沉到 source_store，路由只做 HTTP 呈现；本模块内保留 re-export
 // 供 `sources_*` 子模块与测试使用，路由外一律直接引 `crate::source_store`。

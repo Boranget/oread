@@ -705,11 +705,17 @@ async fn comic_estimate(
     // 与 worker 一致：借书证里的书源登录态，保证 VIP/登录图也能探到真实大小。
     let user_pool = crate::auth::get_user_pool(&s, u.id).await?;
     let store_key = crate::web_book::book_key(&source, &book_url);
-    let store =
-        crate::library_store::scope::BookScope::load(&user_pool, &store_key).await;
+    let store = crate::library_store::scope::BookScope::load(&user_pool, &store_key).await;
 
-    let chapters =
-        estimate_chapters(&s, &source, &user_pool, store.store(), &book_url, book.as_ref()).await?;
+    let chapters = estimate_chapters(
+        &s,
+        &source,
+        &user_pool,
+        store.store(),
+        &book_url,
+        book.as_ref(),
+    )
+    .await?;
     if chapters.is_empty() {
         return Err(AppError::BadRequest("目录为空，无法预估体积".into()));
     }
@@ -843,7 +849,9 @@ async fn estimate_chapters(
             return Ok(chapters.into_iter().filter(|c| !c.is_volume).collect());
         }
         Ok(_) => {}
-        Err(err) => tracing::warn!(book = %book_url, error = %err, "read dir toc for estimate failed"),
+        Err(err) => {
+            tracing::warn!(book = %book_url, error = %err, "read dir toc for estimate failed")
+        }
     }
     let file = meta::read(&s.store(), book_url).await.ok().flatten();
     let book = Book {
@@ -867,14 +875,8 @@ async fn estimate_chapters(
     }
     let non_volume: Vec<crate::entities::BookChapter> =
         chapters.iter().filter(|c| !c.is_volume).cloned().collect();
-    let _ = crate::service::toc::save_toc(
-        &s.library,
-        &s.store(),
-        user_pool,
-        book_url,
-        &chapters,
-    )
-    .await;
+    let _ =
+        crate::service::toc::save_toc(&s.library, &s.store(), user_pool, book_url, &chapters).await;
     Ok(non_volume)
 }
 
@@ -1440,17 +1442,22 @@ mod tests {
 
     #[tokio::test]
     async fn load_books_by_urls_reads_through_injected_repo() {
-        let repo = crate::library_query::MockLibraryRepo::new().with_book(
-            crate::library::LibraryBook {
+        let repo =
+            crate::library_query::MockLibraryRepo::new().with_book(crate::library::LibraryBook {
                 book_url: "https://a/x".into(),
                 tier: "collection".into(),
                 ..Default::default()
-            },
-        );
+            });
         let urls = vec!["https://a/x".to_string(), "https://a/y".to_string()];
         let got = load_books_by_urls(&repo, &urls).await.expect("books");
-        assert_eq!(got.get("https://a/x").map(|b| b.tier.as_str()), Some("collection"));
-        assert!(got.get("https://a/y").is_none(), "mock 未预置的 URL 不应出现");
+        assert_eq!(
+            got.get("https://a/x").map(|b| b.tier.as_str()),
+            Some("collection")
+        );
+        assert!(
+            !got.contains_key("https://a/y"),
+            "mock 未预置的 URL 不应出现"
+        );
     }
 
     #[tokio::test]

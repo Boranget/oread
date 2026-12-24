@@ -858,13 +858,10 @@ pub async fn set_comic_cover(
     if !exists {
         return Err(EditError::NotFound("书目录里没有这一页".into()));
     }
-    if !in_pages
-        && !(comic::is_standalone_cover(href)
-            && comic::page_mime(href) != "application/octet-stream")
-    {
-        return Err(EditError::BadRequest(
-            "只能选择章节页或独立封面页".into(),
-        ));
+    let valid_standalone_cover =
+        comic::is_standalone_cover(href) && comic::page_mime(href) != "application/octet-stream";
+    if !in_pages && !valid_standalone_cover {
+        return Err(EditError::BadRequest("只能选择章节页或独立封面页".into()));
     }
     // 选章节页做封面时删掉旧的独立封面页：CBZ 阅读器会把根目录图片按文件名
     // 全部展示，留着 `0000-*` 会盖掉新选中的封面。
@@ -1271,7 +1268,11 @@ mod tests {
             .unwrap_err();
         assert!(matches!(err, EditError::NotFound(_)));
         assert_eq!(
-            comic::read_meta(&dir, book_url).await.unwrap().cover.as_deref(),
+            comic::read_meta(&dir, book_url)
+                .await
+                .unwrap()
+                .cover
+                .as_deref(),
             Some("0001-002.jpg")
         );
 

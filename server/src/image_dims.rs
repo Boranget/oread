@@ -144,7 +144,13 @@ mod tests {
         let mut png = Vec::from(&b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"[..]);
         png.extend_from_slice(&640u32.to_be_bytes());
         png.extend_from_slice(&480u32.to_be_bytes());
-        assert_eq!(parse_dims(&png), Some(Dims { width: 640, height: 480 }));
+        assert_eq!(
+            parse_dims(&png),
+            Some(Dims {
+                width: 640,
+                height: 480
+            })
+        );
     }
 
     #[test]

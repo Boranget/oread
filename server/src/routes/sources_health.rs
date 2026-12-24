@@ -13,9 +13,7 @@ use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 use crate::{source_health, source_ledger};
 
-use super::{
-    is_probeable, load_source, load_sources, split_ids, store_source, truthy,
-};
+use super::{is_probeable, load_source, load_sources, split_ids, store_source, truthy};
 
 #[derive(Deserialize, Default)]
 pub struct HealthCheckQ {

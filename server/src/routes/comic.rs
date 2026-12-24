@@ -215,13 +215,7 @@ async fn chapter_images(
             source.book_source_type
         )));
     }
-    let chapter = resolve_chapter(
-        &s.store(),
-        &book_url,
-        q.chapter_url.as_deref(),
-        q.index,
-    )
-    .await?;
+    let chapter = resolve_chapter(&s.store(), &book_url, q.chapter_url.as_deref(), q.index).await?;
 
     // 目录没有这一章的页表：按书源规则回源，不写任何缓存表。
     let parsed = web_book::chapter_images(&source, &chapter)

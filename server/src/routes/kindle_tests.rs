@@ -1306,7 +1306,11 @@ fn resolve_cover_makes_relative_urls_absolute() {
     );
     // 根相对：以书源地址为基准
     assert_eq!(
-        resolve_cover("/uploads/270/270399.jpg", "http://www.wensang.net/book/1/", "http://www.wensang.net"),
+        resolve_cover(
+            "/uploads/270/270399.jpg",
+            "http://www.wensang.net/book/1/",
+            "http://www.wensang.net"
+        ),
         "http://www.wensang.net/uploads/270/270399.jpg"
     );
     // 协议相对：补成 https

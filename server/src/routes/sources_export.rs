@@ -10,12 +10,10 @@ use serde_json::{json, Value};
 use crate::auth::AuthUser;
 use crate::entities::BookSource;
 use crate::error::{AppError, AppResult};
-use crate::state::AppState;
 use crate::source_ledger;
+use crate::state::AppState;
 
-use super::{
-    load_source, load_sources, normalize_source, store_source, UrlQ,
-};
+use super::{load_source, load_sources, normalize_source, store_source, UrlQ};
 
 /// 导出过滤：`tier=preferred|observing|all`（默认 all，保持旧行为）。
 #[derive(Deserialize, Default)]

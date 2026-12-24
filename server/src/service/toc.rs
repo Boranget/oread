@@ -96,8 +96,8 @@ pub async fn load_toc(
     match crate::ebook_source::load_dir_toc(&state.store(), book_url).await {
         Ok(Some(chapters)) if !chapters.is_empty() => {
             let source = dir_source(state, source_url, book_url, &policy).await;
-            let _ = sync_total_chapter_num(&state.library, pool, book_url, chapters.len() as i64)
-                .await;
+            let _ =
+                sync_total_chapter_num(&state.library, pool, book_url, chapters.len() as i64).await;
             let chapters =
                 apply_output_policy(state, pool, source_url, book_url, chapters, &policy).await;
             return Ok((source, chapters));
@@ -117,8 +117,7 @@ pub async fn load_toc(
 
     let source = state.sources.load(source_url).await?;
     let chapters = fetch_and_store(state, pool, &source, book_url, &policy).await?;
-    let chapters =
-        apply_output_policy(state, pool, source_url, book_url, chapters, &policy).await;
+    let chapters = apply_output_policy(state, pool, source_url, book_url, chapters, &policy).await;
     Ok((source, chapters))
 }
 
@@ -218,13 +217,9 @@ async fn fetch_and_store(
         }
     }
 
-    let result = web_book::chapter_list_book(
-        state.fetcher.as_ref(),
-        source,
-        &book,
-        Some(store.store()),
-    )
-    .await;
+    let result =
+        web_book::chapter_list_book(state.fetcher.as_ref(), source, &book, Some(store.store()))
+            .await;
     store.flush().await;
     let chapters = result.map_err(AppError::from)?;
 

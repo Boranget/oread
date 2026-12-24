@@ -199,7 +199,8 @@ pub(super) async fn shelf(
     // 书目录里有封面就优先用本地 `oread-img://`，不依赖 DB 里可能过期的远端地址。
     let store = s.store();
     for row in rows.iter_mut() {
-        if let Some(local) = crate::library_store::meta::local_cover_url(&store, &row.book_id).await {
+        if let Some(local) = crate::library_store::meta::local_cover_url(&store, &row.book_id).await
+        {
             row.cover = Some(local);
         }
     }

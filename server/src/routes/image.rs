@@ -24,9 +24,9 @@ use serde::Deserialize;
 
 #[cfg(test)]
 use crate::entities::BookSource;
-use crate::state::AppState;
 #[cfg(test)]
 use crate::req;
+use crate::state::AppState;
 
 /// 单张图片回源上限（字节）；流式读取按块累计，实际判定用 `CACHE_ITEM_MAX`，本常量仅单测引用。
 #[allow(dead_code)]
@@ -87,14 +87,14 @@ use image_transcode::*;
 #[path = "image_body.rs"]
 mod image_body;
 pub use image_body::{parse_dims, Dims};
+#[path = "image_meta.rs"]
+mod image_meta;
 #[path = "image_response.rs"]
 mod image_response;
 #[path = "image_slice_http.rs"]
 mod image_slice_http;
-#[path = "image_meta.rs"]
-mod image_meta;
-use image_meta::*;
 pub(crate) use image_meta::probe_dims;
+use image_meta::*;
 #[path = "image_proxy.rs"]
 mod image_proxy;
 pub use image_proxy::allowed_content_type;

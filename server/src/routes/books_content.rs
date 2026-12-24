@@ -15,8 +15,8 @@ use crate::error::{AppError, AppResult};
 use crate::library;
 use crate::library_store::read as store_read;
 use crate::routes::replace;
-use crate::source_store::load_source;
 use crate::service::ingest::{content_is_empty, decode_cached_images, save_text_prefer_dir};
+use crate::source_store::load_source;
 use crate::state::AppState;
 use crate::web_book;
 
@@ -83,11 +83,9 @@ pub(super) async fn content(
     .await?
     {
         crate::service::chapter::ChapterLoad::LocalOnly => {
-            return Err(AppError::Conflict(
-                "本章尚未下载完成，请稍后重试".into(),
-            ));
+            return Err(AppError::Conflict("本章尚未下载完成，请稍后重试".into()));
         }
-        crate::service::chapter::ChapterLoad::Loaded(c) => c,
+        crate::service::chapter::ChapterLoad::Loaded(c) => *c,
     };
     if c.content_type.trim().is_empty() {
         c.content_type = "text".into();
