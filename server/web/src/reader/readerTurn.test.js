@@ -2,20 +2,20 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { turnDuration, turnStep } from './readerTurn.js';
 
-test('单次翻页保持原时长、只跨一页', () => {
-  assert.equal(turnDuration(1, 1), 620);
+test('单次翻页 480ms、只跨一页', () => {
+  assert.equal(turnDuration(1, 1), 480);
   assert.equal(turnStep(1), 1);
-  assert.equal(turnDuration(0, 0), 620);
+  assert.equal(turnDuration(0, 0), 480);
 });
 
 test('连续按键逐步缩短动画', () => {
-  assert.equal(turnDuration(2, 2), 440);
-  assert.equal(turnDuration(3, 3), 320);
+  assert.equal(turnDuration(2, 2), 380);
+  assert.equal(turnDuration(3, 3), 300);
   assert.equal(turnDuration(4, 4), 240);
-  assert.equal(turnDuration(5, 5), 180);
-  assert.equal(turnDuration(6, 6), 140);
+  assert.equal(turnDuration(5, 5), 190);
+  assert.equal(turnDuration(6, 6), 150);
   // 再快也停在最短档，避免动画短到看不见
-  assert.equal(turnDuration(20, 20), 140);
+  assert.equal(turnDuration(20, 20), 150);
 });
 
 test('待翻页数优先于输入次数，取两者较大值', () => {
@@ -48,7 +48,7 @@ test('reduced motion 直接使用 1ms', () => {
 });
 
 test('非法输入不会产生 NaN', () => {
-  assert.equal(turnDuration(undefined, undefined), 620);
+  assert.equal(turnDuration(undefined, undefined), 480);
   assert.equal(turnStep(undefined), 1);
   assert.equal(turnStep('abc'), 1);
 });

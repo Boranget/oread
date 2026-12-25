@@ -195,7 +195,7 @@ export function createTurnController({
   }
 
   // 一轮翻页动画。非仿真模式直接提交，不创建翻页层。
-  async function animateTurn(target, dir, duration = 620) {
+  async function animateTurn(target, dir, duration = 480) {
     if (!getIsFade()) {
       await commitTurn(target, 0);
       return true;

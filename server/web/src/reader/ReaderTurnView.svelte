@@ -20,7 +20,7 @@
   // 这样动画开始/结束时的面与底层静态页带是同一套数据。
   $: scene = buildTurnScene(turn, { pageW, viewW });
   // 连翻时 Reader.svelte 会逐次缩短 duration；当前动画也能在中途被加速。
-  $: duration = turn && turn.duration ? turn.duration : 620;
+  $: duration = turn && turn.duration ? turn.duration : 480;
 
   function onEnd(e) {
     if (e.target !== e.currentTarget) return;
@@ -114,7 +114,7 @@
     transform-style: preserve-3d;
     will-change: transform;
     /* 动画时长由 Reader.svelte 按连翻节奏注入；reduced-motion 在下方兜底。 */
-    --turn-ms: 620ms;
+    --turn-ms: 480ms;
   }
   .rd-turn-face {
     position: absolute;
@@ -141,31 +141,48 @@
   .rd-turn-leaf.in-single.run .rd-turn-face.front :global(.rd-page-ghost) {
     animation: rdTurnGhostIn var(--turn-ms) linear forwards;
   }
+  /* 纸页的立体感靠暖色暗部和极弱的高光表达；纯黑边和亮白色反光会让
+     纸面像覆了一层塑料膜，因此这里只用低对比的暖灰。 */
   .rd-turn-face::after {
     content: '';
     position: absolute;
     inset: 0;
     background:
-      linear-gradient(to right, rgba(0, 0, 0, 0.2), rgba(0, 0, 0, 0) 12%, rgba(0, 0, 0, 0) 86%, rgba(0, 0, 0, 0.11)),
-      linear-gradient(112deg, rgba(255, 255, 255, 0.08), transparent 38%, transparent 62%, rgba(0, 0, 0, 0.045)),
-      linear-gradient(to bottom, rgba(255, 255, 255, 0.06), rgba(0, 0, 0, 0.025));
+      linear-gradient(
+        to right,
+        rgba(70, 45, 20, 0.16),
+        rgba(70, 45, 20, 0.03) 10%,
+        rgba(255, 250, 238, 0.025) 45%,
+        rgba(70, 45, 20, 0.02) 82%,
+        rgba(70, 45, 20, 0.1)
+      ),
+      linear-gradient(to bottom, rgba(255, 250, 238, 0.025), transparent 42%, rgba(70, 45, 20, 0.02));
     pointer-events: none;
   }
   .rd-turn-leaf.out {
     transform-origin: left center;
-    box-shadow: 6px 0 22px rgba(0, 0, 0, 0.18);
+    box-shadow:
+      1px 0 2px rgba(64, 42, 18, 0.1),
+      7px 0 16px rgba(64, 42, 18, 0.1),
+      18px 0 36px rgba(64, 42, 18, 0.07);
     transform: rotateY(0deg);
   }
   .rd-turn-leaf.out.run { animation: rdTurnOut var(--turn-ms) cubic-bezier(0.25, 0.55, 0.3, 1) forwards; }
   .rd-turn-leaf.in {
     transform-origin: right center;
-    box-shadow: -6px 0 22px rgba(0, 0, 0, 0.18);
+    box-shadow:
+      -1px 0 2px rgba(64, 42, 18, 0.1),
+      -7px 0 16px rgba(64, 42, 18, 0.1),
+      -18px 0 36px rgba(64, 42, 18, 0.07);
     transform: rotateY(0deg);
   }
   .rd-turn-leaf.in.run { animation: rdTurnIn var(--turn-ms) cubic-bezier(0.25, 0.55, 0.3, 1) forwards; }
   .rd-turn-leaf.in-single {
     transform-origin: left center;
-    box-shadow: 6px 0 22px rgba(0, 0, 0, 0.18);
+    box-shadow:
+      1px 0 2px rgba(64, 42, 18, 0.1),
+      7px 0 16px rgba(64, 42, 18, 0.1),
+      18px 0 36px rgba(64, 42, 18, 0.07);
     transform: rotateY(-180deg);
   }
   .rd-turn-leaf.in-single.run {

@@ -115,6 +115,15 @@
     nextPage = () => {},
   } = view);
 
+  // 翻页动画一开始就把页码指向目标页：新页在动画中段已经可读，
+  // 若等动画结束才跳页码，用户会觉得“明明翻过去了还显示旧页码”。
+  $: pagerIndex =
+    turn && turn.run && Number.isFinite(turn.newIndex) ? turn.newIndex : pageIndex;
+  $: pagerCount =
+    turn && turn.run && Array.isArray(turn.newPages)
+      ? Math.max(1, Math.ceil(turn.newPages.length / Math.max(1, pagesPerView)))
+      : pageCount;
+
   // 慢链路提示：加载超过 8s 仍未完成时明确告诉用户“还在等”。
   let slow = false;
   let slowTimer = null;
@@ -271,7 +280,7 @@
 {#if isPaged && hasPages && !contentLoading && !chapterEmpty}
   <div class="rd-pager" class:hidden={!controlsVisible}>
     <button class="rd-btn" on:click={prevPage}>‹ 上一页</button>
-    <span class="pager-num">{pageIndex + 1} / {pageCount}</span>
+    <span class="pager-num">{pagerIndex + 1} / {pagerCount}</span>
     <button class="rd-btn" on:click={nextPage}>下一页 ›</button>
   </div>
 {/if}
