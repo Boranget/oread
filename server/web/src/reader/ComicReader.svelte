@@ -1,7 +1,6 @@
 <script>
   import { createEventDispatcher, onMount, onDestroy, tick } from 'svelte';
   import { api, describeFailure, getRole } from '../lib/api.js';
-  import BookEditor from '../lib/BookEditor.svelte';
   import { clamp, sibling } from './readerMath.js';
   import { createToastTimer, createProgressSaver, keyAction } from './readerSession.js';
   import { createComicImageCache } from './readerComicImages.js';
@@ -29,9 +28,7 @@
   let imageLoading = false,
     imageError = '',
     currentImg = null;
-  let showToc = false,
-    showEditor = false,
-    editorSaved = false;
+  let showToc = false;
   const toastCtl = createToastTimer({ set: (m) => (toast = m), duration: 1800 });
   const progressSaver = createProgressSaver({ save: (p, k) => api.setProgress(p, k) });
   // 阅读模式：单页 / 连续滚动；缩放用 CSS 宽度（不用 transform，兼容老内核）
@@ -103,13 +100,6 @@
   $: zoomMinusDisabled =
     viewMode === 'page' && fitMode === 'free' ? freeZoom <= 0.05 : zoom <= 1;
   $: zoomPlusDisabled = viewMode === 'page' && fitMode === 'free' ? freeZoom >= 8 : zoom >= 3;
-
-  // 当前页在书目录里的相对路径（`oread-img://<book_id>/<href>` 去掉前缀）。
-  function currentPageHref() {
-    const url = (images[imgIndex] && images[imgIndex].url) || '';
-    const m = /^oread-img:\/\/[^/]+\/(.+)$/.exec(url);
-    return m ? m[1] : '';
-  }
 
   // ---------- 连续滚动 / 缩放 ----------
 
@@ -636,15 +626,6 @@
     <button class="cm-btn" disabled={noPrevChapter} on:click={() => goChapter(-1, 'last')}>上一章</button>
     <button class="cm-btn" disabled={noNextChapter} on:click={() => goChapter(1, 'first')}>下一章</button>
     <button class="cm-btn" on:click={() => (showToc = !showToc)}>目录</button>
-    {#if isAdmin && currentChapter}
-      <button
-        class="cm-btn"
-        on:click={() => {
-          editorSaved = false;
-          showEditor = true;
-        }}>编辑</button
-      >
-    {/if}
     <button class="cm-btn" on:click={close}>退出</button>
   </div>
 
@@ -676,23 +657,6 @@
     <div class="cm-toast">{toast}</div>
   {/if}
 
-  {#if showEditor && currentChapter}
-    <BookEditor
-      bookUrl={book.bookUrl}
-      initialTab="content"
-      initialChapter={currentChapter.url}
-      initialPage={currentPageHref()}
-      on:close={() => {
-        showEditor = false;
-        if (editorSaved && currentPos >= 0) {
-          // 保持当前阅读位置：按比例回到原页（换页后页数不变）。
-          const ratio = images.length > 1 ? imgIndex / (images.length - 1) : 0;
-          loadChapter(currentPos, { ratio });
-        }
-      }}
-      on:saved={() => (editorSaved = true)}
-    />
-  {/if}
 </div>
 
 <style>

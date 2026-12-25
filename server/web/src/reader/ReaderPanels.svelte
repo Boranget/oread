@@ -1,7 +1,6 @@
 <script>
   import { createEventDispatcher } from 'svelte';
   import ExportDialog from '../lib/ExportDialog.svelte';
-  import BookEditor from '../lib/BookEditor.svelte';
   import ReaderToc from './ReaderToc.svelte';
   import ReaderSettings from './ReaderSettings.svelte';
   import ReaderBookmarks from './ReaderBookmarks.svelte';
@@ -37,7 +36,6 @@
   brightness={state.brightness}
   autoOn={state.autoOn}
   autoSpeed={state.autoSpeed}
-  canEdit={state.canEdit}
   on:close={() => dispatch('close', 'panel')}
   on:mode={(e) => handlers.mode(e.detail)}
   on:spread={(e) => handlers.spread(e.detail)}
@@ -53,7 +51,6 @@
   on:speed={(e) => handlers.speed(e.detail)}
   on:bookmarks={handlers.bookmarks}
   on:search={handlers.search}
-  on:edit={handlers.edit}
 />
 
 <ReaderBookmarks
@@ -93,15 +90,5 @@
     bookUrl={state.bookUrl}
     name={state.exportName}
     on:close={() => dispatch('close-export')}
-  />
-{/if}
-
-{#if state.showEditor}
-  <BookEditor
-    bookUrl={state.bookUrl}
-    initialTab="content"
-    initialChapter={state.editorChapter}
-    on:close={() => dispatch('close-editor')}
-    on:saved={() => dispatch('saved')}
   />
 {/if}

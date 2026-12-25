@@ -2631,103 +2631,125 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
 - 读取：图片代理直接读书目录（`oread-img://<sha256(book_url)>/<文件名>`），命中回填进程内 LRU；命中时不需要回源，源站 DNS 故障也能离线读已入馆漫画。墨水屏灰度 / WebP 转码变体仍运行时生成，不落盘。
 - 目录即书的漫画读路径：`GET /api/comic/source`、`GET /api/book/toc`、`GET /api/comic/chapter` 命中书目录后不再要求书源；章节图片返回 `oread-img://` 本地地址，响应带 `local=true`。`/api/book/image` 与 `POST /api/book/images/meta` 识别该 scheme 后直读文件，`source` 参数可省略。
 
-### 6.12.12 管理员编辑书目录（`/api/library/book/edit*`）
+### 6.12.12 管理员书籍信息编辑（`/api/library/book/edit*`）
 
-> 现状：正文编辑器由 TipTap 驱动，提交 HTML，服务端重新解析成语义块后落盘；旧的
-> `paragraphs[]` 契约仍保持兼容。章节可新建、删除、重排（仅文字书）。calibre 式的文件树 /
-> 源码编辑见 6.12.13，保留给需要直接改 XHTML/CSS/OPF 的高级场景。
+> 编辑入口只保留元数据与封面。正文、章节结构、逐文件编辑与 Check book 已下线；
+> 改错别字、排版或 OPF 结构统一走 6.12.13 的修复包工作台，由人审核后再应用。
+> 元数据编辑复用 6.12.3（同时写目录）。
 
 - 鉴权：全部 **admin**。
-- 对象：入馆/同步目录时已归一化的书目录，管理员不接触原始网页 CSS/JS。元数据编辑复用 6.12.3
-  （同时写目录）；本节只放正文、章节结构、封面与漫画单页。
-- 乐观锁：`GET /api/library/book/edit` 返回 `revision`；正文、章节结构、封面、漫画页保存必须带同一
-  修订号，不匹配返回 `409`（`conflict`），调用方应刷新后重试。
-- 未缓存章节：`GET /api/library/book/edit/chapter` 对未下载章节返回 `404`，提示先打开一次或等整本下载完成。
-- 章节结构：新建/重排只改 `content.opf` spine 与 `nav.xhtml`，**不重命名任何旧章节文件**；删除会
-  同时移除正文文件。新建章 ID 只增不减（`ch-0002`…），文件为 `OEBPS/chapters/<id>.xhtml`。
-- 图片请求体：JSON + base64（可带 `data:image/...;base64,` 前缀）。单请求上限 16 MB、图片本体
-  上限 10 MB；服务端按文件内容识别格式，**只接受 JPEG / WebP**（本服务只编译这两种解码器，
-  墨水屏灰度与长条切片也依赖它们），不信任客户端声明的 MIME。
+- 乐观锁：`GET` 返回 `revision`；换封面必须带同一修订号，不匹配返回 `409`。
+- 图片请求体：JSON + base64（可带 `data:image/...;base64,` 前缀）。单请求上限 16 MB、
+  图片本体上限 10 MB；服务端按文件内容识别格式，**只接受 JPEG / WebP**，不信任客户端
+  声明的 MIME。
 
 | 端点 | 说明 |
 |---|---|
-| `GET /api/library/book/edit?book_url=` | 编辑视图：`{ok, kind:"text"\|"comic", book_url, book_id, tier, revision, meta, cover, chapters}` |
-| `GET /api/library/book/edit/chapter?book_url=&chapter_url=` | `{ok, revision, title, html, paragraphs[], editable, unsupported[]}`；卷标题/占位章返回 `400`/`404` |
-| `POST /api/library/book/edit/chapter` | body `{book_url, chapter_url, revision, html}`（新）或 `{..., paragraphs[]}`（兼容）→ `{ok, revision}` |
-| `POST /api/library/book/edit/chapter/create` | body `{book_url, revision, title, after?}` → `{ok, revision, chapters[], chapter, ref}`；`after` 为空追加到末尾 |
-| `POST /api/library/book/edit/chapter/delete` | body `{book_url, chapter_url, revision}` → `{ok, revision, chapters[], deleted}`；至少保留一章 |
-| `POST /api/library/book/edit/chapter/order` | body `{book_url, revision, chapter_refs[]}` → `{ok, revision, chapters[]}`；必须是完整章节列表 |
-| `POST /api/library/book/edit/chapter/image` | body `{book_url, chapter_url, revision, data}` → `{ok, revision, href, src, mime, url}`；写 `OEBPS/images/` 并登记 OPF，返回相对章节的 `src` |
+| `GET /api/library/book/edit?book_url=` | 书籍信息视图：`{ok, kind:"text"\|"comic", book_url, book_id, tier, revision, meta, cover, chapters}` |
 | `POST /api/library/book/edit/cover` | body `{book_url, revision, mime, data}` 或 `{book_url, revision, url}` → `{ok, revision, cover:{href, media_type, url}}` |
-| `POST /api/library/book/edit/page` | body `{book_url, chapter_url, href, revision, mime, data}` → `{ok, revision, page:{href, mime, width, height, bytes}}` |
+| `POST /api/library/book/edit/comic/cover` | body `{book_url, revision, href}` → `{ok, revision, cover:{href, media_type, url}}`；`href` 必须是书目录里真实存在的页 |
 
-- 编辑视图字段：
+- 视图字段：
   - `meta`：与 `content.opf` / `oread.json` 一致（`title/author/language/publisher/pubdate/description/subjects/series/series_index/isbn`）。
-  - `cover`：文字书为 `{href, media_type, data_url}`（≤4 MB 才带 `data_url`），无封面为 `null`；漫画恒为 `null`。
+  - `cover`：文字书为 `{href, media_type, data_url}`（≤4 MB 才带 `data_url`），无封面为 `null`；
+    漫画为 `{href, media_type, data_url}` 或 `null`。
   - `chapters[]`：文字书 `{id, title, url, href, is_volume, cached}`；漫画 `{id, title, url, is_volume, pages, cached}`。
-- 正文提交：
-  - `html` 会先经 `boranlib_ebook::html::to_blocks` 解析成标题/段落/列表/代码/图片/表格/公式等语义块，
-    再由服务端重新序列化为 XHTML；客户端 HTML 不会原样落盘，脚本与未知标签被丢弃。
-  - 保存前先跑白名单检查：原始 HTML 里出现 `table` / `math` / `ruby` / `svg` / 音视频嵌入等
-    TipTap 无法表达的标签（或解析后仍落到 `Block::Table` / `Block::Math`）直接返回 `400`，
-    并列明具体结构名，避免一次保存把复杂排版悄悄拍平；这类章节应走 6.12.13 的源码编辑。
-  - 纯文本段落接口仍可用：含插图/列表/代码块的章节会拒绝纯文本保存，避免结构被抹掉。
-  - `editable=false` 表示本章含 TipTap 没有的节点（表格/公式/注音/内嵌 SVG 等），前端应只读展示并引导到文件编辑器；
-    `unsupported[]` 给出结构名，便于提示具体原因。
-- 正文插图：`chapter/image` 按文件内容写成 `OEBPS/images/<sha256>.<jpg|webp>` 并登记 OPF manifest，
-  返回章节相对地址（`chapters/` 下通常是 `../images/<hash>.jpg`）。内容相同的重复上传复用原文件、
-  不推进 revision；前端模型只保存这个相对 `src`，预览时再解析成 `oread-img://`。
-- 章节结构变化（新建/删除/重排）会返回旧章号到新章号的映射，服务端据此同步每个用户库：
-  `reading_progress.chapter_index` 跟随章节移动（指向被删章节时夹到最后一个合法章并重置章内位置），
-  指向被删章节的书签删除、其余书签改号，`book_meta.dur_chapter_index` 一并处理。
-  单个用户库更新失败只记日志，不影响已经完成的书目录修改。
-- 正文限制：最多 5000 段、单段 20000 字、总计 200 万字；空正文返回 `400`。
-- 换封面：接受 base64（`mime` + `data`）或图片网络地址（`url`）。网络地址由服务端经 `image_fetch` 下载（SSRF / MIME 校验，上限 10 MB），再写 `OEBPS/images/cover.<ext>` 并更新 OPF；旧扩展名不同会删除旧文件，同时把
-  OPF 的 `cover-image` 指向 `OEBPS/images/cover.<ext>`，列表通过 `oread-img://<book_id>/OEBPS/images/cover.<ext>?v=<revision>` 读取。
-- 换漫画页：保持页序号与文件名前缀，扩展名随实际格式变化；页表更新 `mime/width/height/bytes`，
-  旧扩展名文件删除。
-- 落盘顺序：正文/图片 → `nav.xhtml` → `content.opf`；漫画为图片 → `oread.json` → `ComicInfo.xml`。
-  每一步都是同目录临时文件 + fsync + rename。
-- 范围：文字书支持章节增删/排序；漫画页数量仍不可增删，只替换单页。
+    目前只用于漫画选封面，不再提供正文编辑。
+- 换文字书封面：接受 base64（`mime` + `data`）或图片网络地址（`url`）。网络地址由服务端经
+  `image_fetch` 下载（SSRF / MIME 校验，上限 10 MB），再写 `OEBPS/images/cover.<ext>` 并更新 OPF；
+  旧扩展名不同会删除旧文件，列表通过
+  `oread-img://<book_id>/OEBPS/images/cover.<ext>?v=<revision>` 读取。
+- 换漫画封面：只记录在 `oread.json`，并同步写入 `ComicInfo.xml` 的 FrontCover；不改页表。
 
-### 6.12.13 calibre 式文件编辑（`/api/library/book/edit/file*`）
+### 6.12.13 修复包工作流（`/api/library/book/repair*`，管理员）
 
-> 只对文字书（合法 EPUB 3 目录）开放；漫画继续用 6.12.12 的单页替换。
+> 给外部工具 / AI 修书用的窄接口：它只能导出、提交暂存包、查看校验结果；
+> **应用和回滚必须由管理员在网页端显式点击**，AI 无法直接改图书馆。
 
-- 鉴权：全部 **admin**；所有写操作带 `revision`，不匹配返回 `409`。
-- 文件树：只列书目录内文件，跳过隐藏文件与临时文件；`kind` 为 `text|image|binary`，
-  `editable` 表示能否源码保存或换图。
-- 路径：一律书目录内相对路径（`OEBPS/chapters/...`），拒绝绝对路径、`..`、盘符；
-  越界按 `400` 返回。
-- 文本保存：上限 8 MB；`xhtml/html/xml/opf/ncx` 必须良构 XML；`content.opf` 还要通过
-  `parse_opf` 且 book-url 不变；`mimetype` 只读。
-- 修订号：保存任意文件后把 `content.opf` 的 `oread:revision` 加一、刷新
-  `dcterms:modified`；OPF 本身只改这两处，不重建 manifest，手工加的条目不会丢。
-- 图片替换：按内容识别格式，只接受 JPEG / WebP，扩展名必须一致，上限 10 MB；
-  返回新的 `oread-img://...?v=<revision>`。
-- 替换：默认按字面量、区分大小写，可选正则；默认搜索全部文本文件，可用 `paths` 限定；
-  先 `dry_run` 看命中，再应用。应用前逐文件校验 XML；命中超过 10000 或文件超过
-  5000 个直接拒绝。
-- Check book：校验 mimetype、`container.xml`、OPF manifest/spine、nav 链接、XHTML
-  良构与图片存在性；并检查阅读顺序 / 目录一致性（spine 章节缺 nav 项、nav 项不在 spine、
-  spine 重复引用、manifest 里孤立 XHTML、章节来源 URL 重复）。返回 `errors` / `warnings`
-  / `issues[]`，每条问题带文件路径，前端可点击跳转。
-- 预览：把 XHTML 解析成与阅读器相同的语义块（标题 / 段落 / 列表 / 代码块 / 分隔线 / 图片 /
-  表格 / 公式），图片地址改写为本地代理 URL；表格与公式在预览里只读，要改请直接编辑源码。
-  只预览，不写盘。
+- 修复包是 ZIP：根目录只有 `repair.json` 和 `book/`。`book/` 是当前书目录原样的
+  子树（不是 EPUB 往返），因此章节 id、顺序和 `oread:chapter-url` 都能逐项核对，
+  阅读进度不会因为重新导入而错位。
+- `repair.json`：`{schema:"oread.repair/v1", book_url, book_id, revision, title,
+  kind:"text", created_at, agent?, summary?, instructions}`。`revision` 是导出时的
+  基线修订号；包里不需要（也不应该）自己推进修订号。
+- 上传校验：流式落盘到 `library/.repair/jobs/<job>/package.zip`；ZIP 拒绝路径穿越、
+  盘符、Windows 保留名、隐藏/临时文件、符号链接、加密条目、重复条目与压缩炸弹。
+  解压后再跑与 Check book 相同的结构检查，并额外检查：
+  - 章节数、章节 id、来源 URL、卷标记必须与当前书完全一致；
+  - `content.opf` 必须有 `oread:revision`，book-url 不变；
+  - 文本必须是 UTF-8；拒绝 `<script>`、iframe/object/embed、`on…=` 事件属性、
+    `javascript:` 链接与外网资源；
+  - 输出文件级 `changes[]`（added / removed / modified，含大小与字符数变化）。
+- 包内只要有 `error` 级问题就不能应用；`stale_revision` 表示上传后书又被修改过，
+  需要重新导出。暂存任务 24 小时后清理。
+- 应用：再次核对当前 `revision`，把当前书目录 rename 到
+  `.repair/history/<book_id>/<时间>-<job>/book/`，再把暂存 `book/` 换入原位置；
+  换入失败自动换回。成功后修订号 +1，刷新 `index.db` 与占用统计。
+- 回滚：同样要求当前 `revision` 匹配；把当前版本另存到同一历史目录，再换回备份，
+  修订号继续 +1（避免旧缓存命中）。历史记录保留 `meta.json`、原始上传包与报告。
+
+**AI/外部工具令牌**：管理员可为某本书签发一次性令牌 `rp_<session>_<secret>`（24 小时有效，
+可吊销）。令牌只能下载该书的修复包、提交暂存包、查状态和主动放弃；**不能应用、丢弃、
+回滚或改元数据**。服务端只保存令牌 SHA-256，`meta.json` 泄漏也不能反推令牌。提交后的包
+出现在「待审核修复包」里，仍需管理员在网页端审核并应用。
 
 | 端点 | 说明 |
 |---|---|
-| `GET /api/library/book/edit/files?book_url=` | `{ok, kind:"text", book_url, book_id, revision, meta, files[]}`；`files[] = {path, size, media_type, kind, editable}` |
-| `GET /api/library/book/edit/file?book_url=&path=` | `{ok, revision, path, size, media_type, kind:"text"\|"image", text?, image_url?}` |
-| `POST /api/library/book/edit/file` | body `{book_url, path, revision, content}` → `{ok, revision, size}` |
-| `POST /api/library/book/edit/file/image` | body `{book_url, path, revision, data}` → `{ok, revision, size, image_url}` |
-| `POST /api/library/book/edit/file/delete` | body `{book_url, path, revision}` → `{ok, revision}`；mimetype / container / OPF / nav 不能删 |
-| `POST /api/library/book/edit/replace` | body `{book_url, revision, query, replacement, regex?, case_sensitive?, paths?, dry_run?}` → `{ok, total, changed_files[], hits[], truncated, applied, revision}` |
-| `GET /api/library/book/edit/check?book_url=` | `{ok, revision, checked_files, errors, warnings, issues[]}` |
-| `POST /api/library/book/edit/preview` | body `{book_url, path, content?}` → `{ok, revision, blocks[], truncated}` |
+| `GET /api/library/book/repair/export?book_url=` | 下载修复包 ZIP（`application/zip`） |
+| `POST /api/library/book/repair/import?book_url=` | `multipart/form-data`，字段 `file`，上限 512 MiB；包必须属于该 `book_url` → `{ok, job_id, report}` |
+| `GET /api/library/book/repair/pending?book_url=` | `{ok, current_revision, reports[]}`；列出尚未应用/放弃的暂存包（含 AI 提交） |
+| `GET /api/library/book/repair/report?job_id=` | `{ok, report}`；`report` 含 `issues[]`、`changes[]`、`base_revision`、`current_revision` |
+| `POST /api/library/book/repair/apply` | body `{job_id, revision}` → `{ok, revision, changed_files}`；有 error 或修订号不符返回 `409` |
+| `POST /api/library/book/repair/discard` | body `{job_id}` → `{ok}`；删除暂存任务 |
+| `GET /api/library/book/repair/history?book_url=` | `{ok, current_revision, entries[]}`；`entries[]` 含 `history_id`、状态与修订号 |
+| `POST /api/library/book/repair/rollback` | body `{book_url, history_id, revision}` → `{ok, revision}` |
+| `POST /api/library/book/repair/agent` | **admin**；body `{book_url}` → `{ok, token, session, package_url, submit_url, status_url, abandon_url}` |
+| `POST /api/library/book/repair/agent/revoke` | **admin**；body `{session_id}` → `{ok}`；吊销令牌并清理暂存包 |
+| `GET /api/repair/agent/package?token=` | 令牌下载修复包；书在签发后被修改返回 `409`，需重新签发 |
+| `POST /api/repair/agent/submit?token=` | 令牌提交修复包（`multipart`，字段 `file`）→ `{ok, job_id, session, report}`；只进暂存区 |
+| `GET /api/repair/agent/status?token=` | `{ok, session, report?}`；`status` 为 `issued` / `submitted` / `abandoned` / `revoked` |
+| `POST /api/repair/agent/abandon?token=` | 令牌主动放弃 → `{ok, session}`，暂存包清理 |
 
-### 6.12.14 本地 EPUB / CBZ 导入（`/api/library/import*`，管理员）
+> 令牌端点接受 `?token=` 或 `Authorization: Bearer rp_…`；它们不走 JWT，只能访问
+> 这四个 `/api/repair/agent/*` 路径。当前只开放文字书；漫画请继续用「导出 CBZ」交给
+> 外部工具，或等待后续版本。令牌提交的包若改动书名、作者等元数据，会直接标记为
+> `error`，必须恢复后才能进入应用流程。
+>
+> 修复包校验会按 DOM 解析 XHTML/SVG，检查 `src`、`href`、`poster`、`srcset`、内联
+> `style` 与实体编码后的 `javascript:`；任何外网资源或脚本链接都会阻止应用。
+
+### 6.12.14 存储与缓存维护（`/api/library/storage*`，管理员）
+
+| 端点 | 说明 |
+| --- | --- |
+| `GET /api/library/storage` | 临时缓存、磁盘水位，以及可清理/受保护目录的条目数与占用 |
+| `POST /api/library/storage/clean` | 清理过期/残留数据 → `{ok, temp_books, trashed, bytes_freed}` |
+
+`GET` 返回：
+
+```json
+{
+  "ok": true,
+  "temp": { "books": 2, "bytes": 1048576, "expired_books": 0, "ttl_days": 7 },
+  "disk": { "free_bytes": 0, "free_mb": 0, "floor_bytes": 0, "floor_mb": 0, "paused": false },
+  "cleanable": [
+    { "label": "导入暂存", "entries": 0, "bytes": 0, "cleanable": true },
+    { "label": "修复暂存", "entries": 0, "bytes": 0, "cleanable": true },
+    { "label": "AI 修复令牌", "entries": 0, "bytes": 0, "cleanable": true },
+    { "label": "导出残留", "entries": 0, "bytes": 0, "cleanable": true }
+  ],
+  "protected": [
+    { "label": "修复备份", "entries": 0, "bytes": 0, "cleanable": false },
+    { "label": "回收站", "entries": 0, "bytes": 0, "cleanable": false }
+  ]
+}
+```
+
+清理范围：过期临时缓存（目录移入回收站）、24 小时前的导入/修复暂存、过期 7 天以上的
+AI 修复令牌会话、1 小时前的导出文件。**不会**删除永久馆藏、`.repair/history` 修复备份与
+`trash` 回收站；这两类只在返回的 `protected` 里统计，供管理员判断占用。
+
+### 6.12.15 本地 EPUB / CBZ 导入（`/api/library/import*`，管理员）
 
 > EPUB 只接受 DRM-free 书；PDF、带 DRM 的 Kindle 书不支持。CBZ 接受标准漫画包
 > （JPEG / PNG / WebP / GIF 图片，可选 `ComicInfo.xml`）。内容按原结构保留：EPUB 的
@@ -2829,13 +2851,13 @@ OPF 改名为 `OEBPS/content.opf` 并重写 `container.xml`。只重写 OPF mani
 }
 ```
 
-- 成功后同步 `index.db`、刷新占用统计。文字书再跑一次 Check book（结构同
-  `GET /api/library/book/edit/check`）；漫画不跑结构检查，`check` 恒为 `null`。
-  `check` 为 `null` 也可能表示检查失败或取消。
+- 成功后同步 `index.db`、刷新占用统计。文字书再跑一次内建 Check book（结果结构见本响应
+  的 `check`）；漫画不跑结构检查，`check` 恒为 `null`。`check` 为 `null` 也可能表示检查
+  失败或取消。
 - 错误：`400`（文件无效 / 查重后目标不存在 / 覆盖非馆藏书 / 类型不匹配 / token 过期）、
   `401`、`403`。
 
-### 6.12.15 个人图书馆读接口（目录 / 详情 / 分面 / 总览，登录）
+### 6.12.16 个人图书馆读接口（目录 / 详情 / 分面 / 总览，登录）
 
 > 内容层仍是全局 `library.db`，个人状态（`reading_status`、`bookshelf`、`reading_progress`、
 > `book_stats`）在用户库。服务端先读个人状态到内存，再与馆藏行合并、过滤、排序、分页；

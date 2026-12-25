@@ -96,14 +96,8 @@ export function createReaderCommands(d, c) {
     d.setShowExport(true);
   }
 
-  function startEdit() {
-    d.setPanel('');
-    d.setEditorSaved(false);
-    d.setShowEditor(true);
-  }
-
   return {
-    toggleToc, togglePanel, toggleBookmarks, toggleBookSearch, openJump, openExport, startEdit,
+    toggleToc, togglePanel, toggleBookmarks, toggleBookSearch, openJump, openExport,
     changeMode, goPrevChapter, goNextChapter, noteChromeActivity, setControlsVisible,
     toggleControls, onChromePointer, showToast, close,
   };

@@ -11,6 +11,9 @@
 *.db-wal
 *.db-shm
 
+# 并行 agent 的隔离工作区（本地临时目录，不入库）
+/.claude/worktrees/
+
 # 构建/运行产物与本地凭据
 *.exe
 *.tmp

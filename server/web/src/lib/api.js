@@ -624,6 +624,9 @@ export const api = {
 
   // ---- library（馆藏：全局共享内容层）----
   libraryStats: () => request('GET', '/library/stats'),
+  // 存储与缓存维护（管理员）：临时层、磁盘水位、导入/修复/导出残留
+  libraryStorage: () => request('GET', '/library/storage'),
+  libraryStorageClean: () => request('POST', '/library/storage/clean', {}),
   // tier=collection|temp|all；cursor 为 keyset 游标（原样回传 next_cursor）
   libraryBooks: (opts = {}) =>
     request(
@@ -699,56 +702,43 @@ export const api = {
     uploadFile('/library/import/cbz', file, onProgress),
   libraryImportCommit: (payload) =>
     request('POST', '/library/import/commit', payload, { timeout: 120000 }),
-  // ---- 管理员编辑（目录即书）----
-  // 编辑视图：目录里的权威元数据 + 章节目录（漫画带页表）
+  // ---- 修复包（管理员）：导出 → 外部/AI 修改 → 上传暂存 → 校验 → 应用/回滚 ----
+  repairExport: (bookUrl) =>
+    downloadExport(`/library/book/repair/export?${buildQuery({ book_url: bookUrl })}`, {
+      timeout: 180000,
+    }),
+  repairImport: (file, bookUrl, onProgress) =>
+    uploadFile(
+      `/library/book/repair/import?${buildQuery({ book_url: bookUrl })}`,
+      file,
+      onProgress,
+      { timeout: 10 * 60 * 1000 }
+    ),
+  repairReport: (jobId) =>
+    request('GET', `/library/book/repair/report?${buildQuery({ job_id: jobId })}`),
+  repairPending: (bookUrl) =>
+    request('GET', `/library/book/repair/pending?${buildQuery({ book_url: bookUrl })}`),
+  repairAgentCreate: (bookUrl) =>
+    request('POST', '/library/book/repair/agent', { book_url: bookUrl }),
+  repairAgentRevoke: (sessionId) =>
+    request('POST', '/library/book/repair/agent/revoke', { session_id: sessionId }),
+  repairApply: (body) =>
+    request('POST', '/library/book/repair/apply', body, { timeout: 120000 }),
+  repairDiscard: (jobId) => request('POST', '/library/book/repair/discard', { job_id: jobId }),
+  repairHistory: (bookUrl) =>
+    request('GET', `/library/book/repair/history?${buildQuery({ book_url: bookUrl })}`),
+  repairRollback: (body) =>
+    request('POST', '/library/book/repair/rollback', body, { timeout: 120000 }),
+  // ---- 管理员编辑：只保留书籍信息（元数据 / 封面）----
+  // 编辑视图：目录里的权威元数据 + 封面；漫画另带章节页表供选封面
   bookEdit: (bookUrl) =>
     request('GET', `/library/book/edit?${buildQuery({ book_url: bookUrl })}`),
-  // 单章段落：未缓存时返回 404，前端提示先打开一次或整本下载
-  bookEditChapter: (bookUrl, chapterUrl) =>
-    request(
-      'GET',
-      `/library/book/edit/chapter?${buildQuery({ book_url: bookUrl, chapter_url: chapterUrl })}`
-    ),
   // 元数据写库 + 写 content.opf / oread.json（与 /library/book/meta 同一契约）
   saveLibraryBookMeta: (body) => request('POST', '/library/book/meta', body),
-  // 正文保存：带 revision，冲突时 409；body.html（TipTap）或 paragraphs（旧版）
-  saveBookChapter: (body) =>
-    request('POST', '/library/book/edit/chapter', body, { timeout: 60000 }),
-  // 章节结构：新建 / 删除 / 重排（仅文字书）
-  createBookChapter: (body) => request('POST', '/library/book/edit/chapter/create', body),
-  deleteBookChapter: (body) => request('POST', '/library/book/edit/chapter/delete', body),
-  orderBookChapters: (body) => request('POST', '/library/book/edit/chapter/order', body),
-  // 正文插图：写 OEBPS/images + 登记 OPF，返回相对章节的 src
-  addBookChapterImage: (body) =>
-    request('POST', '/library/book/edit/chapter/image', body, { timeout: 60000 }),
-  // 换封面 / 换漫画单页：data 为 base64（可带 data URL 前缀）
+  // 换封面：data 为 base64（可带 data URL 前缀），或传 url 由服务端下载
   saveBookCover: (body) =>
     request('POST', '/library/book/edit/cover', body, { timeout: 60000 }),
-  // 漫画封面：从已有页 / 独立封面页里选，href 必须是书目录里真实存在的文件
+  // 漫画封面：从已有页里选，href 必须是书目录里真实存在的文件
   saveComicCover: (body) =>
     request('POST', '/library/book/edit/comic/cover', body, { timeout: 60000 }),
-  replaceComicPage: (body) =>
-    request('POST', '/library/book/edit/page', body, { timeout: 60000 }),
-
-  // ---- calibre 式目录编辑：文件树 / 源码 / 替换 / 预览 / Check book ----
-  bookEditFiles: (bookUrl) =>
-    request('GET', `/library/book/edit/files?${buildQuery({ book_url: bookUrl })}`),
-  bookEditFile: (bookUrl, path) =>
-    request(
-      'GET',
-      `/library/book/edit/file?${buildQuery({ book_url: bookUrl, path })}`
-    ),
-  saveBookFile: (body) =>
-    request('POST', '/library/book/edit/file', body, { timeout: 60000 }),
-  saveBookFileImage: (body) =>
-    request('POST', '/library/book/edit/file/image', body, { timeout: 60000 }),
-  deleteBookFile: (body) => request('POST', '/library/book/edit/file/delete', body),
-  replaceBookFiles: (body) =>
-    request('POST', '/library/book/edit/replace', body, { timeout: 60000 }),
-  checkBook: (bookUrl) =>
-    request('GET', `/library/book/edit/check?${buildQuery({ book_url: bookUrl })}`, undefined, {
-      timeout: 60000,
-    }),
-  previewBookFile: (body) =>
-    request('POST', '/library/book/edit/preview', body, { timeout: 30000 }),
 };

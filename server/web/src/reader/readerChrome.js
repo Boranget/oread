@@ -21,7 +21,7 @@ export function closePanel(active, name) {
   return active === name ? '' : active;
 }
 
-// 是否有任意面板打开（不含导出/编辑器等独立弹窗）。
+// 是否有任意面板打开（不含导出等独立弹窗）。
 export function anyPanelOpen(active) {
   return PANELS.includes(active);
 }

@@ -192,43 +192,30 @@ Bearer 访问 `/opds*`，便于调试。
   下线也能读已入馆漫画**；`/api/book/images/meta`、`/k` 漫画页与 `/api/book/toc` 同样目录优先。
   图片代理的 WebP→灰度 JPEG、长条切片与 ETag 逻辑与数据库图片完全共用。
 - `/k`（Kindle/Silk）与 SPA 同源：`/k` 的目录（`ensure_chapters`）先读 OPF spine / `oread.json`，
-  `/k/read` 的正文先读章节文件；命中后管理员编辑与离线阅读立即生效，未命中才查缓存/回源。
+  `/k/read` 的正文先读章节文件；命中后修复应用与离线阅读立即生效，未命中才查缓存/回源。
   正文按语义块服务端分页：文字按行预算切页，插图单独成页并走 `/api/book/image`（`eink=1`）；
   表格按行转文本、每页重复表头，公式用回退文本。书源已失效或不存在时合成一个「馆藏」书源，
   阅读路径按目录实际形态选择正文或漫画。
-- 管理员编辑（`library_store::edit` / `library_store::files` + `/api/library/book/edit*`）：
-  只改已归一化的目录内容。覆盖元数据、结构化正文（TipTap 提交 HTML，服务端重新解析成语义块）、
-  文字书章节新建/删除/排序、封面与漫画单页。元数据复用
+- 管理员编辑（`library_store::edit` + `/api/library/book/edit*`）：
+  只保留元数据与封面，直接改已归一化的目录内容。元数据复用
   `/api/library/book/meta`，**先写 `content.opf` / `oread.json`**，再刷新派生索引与标签缓存；
-  正文与图片直接写文件，
-  再按「正文/图片 → `nav.xhtml` → `content.opf`」或「图片 → `oread.json` → `ComicInfo.xml`」更新。
-  每本书一把写锁，所有保存用 `oread:revision` 做乐观锁（冲突 409）。图片以文件内容识别格式并
+  封面写入 `OEBPS/images/`（文字书）或书根目录（漫画），再更新 OPF / `oread.json` / `ComicInfo.xml`。
+  每本书一把写锁，保存用 `oread:revision` 做乐观锁（冲突 409）。图片以文件内容识别格式并
   决定扩展名（只接受 JPEG/WebP），避免把非图片写进目录。本地图片 URL 带 `?v=<revision>`：
-  换页/换封面后 URL 变化，图片缓存与 ETag 自动失效。
-  - 正文编辑器：TipTap 按需加载，只暴露块级格式（段落/标题/列表/代码块/分隔线/插图），内联标记关闭；
-    表格/公式/注音/内嵌 SVG 等没有对应节点，后端扫描原始 XHTML 把这类章节标记为只读并引导到文件编辑器，
-    保存接口再做一次白名单校验（原始 HTML 有损标签或解析出 `Table`/`Math` 时返回 `400`）。插图上传
-    按内容哈希写 `OEBPS/images/` 并登记 OPF，正文模型只保存相对 `src`，预览用自定义 NodeView 解析成
-    `oread-img://`，避免把浏览器 URL 写回 XHTML。
-  - 章节结构：新章 ID 只增不减，重排只改 `spine` / `nav.xhtml`，旧 href 永不改名；
-    删除会同时移除正文文件，且至少保留一章。新建/删除/重排返回旧→新章号映射，
-    服务端据此更新每个用户库的阅读进度、书签与 `dur_chapter_index`；被删章节的进度夹到合法范围，
-    指向被删章节的书签删除。单个用户库失败只记日志，不回滚已完成的目录修改。
+  换封面后 URL 变化，图片缓存与 ETag 自动失效。
+  - 正文、章节结构与逐文件编辑已下线：需要改错别字、排版或 OPF 结构时，走修复包工作流
+    （导出 → 外部工具/AI 修改 → 暂存校验 → 管理员审核应用），避免在应用内直接改坏书目录。
+  - 漫画封面只能从已有页里选择，不改页表；漫画页替换同样走修复能力后续扩展。
   - 元数据补齐（`library_store::meta::ensure`）：首次触碰一本书就建骨架目录并写入 OPF /
     `oread.json`，书名缺失时统一写「未命名书籍」，**绝不拿 `book_url` 当书名**。之后只补空字段，
     已有真实值（包括管理员编辑）不覆盖。列表、采购单、临时缓存与书架因此始终显示同一书名。
     运行时没有「从 DB 修补文件」的反向逻辑；`library_books` 的元数据列已在迁移
     `0006_drop_metadata.sql` 中删除。
-  - calibre 式文件编辑（`library_store::files`）：对文字书枚举目录文件树，按书内相对路径读/写
-    任意文本或 JPEG/WebP，支持跨文件字面量/正则替换、语义块预览与 Check book。写入仍走同一把
-    书锁与原子写；保存非 OPF 文件时只把 OPF 的 `oread:revision` / `dcterms:modified` 文本节点
-    替换掉，不重建 manifest，手工加的字体/样式条目不会被覆盖。路径解析拒绝绝对路径与 `..`，
-    章节图片的 `../images/...` 由专用解析器在书目录内回退。
   - 内容净化（`library_store::files::purify_all` + `/api/library/content/{scan,clean}`）：
     把替换规则从「阅读输出时」移到「落库文件维护」。管理员勾选书籍与规则，先 dry-run 扫描
     XHTML 章节里的命中并查看样例，再一次性写回。多条规则共享一次读取与一次原子写，按规则分别
     统计命中；写回后推进 OPF 修订号并刷新 `index.db`。漫画与没有 XHTML 正文的书直接返回书级错误，
-    不阻塞同批其他书。单批上限 50 本，单文件/总匹配数沿用文件编辑的安全阀。
+    不阻塞同批其他书。单批上限 50 本，单文件/总匹配数沿用内容净化的安全阀。
 - EPUB 导入（`library_store::import` + `/api/library/import*`）：两步式。inspect 把上传包流式
   写入 `library/.import/<token>/source.epub`，解压到同目录 `book/`，校验并清理后返回摘要与
   三层查重；commit 才按用户选择搬进 `collection/`、写 `library.db`、刷新索引与占用，并跑一次

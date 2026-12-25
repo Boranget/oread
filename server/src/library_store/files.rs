@@ -423,7 +423,7 @@ static RE_OPF_MOD: Lazy<Regex> = Lazy::new(|| {
 });
 
 /// 只替换 OPF 里的修订号与修改时间，保留管理员手写的其余内容。
-fn patch_opf_revision(raw: &str, new_rev: u64) -> Result<String, EditError> {
+pub(crate) fn patch_opf_revision(raw: &str, new_rev: u64) -> Result<String, EditError> {
     if !RE_OPF_REV.is_match(raw) {
         return Err(EditError::BadRequest(
             "content.opf 缺少 <meta property=\"oread:revision\">，无法推进修订号".into(),
@@ -442,7 +442,7 @@ fn patch_opf_revision(raw: &str, new_rev: u64) -> Result<String, EditError> {
     Ok(out)
 }
 
-async fn bump_opf_file(dir: &Path, new_rev: u64) -> Result<(), EditError> {
+pub(crate) async fn bump_opf_file(dir: &Path, new_rev: u64) -> Result<(), EditError> {
     let path = dir.join("OEBPS").join("content.opf");
     let raw = tokio::fs::read_to_string(&path).await?;
     let patched = patch_opf_revision(&raw, new_rev)?;
@@ -1206,6 +1206,32 @@ fn check_image_src(issues: &mut Vec<CheckIssue>, root: &Path, chapter: &str, src
 pub async fn check_book(store: &Store, book_url: &str) -> Result<CheckReport, EditError> {
     let book_url = book_url.trim();
     let opened = open_text(store, book_url).await?;
+    check_opened(opened, book_url).await
+}
+
+/// 对任意一个已解压的 EPUB 目录做体检。修复包在暂存区里还没有 store 层
+/// （`collection/` 或 `temp/`），用这个入口验证后再决定是否允许应用。
+pub async fn check_book_dir(dir: &Path, book_url: &str) -> Result<CheckReport, EditError> {
+    let book_url = book_url.trim();
+    let path = dir.join("OEBPS").join("content.opf");
+    let raw = tokio::fs::read_to_string(&path)
+        .await
+        .map_err(|_| EditError::NotFound("目录里没有 OEBPS/content.opf".into()))?;
+    let meta = opf::parse_opf(&raw)
+        .map_err(|e| EditError::BadRequest(format!("content.opf 不合法: {e}")))?;
+    check_opened(
+        OpenedBook {
+            tier: Tier::Temp,
+            dir: dir.to_path_buf(),
+            meta,
+        },
+        book_url,
+    )
+    .await
+}
+
+async fn check_opened(opened: OpenedBook, book_url: &str) -> Result<CheckReport, EditError> {
+    let book_url = book_url.trim();
     let files = walk_files(&opened.dir).await?;
     let checked_files = files.len();
     let mut issues = Vec::new();

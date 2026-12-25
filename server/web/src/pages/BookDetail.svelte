@@ -5,6 +5,7 @@
   import BookEditor from '../lib/BookEditor.svelte';
   import BookCover from '../lib/BookCover.svelte';
   import ExportDialog from '../lib/ExportDialog.svelte';
+  import BookRepair from '../lib/BookRepair.svelte';
   import PageHead from '../lib/PageHead.svelte';
 
   export let role = 'user';
@@ -20,6 +21,7 @@
   let notice = '';
   let showEditor = false;
   let showExport = false;
+  let showRepair = false;
 
   $: isAdmin = role === 'admin';
   $: isReadonly = role === 'readonly';
@@ -218,7 +220,8 @@
         {/if}
         <button class="ghost" on:click={() => (showExport = true)}>导出</button>
         {#if isAdmin}
-          <button class="ghost" on:click={() => (showEditor = true)}>编辑元数据</button>
+          <button class="ghost" on:click={() => (showEditor = true)}>编辑信息</button>
+          <button class="ghost" on:click={() => (showRepair = true)}>修复</button>
         {/if}
       </div>
 
@@ -322,6 +325,15 @@
 
 {#if showExport && book}
   <ExportDialog bookUrl={book.book_url} name={book.name || ''} on:close={() => (showExport = false)} />
+{/if}
+
+{#if showRepair && book}
+  <BookRepair
+    bookUrl={book.book_url}
+    name={book.name || ''}
+    on:close={() => (showRepair = false)}
+    on:applied={load}
+  />
 {/if}
 
 <style>

@@ -6,6 +6,7 @@
   import BackLink from '../../lib/BackLink.svelte';
   import { searchJobs } from '../../lib/searchJobsStore.js';
   import SystemHealth from './SystemHealth.svelte';
+  import StorageCard from '../../lib/StorageCard.svelte';
 
   export let role = 'user';
 
@@ -137,6 +138,7 @@
         </div>
       {/if}
 
+      <StorageCard />
       <SystemHealth />
     {/if}
   {:else if comps[tab]}

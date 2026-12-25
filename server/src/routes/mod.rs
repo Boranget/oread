@@ -1,5 +1,4 @@
 pub mod book_edit;
-pub mod book_edit_files;
 pub mod bookmarks;
 pub mod books;
 pub mod bookshelf;
@@ -15,9 +14,11 @@ pub mod import_url;
 pub mod kindle;
 pub mod library;
 pub mod opds;
+pub mod repair;
 pub mod replace;
 pub mod sources;
 pub mod stats;
+pub mod storage;
 
 use std::sync::Arc;
 
@@ -82,10 +83,11 @@ pub fn build_router_with_state(state: AppState) -> Router {
         .merge(bookmarks::routes())
         .merge(replace::routes())
         .merge(stats::routes())
+        .merge(storage::routes())
         .merge(library::routes())
         .merge(content_clean::routes())
         .merge(book_edit::routes())
-        .merge(book_edit_files::routes())
+        .merge(repair::routes())
         .merge(opds::routes())
         // 响应编码层只挂在 `/k`：压缩 HTML 省 Kindle 流量，同时不碰 API 热路径
         //（全局挂载会让 /healthz、搜索结果等 JSON 都多一份 gzip CPU，实测 p95 +5ms）。

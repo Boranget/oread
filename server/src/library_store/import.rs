@@ -844,14 +844,14 @@ fn sanitize_tree(book_dir: &Path) -> Result<(), ImportError> {
     Ok(())
 }
 
-fn validate_css(css: &str, file: &str) -> Result<(), ImportError> {
+pub(crate) fn validate_css(css: &str, file: &str) -> Result<(), ImportError> {
     if REMOTE_CSS.is_match(css) {
         return Err(bad(format!("CSS 引用了外网资源（暂不支持）：{file}")));
     }
     Ok(())
 }
 
-fn validate_xhtml_resources(xhtml: &str, file: &str) -> Result<(), ImportError> {
+pub(crate) fn validate_xhtml_resources(xhtml: &str, file: &str) -> Result<(), ImportError> {
     let doc = Html::parse_document(xhtml);
     for el in doc.select(&RESOURCE_TAGS) {
         let tag = el.value().name();

@@ -44,8 +44,6 @@
   $: showSearch = panel === 'search';
   $: showJump = panel === 'jump';
   let showExport = false;
-  let showEditor = false;
-  let editorSaved = false;
   let controlsVisible = true;
   let toast = '';
 
@@ -114,8 +112,6 @@
     getPanel: () => panel, setPanel: (v) => (panel = v),
     getPanelsOpen: () => panelsOpen, getShowExport: () => showExport,
     setShowExport: (v) => (showExport = v),
-    getShowEditor: () => showEditor, setShowEditor: (v) => (showEditor = v),
-    getEditorSaved: () => editorSaved, setEditorSaved: (v) => (editorSaved = v),
     getControlsVisible: () => controlsVisible, setControlsVisible: (v) => (controlsVisible = v),
     getToast: () => toast, setToast: (v) => (toast = v),
     getFont: () => font, setFont: (v) => (font = v),
@@ -222,7 +218,7 @@
   }
 
   // 面板/弹窗打开、自动滚动时保持控制栏；其余时间按阅读节奏自动隐藏。
-  $: panelsOpen = panel !== '' || showExport || showEditor;
+  $: panelsOpen = panel !== '' || showExport;
   $: if (panelsOpen || !controlsVisible || autoOn) {
     engine.chromeAuto.clear();
   } else {
@@ -293,7 +289,7 @@
     chapterEmpty, emptyTitle, emptyHint, nextPos, prevPos, pages, pageIndex, pageCount,
     viewW, viewH, pageW, pagesPerView, imgState: $imgState, controlsVisible, dimOpacity,
     pageBlocks, pendingBlocks, probeWidth, showToc, showPanel, showBookmarks, showSearch,
-    showJump, showExport, showEditor, editorSaved, parasCount: paras.length,
+    showJump, showExport, parasCount: paras.length,
     pendingData, pendingPos,
   }, d);
 </script>
@@ -319,7 +315,5 @@
     handlers={p.panels.handlers}
     on:close={p.onClose}
     on:close-export={p.onCloseExport}
-    on:close-editor={p.onCloseEditor}
-    on:saved={p.onSaved}
   />
 </ReaderView>

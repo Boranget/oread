@@ -80,8 +80,6 @@ function makeD({ state: stateOverrides = {}, api = makeApi() } = {}) {
     panelsOpen: false,
     controlsVisible: false,
     showExport: false,
-    showEditor: false,
-    editorSaved: false,
     turn: null,
     toast: '',
     brightness: 100,

@@ -490,6 +490,11 @@ pub async fn auth_middleware(
         }
         return Err(AppError::Unauthorized);
     }
+    // 外部/AI 修复令牌：不带 JWT，路由内自行校验一次性令牌（只能下载/提交/查状态，
+    // 不能应用或改元数据）。不要在这里放行其它 /api 路径。
+    if path.starts_with("/api/repair/agent/") {
+        return Ok(next.run(req).await);
+    }
     // Kindle 极简端 /k：表单登录页公开，其余用 HttpOnly Cookie 会话；
     // 校验失败不重定向 JSON 401，而是 303 回登录页（老浏览器友好）
     if path.starts_with("/k") {

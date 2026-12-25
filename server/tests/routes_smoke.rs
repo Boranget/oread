@@ -9,7 +9,6 @@ use std::path::{Path, PathBuf};
 use axum::body::Body;
 use axum::http::{header, Request, StatusCode};
 use axum::response::Response;
-use base64::Engine as _;
 use boranlib::config::Config;
 use boranlib::entities::BookChapter;
 use boranlib::library_store::{text_blocks, write as store_write, Store};
@@ -152,14 +151,6 @@ fn png_bytes(w: u32, h: u32) -> Vec<u8> {
     let mut out = Vec::new();
     image::DynamicImage::ImageRgba8(img)
         .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
-        .unwrap();
-    out
-}
-
-fn jpeg_bytes() -> Vec<u8> {
-    let mut out = Vec::new();
-    let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 80);
-    enc.encode(&[0u8, 0, 0], 1, 1, image::ExtendedColorType::Rgb8)
         .unwrap();
     out
 }
@@ -2588,28 +2579,31 @@ async fn kindle_reads_text_from_local_dir_without_source() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// calibre 式编辑：文件树、源码保存、替换与 Check book 走通，修订号递增。
+/// 修复包：导出 → 改一章 → 上传校验 → 应用 → 回滚，全程不自动应用。
 #[tokio::test]
-async fn admin_book_file_editor_routes() {
-    use boranlib::library_store::{ChapterItem, OpfMeta, Store, Tier};
+async fn admin_book_repair_export_apply_and_rollback() {
+    use std::io::{Cursor, Read, Write};
 
-    let dir = temp_dir("book-files");
+    use boranlib::library_store::{text_blocks, ChapterItem, OpfMeta, Store, Tier};
+    use zip::write::SimpleFileOptions;
+
+    let dir = temp_dir("book-repair");
     let cfg = test_config(&dir);
     let shared = db::init_shared(&cfg).await.expect("初始化共享库");
     let library = db::init_library(&cfg).await.expect("初始化馆藏库");
     let app = routes::build_router(shared.clone(), library.clone(), cfg);
-    let admin = register_admin(&app, &shared, "fileadmin").await;
+    let admin = register_admin(&app, &shared, "repairadmin").await;
 
-    let book_url = "https://local.test/files";
-    let encoded = "https%3A%2F%2Flocal.test%2Ffiles";
+    let book_url = "https://local.test/repair";
+    let encoded = "https%3A%2F%2Flocal.test%2Frepair";
     let store = Store::new(&dir);
     store.create_layout().unwrap();
-    let mut meta = OpfMeta::new(book_url, "文件编辑书");
+    let mut meta = OpfMeta::new(book_url, "修复测试书");
     let item = ChapterItem {
         id: "ch-0001".into(),
         href: "chapters/ch-0001-a.xhtml".into(),
         title: "第一章".into(),
-        url: Some("https://local.test/files/1".into()),
+        url: Some("https://local.test/repair/1".into()),
         is_volume: false,
     };
     meta.chapters.push(item.clone());
@@ -2627,77 +2621,98 @@ async fn admin_book_file_editor_routes() {
     let resp = app
         .clone()
         .oneshot(authed_get(
-            &format!("/api/library/book/edit/files?book_url={encoded}"),
+            &format!("/api/library/book/repair/export?book_url={encoded}"),
             &admin,
         ))
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
-    let tree = body_json(resp).await;
-    let revision = tree["revision"].as_u64().expect("revision");
-    assert!(tree["files"]
-        .as_array()
-        .is_some_and(|a| a.iter().any(|f| f["path"] == "OEBPS/content.opf")));
-
-    let chapter = "OEBPS/chapters/ch-0001-a.xhtml";
-    let resp = app
-        .clone()
-        .oneshot(authed_get(
-            &format!("/api/library/book/edit/file?book_url={encoded}&path={chapter}"),
-            &admin,
-        ))
+    let package = axum::body::to_bytes(resp.into_body(), usize::MAX)
         .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::OK);
-    let read = body_json(resp).await;
-    assert!(read["text"].as_str().unwrap_or("").contains("原始正文段落"));
-
-    let edited = read["text"]
-        .as_str()
         .unwrap()
-        .replace("原始正文段落", "改过的正文");
+        .to_vec();
+
+    // 模拟外部工具：只改章节正文，保留目录结构与 repair.json。
+    let mut src = zip::ZipArchive::new(Cursor::new(package)).unwrap();
+    let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for i in 0..src.len() {
+        let mut entry = src.by_index(i).unwrap();
+        let name = entry.name().unwrap().to_string();
+        let mut data = Vec::new();
+        entry.read_to_end(&mut data).unwrap();
+        if name.ends_with("ch-0001-a.xhtml") {
+            let text = String::from_utf8(data)
+                .unwrap()
+                .replace("原始正文段落", "AI 修复后的正文");
+            data = text.into_bytes();
+        }
+        out.start_file(name, SimpleFileOptions::default()).unwrap();
+        out.write_all(&data).unwrap();
+    }
+    let fixed = out.finish().unwrap().into_inner();
+
     let resp = app
         .clone()
-        .oneshot(authed_post(
-            "/api/library/book/edit/file",
-            &serde_json::json!({
-                "book_url": book_url,
-                "path": chapter,
-                "revision": revision,
-                "content": edited,
-            })
-            .to_string(),
+        .oneshot(multipart_upload(
+            &format!("/api/library/book/repair/import?book_url={encoded}"),
+            "fix.zip",
+            "application/zip",
+            fixed,
             &admin,
         ))
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
-    let saved = body_json(resp).await;
-    let revision = saved["revision"].as_u64().expect("revision");
-    assert_eq!(revision, tree["revision"].as_u64().unwrap() + 1);
+    let body = body_json(resp).await;
+    let report = &body["report"];
+    assert_eq!(report["issues"].as_array().unwrap().len(), 0, "{report}");
+    assert!(report["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c["path"]
+            .as_str()
+            .unwrap_or("")
+            .ends_with("ch-0001-a.xhtml")));
+    let job_id = report["job_id"].as_str().unwrap().to_string();
+    let revision = report["current_revision"].as_u64().unwrap();
+
+    let resp = app
+        .clone()
+        .oneshot(authed_post(
+            "/api/library/book/repair/apply",
+            &serde_json::json!({"job_id": job_id, "revision": revision}).to_string(),
+            &admin,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK, "{:?}", body_json(resp).await);
+    let chapter_path = book_dir.join("OEBPS/chapters/ch-0001-a.xhtml");
+    let after = std::fs::read_to_string(&chapter_path).unwrap();
+    assert!(after.contains("AI 修复后的正文"), "{after}");
 
     let resp = app
         .clone()
         .oneshot(authed_get(
-            &format!("/api/library/book/edit/check?book_url={encoded}"),
+            &format!("/api/library/book/repair/history?book_url={encoded}"),
             &admin,
         ))
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
-    let report = body_json(resp).await;
-    assert_eq!(report["errors"], 0, "{report}");
+    let hist = body_json(resp).await;
+    let entry = &hist["entries"][0];
+    assert_eq!(entry["status"], "applied", "{hist}");
+    let history_id = entry["history_id"].as_str().unwrap().to_string();
+    let current = hist["current_revision"].as_u64().unwrap();
 
     let resp = app
-        .clone()
         .oneshot(authed_post(
-            "/api/library/book/edit/replace",
+            "/api/library/book/repair/rollback",
             &serde_json::json!({
                 "book_url": book_url,
-                "revision": revision,
-                "query": "改过的正文",
-                "replacement": "替换后的正文",
-                "dry_run": true,
+                "history_id": history_id,
+                "revision": current,
             })
             .to_string(),
             &admin,
@@ -2705,299 +2720,238 @@ async fn admin_book_file_editor_routes() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
-    let dry = body_json(resp).await;
-    assert_eq!(dry["applied"], false);
-    assert!(dry["total"].as_u64().unwrap_or(0) >= 1, "{dry}");
-
-    let resp = app
-        .clone()
-        .oneshot(authed_post(
-            "/api/library/book/edit/replace",
-            &serde_json::json!({
-                "book_url": book_url,
-                "revision": revision,
-                "query": "改过的正文",
-                "replacement": "替换后的正文",
-            })
-            .to_string(),
-            &admin,
-        ))
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::OK);
-    let applied = body_json(resp).await;
-    assert_eq!(applied["applied"], true, "{applied}");
-
-    // 越界路径必须按参数错误拒绝，不能落到 500。
-    let resp = app
-        .clone()
-        .oneshot(authed_get(
-            &format!("/api/library/book/edit/file?book_url={encoded}&path=..%2Fsecret"),
-            &admin,
-        ))
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    let after = std::fs::read_to_string(&chapter_path).unwrap();
+    assert!(after.contains("原始正文段落"), "{after}");
 
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// 正文编辑路由：TipTap HTML 保存、章节新建/排序/删除，修订号跟随结构变更。
+/// AI/外部工具令牌：只能下载包、提交暂存包、查状态；不能碰管理员接口或应用。
 #[tokio::test]
-async fn admin_book_chapter_editor_routes() {
-    use boranlib::library_store::{ChapterItem, OpfMeta, Store, Tier};
+async fn repair_agent_token_can_submit_but_not_apply() {
+    use std::io::{Cursor, Read, Write};
 
-    let dir = temp_dir("book-chapters");
+    use boranlib::library_store::{text_blocks, ChapterItem, OpfMeta, Store, Tier};
+    use zip::write::SimpleFileOptions;
+
+    let dir = temp_dir("repair-agent");
     let cfg = test_config(&dir);
     let shared = db::init_shared(&cfg).await.expect("初始化共享库");
     let library = db::init_library(&cfg).await.expect("初始化馆藏库");
-    let app = routes::build_router(shared.clone(), library.clone(), cfg);
-    let admin = register_admin(&app, &shared, "chapteradmin").await;
+    let app = routes::build_router(shared.clone(), library, cfg);
+    let admin = register_admin(&app, &shared, "repairagent").await;
 
-    let book_url = "https://local.test/chapters";
-    let encoded = "https%3A%2F%2Flocal.test%2Fchapters";
+    let book_url = "https://local.test/agent";
     let store = Store::new(&dir);
     store.create_layout().unwrap();
-    let mut meta = OpfMeta::new(book_url, "章节编辑书");
-    let first = ChapterItem {
+    let mut meta = OpfMeta::new(book_url, "令牌修复书");
+    let item = ChapterItem {
         id: "ch-0001".into(),
         href: "chapters/ch-0001-a.xhtml".into(),
         title: "第一章".into(),
-        url: Some("https://local.test/chapters/1".into()),
+        url: Some("https://local.test/agent/1".into()),
         is_volume: false,
     };
-    meta.chapters.push(first.clone());
+    meta.chapters.push(item.clone());
     let book_dir = store.ensure_skeleton(Tier::Temp, &meta).await.unwrap();
     store
-        .write_chapter(
-            &book_dir,
-            "zh",
-            &first,
-            &text_blocks(&["原始正文段落".into()]),
+        .write_chapter(&book_dir, "zh", &item, &text_blocks(&["令牌正文".into()]))
+        .await
+        .unwrap();
+
+    let resp = app
+        .clone()
+        .oneshot(authed_post(
+            "/api/library/book/repair/agent",
+            &serde_json::json!({"book_url": book_url}).to_string(),
+            &admin,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let grant = body_json(resp).await;
+    let package_url = grant["package_url"].as_str().unwrap().to_string();
+    let submit_url = grant["submit_url"].as_str().unwrap().to_string();
+    let status_url = grant["status_url"].as_str().unwrap().to_string();
+    let session_id = grant["session"]["session_id"].as_str().unwrap().to_string();
+
+    // 令牌下载：不带 JWT，只带 URL 里的 token。
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(&package_url)
+                .body(Body::empty())
+                .unwrap(),
         )
         .await
         .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let package = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap()
+        .to_vec();
 
+    let mut src = zip::ZipArchive::new(Cursor::new(package)).unwrap();
+    let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for i in 0..src.len() {
+        let mut entry = src.by_index(i).unwrap();
+        let name = entry.name().unwrap().to_string();
+        let mut data = Vec::new();
+        entry.read_to_end(&mut data).unwrap();
+        if name.ends_with("ch-0001-a.xhtml") {
+            let text = String::from_utf8(data)
+                .unwrap()
+                .replace("令牌正文", "令牌修复后正文");
+            data = text.into_bytes();
+        }
+        out.start_file(name, SimpleFileOptions::default()).unwrap();
+        out.write_all(&data).unwrap();
+    }
+    let fixed = out.finish().unwrap().into_inner();
+
+    let resp = app
+        .clone()
+        .oneshot(multipart_upload(
+            &submit_url,
+            "fixed.zip",
+            "application/zip",
+            fixed,
+            "",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let submitted = body_json(resp).await;
+    assert_eq!(submitted["session"]["status"], "submitted", "{submitted}");
+    assert_eq!(
+        submitted["report"]["issues"].as_array().unwrap().len(),
+        0,
+        "{submitted}"
+    );
+
+    // 状态可查，但管理员接口仍然只有 JWT 能进。
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(&status_url)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(body_json(resp).await["session"]["status"], "submitted");
+
+    let job_id = submitted["job_id"].as_str().unwrap();
     let resp = app
         .clone()
         .oneshot(authed_get(
-            &format!("/api/library/book/edit?book_url={encoded}"),
+            "/api/library/book/repair/pending?book_url=https%3A%2F%2Flocal.test%2Fagent",
             &admin,
         ))
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
-    let view = body_json(resp).await;
-    let mut revision = view["revision"].as_u64().expect("revision");
-    assert_eq!(view["chapters"].as_array().unwrap().len(), 1);
-
-    let resp = app
-        .clone()
-        .oneshot(authed_post(
-            "/api/library/book/edit/chapter/create",
-            &serde_json::json!({
-                "book_url": book_url,
-                "revision": revision,
-                "title": "新增章",
-            })
-            .to_string(),
-            &admin,
-        ))
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::OK);
-    let created = body_json(resp).await;
-    revision = created["revision"].as_u64().expect("revision");
-    assert_eq!(created["chapters"].as_array().unwrap().len(), 2);
-    assert_eq!(created["chapter"]["id"], "ch-0002");
-    assert_eq!(created["chapters"][0]["href"], first.href);
-    let new_ref = created["ref"].as_str().expect("ref").to_string();
-
-    // 用户库：进度在第 2 章、书签在第 1 章，结构变化后都应跟着章号走。
-    let uid: i64 = sqlx::query_scalar("SELECT id FROM users WHERE username = 'chapteradmin'")
-        .fetch_one(&shared)
-        .await
-        .unwrap();
-    let user_db = db::user_pool(&test_config(&dir), uid).await.unwrap();
-    sqlx::query(
-        "INSERT INTO reading_progress (book_id, chapter_index, position) VALUES (?1, 1, 0.5)",
-    )
-    .bind(book_url)
-    .execute(&user_db)
-    .await
-    .unwrap();
-    sqlx::query(
-        "INSERT INTO bookmarks (book_id, chapter_index, position, chapter_title) \
-         VALUES (?1, 0, 0.25, '第一章')",
-    )
-    .bind(book_url)
-    .execute(&user_db)
-    .await
-    .unwrap();
-
-    let resp = app
-        .clone()
-        .oneshot(authed_post(
-            "/api/library/book/edit/chapter",
-            &serde_json::json!({
-                "book_url": book_url,
-                "chapter_url": new_ref,
-                "revision": revision,
-                "html": "<h3>小标题</h3><p>新正文</p>",
-            })
-            .to_string(),
-            &admin,
-        ))
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::OK);
-    let saved = body_json(resp).await;
-    revision = saved["revision"].as_u64().expect("revision");
-
-    // 白名单：带表格的 HTML 必须 400，不能悄悄写成段落。
-    let resp = app
-        .clone()
-        .oneshot(authed_post(
-            "/api/library/book/edit/chapter",
-            &serde_json::json!({
-                "book_url": book_url,
-                "chapter_url": new_ref,
-                "revision": revision,
-                "html": "<table><tr><td>甲</td><td>乙</td></tr><tr><td>1</td><td>2</td></tr></table>",
-            })
-            .to_string(),
-            &admin,
-        ))
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
-
-    // 插图：上传后写 OEBPS/images、登记 manifest，再作为正文保存。
-    let jpeg = jpeg_bytes();
-    let data_url = format!(
-        "data:image/jpeg;base64,{}",
-        base64::engine::general_purpose::STANDARD.encode(&jpeg)
+    let pending = body_json(resp).await;
+    assert!(
+        pending["reports"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["job_id"] == job_id),
+        "{pending}"
     );
+
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/library/book/repair/report?job_id={job_id}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+
+    // 令牌可以提交正文修改，但不能借修复包改元数据。
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(&package_url)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let package = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap()
+        .to_vec();
+    let mut src = zip::ZipArchive::new(Cursor::new(package)).unwrap();
+    let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for i in 0..src.len() {
+        let mut entry = src.by_index(i).unwrap();
+        let name = entry.name().unwrap().to_string();
+        let mut data = Vec::new();
+        entry.read_to_end(&mut data).unwrap();
+        if name.ends_with("content.opf") {
+            data = String::from_utf8(data)
+                .unwrap()
+                .replace("令牌修复书", "AI 擅自改名")
+                .into_bytes();
+        }
+        out.start_file(name, SimpleFileOptions::default()).unwrap();
+        out.write_all(&data).unwrap();
+    }
+    let renamed = out.finish().unwrap().into_inner();
+    let resp = app
+        .clone()
+        .oneshot(multipart_upload(
+            &submit_url,
+            "renamed.zip",
+            "application/zip",
+            renamed,
+            "",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = body_json(resp).await;
+    let metadata_error = body["report"]["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|i| i["code"] == "metadata_changed" && i["severity"] == "error");
+    assert!(metadata_error, "AI 令牌修改元数据必须是错误：{body}");
+
     let resp = app
         .clone()
         .oneshot(authed_post(
-            "/api/library/book/edit/chapter/image",
-            &serde_json::json!({
-                "book_url": book_url,
-                "chapter_url": new_ref,
-                "revision": revision,
-                "data": data_url,
-            })
-            .to_string(),
+            "/api/library/book/repair/agent/revoke",
+            &serde_json::json!({"session_id": session_id}).to_string(),
             &admin,
         ))
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
-    let uploaded = body_json(resp).await;
-    revision = uploaded["revision"].as_u64().expect("revision");
-    let img_src = uploaded["src"].as_str().expect("src").to_string();
-    assert!(img_src.starts_with("../images/"), "src={img_src}");
-    assert_eq!(store.read_opf(&book_dir).await.unwrap().images.len(), 1);
-
     let resp = app
-        .clone()
-        .oneshot(authed_post(
-            "/api/library/book/edit/chapter",
-            &serde_json::json!({
-                "book_url": book_url,
-                "chapter_url": new_ref,
-                "revision": revision,
-                "html": format!("<p>带图</p><img src=\"{img_src}\" alt=\"插图\"/>"),
-            })
-            .to_string(),
-            &admin,
-        ))
+        .oneshot(
+            Request::builder()
+                .uri(&status_url)
+                .body(Body::empty())
+                .unwrap(),
+        )
         .await
         .unwrap();
-    assert_eq!(resp.status(), StatusCode::OK);
-    revision = body_json(resp).await["revision"]
-        .as_u64()
-        .expect("revision");
-
-    let resp = app
-        .clone()
-        .oneshot(authed_post(
-            "/api/library/book/edit/chapter/order",
-            &serde_json::json!({
-                "book_url": book_url,
-                "revision": revision,
-                "chapter_refs": [new_ref, first.url.clone().unwrap()],
-            })
-            .to_string(),
-            &admin,
-        ))
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::OK);
-    let reordered = body_json(resp).await;
-    revision = reordered["revision"].as_u64().expect("revision");
-    assert_eq!(reordered["chapters"][0]["id"], "ch-0002");
-
-    // 重排后：原第 1 章 → 下标 1，书签跟着走；第 2 章 → 下标 0，进度跟着走。
-    let progress: (i64, f64) =
-        sqlx::query_as("SELECT chapter_index, position FROM reading_progress WHERE book_id = ?1")
-            .bind(book_url)
-            .fetch_one(&user_db)
-            .await
-            .unwrap();
-    assert_eq!(progress, (0, 0.5));
-    let bookmark_index: i64 =
-        sqlx::query_scalar("SELECT chapter_index FROM bookmarks WHERE book_id = ?1")
-            .bind(book_url)
-            .fetch_one(&user_db)
-            .await
-            .unwrap();
-    assert_eq!(bookmark_index, 1);
-
-    // 把进度挪到即将被删的章节（此时下标 1），验证删除后夹回合法章并重置章内位置。
-    sqlx::query("UPDATE reading_progress SET chapter_index = 1, position = 0.4 WHERE book_id = ?1")
-        .bind(book_url)
-        .execute(&user_db)
-        .await
-        .unwrap();
-
-    let resp = app
-        .clone()
-        .oneshot(authed_post(
-            "/api/library/book/edit/chapter/delete",
-            &serde_json::json!({
-                "book_url": book_url,
-                "chapter_url": first.url.clone().unwrap(),
-                "revision": revision,
-            })
-            .to_string(),
-            &admin,
-        ))
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::OK);
-    let deleted = body_json(resp).await;
-    assert_eq!(deleted["chapters"].as_array().unwrap().len(), 1);
-    assert!(!book_dir.join("OEBPS").join(&first.href).is_file());
-
-    // 删章后：指向被删章节的书签清掉，进度夹回合法章号。
-    let bookmarks: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM bookmarks WHERE book_id = ?1")
-        .bind(book_url)
-        .fetch_one(&user_db)
-        .await
-        .unwrap();
-    assert_eq!(bookmarks, 0);
-    let progress: (i64, f64) =
-        sqlx::query_as("SELECT chapter_index, position FROM reading_progress WHERE book_id = ?1")
-            .bind(book_url)
-            .fetch_one(&user_db)
-            .await
-            .unwrap();
-    assert_eq!(progress, (0, 0.0));
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
 
     let _ = std::fs::remove_dir_all(dir);
 }
+
 #[tokio::test]
 async fn epub_export_info_and_download() {
     let dir = temp_dir("export-epub");
@@ -3529,6 +3483,270 @@ async fn admin_data_export_download_and_import_staging() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// 存储维护：管理员能读到临时层/磁盘/各类暂存目录；清理只动过期数据，
+/// 不碰修复备份与回收站；普通账号无权访问。
+#[tokio::test]
+async fn admin_library_storage_reports_and_protects_backups() {
+    let dir = temp_dir("library-storage");
+    let cfg = test_config(&dir);
+    let shared = db::init_shared(&cfg).await.expect("初始化共享库");
+    let library = db::init_library(&cfg).await.expect("初始化馆藏库");
+    let app = routes::build_router(shared.clone(), library, cfg);
+    let admin = register_admin(&app, &shared, "storageadmin").await;
+    let user = register(&app, "storageuser").await;
+
+    let store = Store::new(&dir);
+    store.create_layout().unwrap();
+    let root = store.root();
+    let job = root.join(".repair/jobs/job-test");
+    let backup = root.join(".repair/history/book-test/20260101-job");
+    std::fs::create_dir_all(&job).unwrap();
+    std::fs::write(job.join("package.zip"), b"still pending").unwrap();
+    std::fs::create_dir_all(&backup).unwrap();
+    std::fs::write(backup.join("oread.json"), b"{}").unwrap();
+    let export = dir.join("exports/1");
+    std::fs::create_dir_all(&export).unwrap();
+    std::fs::write(export.join("book.epub"), b"export").unwrap();
+
+    let resp = app
+        .clone()
+        .oneshot(authed_get("/api/library/storage", &user))
+        .await
+        .unwrap();
+    assert_eq!(
+        resp.status(),
+        StatusCode::FORBIDDEN,
+        "普通账号不能看存储维护"
+    );
+
+    let resp = app
+        .clone()
+        .oneshot(authed_get("/api/library/storage", &admin))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = body_json(resp).await;
+    assert_eq!(body["ok"], true, "{body}");
+    assert!(body["temp"]["ttl_days"].is_u64(), "{body}");
+    assert!(body["disk"]["floor_mb"].is_u64(), "{body}");
+    let cleanable = body["cleanable"].as_array().unwrap();
+    assert!(cleanable
+        .iter()
+        .any(|b| b["label"] == "修复暂存" && b["entries"] == 1));
+    assert!(cleanable
+        .iter()
+        .any(|b| b["label"] == "导出残留" && b["bytes"] == 6));
+    let protected = body["protected"].as_array().unwrap();
+    assert!(protected
+        .iter()
+        .any(|b| b["label"] == "修复备份" && b["entries"] == 1));
+
+    // 未过期的修复暂存与备份都不该被清理掉。
+    let resp = app
+        .clone()
+        .oneshot(authed_post("/api/library/storage/clean", "{}", &admin))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK, "{:?}", body_json(resp).await);
+    assert!(job.join("package.zip").is_file(), "未过期的修复暂存不能删");
+    assert!(backup.join("oread.json").is_file(), "修复备份必须受保护");
+    assert!(
+        export.join("book.epub").is_file(),
+        "1 小时内的导出文件不能删"
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// 修复包必须拦截常见但正则容易漏掉的外网/脚本写法（DOM 属性、实体编码）。
+#[tokio::test]
+async fn repair_rejects_dom_remote_resources_and_encoded_javascript() {
+    use std::io::{Cursor, Read, Write};
+
+    use boranlib::library_store::{text_blocks, ChapterItem, OpfMeta, Store, Tier};
+    use zip::write::SimpleFileOptions;
+
+    let dir = temp_dir("repair-active-content");
+    let cfg = test_config(&dir);
+    let shared = db::init_shared(&cfg).await.expect("初始化共享库");
+    let library = db::init_library(&cfg).await.expect("初始化馆藏库");
+    let app = routes::build_router(shared.clone(), library.clone(), cfg);
+    let admin = register_admin(&app, &shared, "repaircontent").await;
+
+    let book_url = "https://local.test/repair-content";
+    let encoded = "https%3A%2F%2Flocal.test%2Frepair-content";
+    let store = Store::new(&dir);
+    store.create_layout().unwrap();
+    let mut meta = OpfMeta::new(book_url, "外链修复书");
+    let item = ChapterItem {
+        id: "ch-0001".into(),
+        href: "chapters/ch-0001-a.xhtml".into(),
+        title: "第一章".into(),
+        url: Some("https://local.test/repair-content/1".into()),
+        is_volume: false,
+    };
+    meta.chapters.push(item.clone());
+    let book_dir = store.ensure_skeleton(Tier::Temp, &meta).await.unwrap();
+    store
+        .write_chapter(&book_dir, "zh", &item, &text_blocks(&["原始正文".into()]))
+        .await
+        .unwrap();
+
+    let resp = app
+        .clone()
+        .oneshot(authed_get(
+            &format!("/api/library/book/repair/export?book_url={encoded}"),
+            &admin,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let package = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap()
+        .to_vec();
+
+    const PAYLOAD: &str = r#"<link rel="stylesheet" href="https://evil.example/a.css"/><img srcset="https://evil.example/b.png 1x"/><video poster="https://evil.example/c.jpg"></video><div style="background-image:url(https://evil.example/d.png)">x</div><a href="java&#x73;cript:alert(1)">x</a><img src="https&#58;//evil.example/e.png"/>"#;
+    let mut src = zip::ZipArchive::new(Cursor::new(package)).unwrap();
+    let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for i in 0..src.len() {
+        let mut entry = src.by_index(i).unwrap();
+        let name = entry.name().unwrap().to_string();
+        let mut data = Vec::new();
+        entry.read_to_end(&mut data).unwrap();
+        if name.ends_with("ch-0001-a.xhtml") {
+            let text = String::from_utf8(data)
+                .unwrap()
+                .replace("</body>", &format!("{PAYLOAD}</body>"));
+            data = text.into_bytes();
+        }
+        out.start_file(name, SimpleFileOptions::default()).unwrap();
+        out.write_all(&data).unwrap();
+    }
+    let package = out.finish().unwrap().into_inner();
+
+    let resp = app
+        .clone()
+        .oneshot(multipart_upload(
+            &format!("/api/library/book/repair/import?book_url={encoded}"),
+            "active.zip",
+            "application/zip",
+            package,
+            &admin,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = body_json(resp).await;
+    let report = &body["report"];
+    let codes: Vec<&str> = report["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["severity"] == "error")
+        .filter_map(|i| i["code"].as_str())
+        .collect();
+    assert!(codes.contains(&"external_resource"), "{report}");
+    assert!(codes.contains(&"active_javascript_url"), "{report}");
+
+    let resp = app
+        .clone()
+        .oneshot(authed_post(
+            "/api/library/book/repair/apply",
+            &serde_json::json!({
+                "job_id": report["job_id"],
+                "revision": report["current_revision"],
+            })
+            .to_string(),
+            &admin,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+    let after = std::fs::read_to_string(book_dir.join("OEBPS/chapters/ch-0001-a.xhtml")).unwrap();
+    assert!(
+        after.contains("原始正文"),
+        "有错误的修复包不能写入原书：{after}"
+    );
+    assert!(!after.contains("evil.example"), "{after}");
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// 书籍信息编辑只保留元数据/封面视图；旧的正文与文件编辑路由已下线。
+#[tokio::test]
+async fn admin_book_info_editor_only_exposes_meta_and_cover() {
+    use boranlib::library_store::{text_blocks, ChapterItem, OpfMeta, Store, Tier};
+
+    let dir = temp_dir("book-info-edit");
+    let cfg = test_config(&dir);
+    let shared = db::init_shared(&cfg).await.expect("初始化共享库");
+    let library = db::init_library(&cfg).await.expect("初始化馆藏库");
+    let app = routes::build_router(shared.clone(), library.clone(), cfg);
+    let admin = register_admin(&app, &shared, "infoadmin").await;
+
+    let book_url = "https://local.test/info-edit";
+    let encoded = "https%3A%2F%2Flocal.test%2Finfo-edit";
+    let store = Store::new(&dir);
+    store.create_layout().unwrap();
+    let mut meta = OpfMeta::new(book_url, "信息编辑测试书");
+    let item = ChapterItem {
+        id: "ch-0001".into(),
+        href: "chapters/ch-0001-a.xhtml".into(),
+        title: "第一章".into(),
+        url: Some("https://local.test/info-edit/1".into()),
+        is_volume: false,
+    };
+    meta.chapters.push(item.clone());
+    let book_dir = store.ensure_skeleton(Tier::Temp, &meta).await.unwrap();
+    store
+        .write_chapter(&book_dir, "zh", &item, &text_blocks(&["正文".into()]))
+        .await
+        .unwrap();
+
+    let resp = app
+        .clone()
+        .oneshot(authed_get(
+            &format!("/api/library/book/edit?book_url={encoded}"),
+            &admin,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = body_json(resp).await;
+    assert_eq!(body["kind"], "text");
+    assert_eq!(body["meta"]["title"], "信息编辑测试书");
+    assert_eq!(body["chapters"].as_array().unwrap().len(), 1);
+
+    // 高级编辑入口已移除，不能再通过旧路由改正文或文件。
+    let resp = app
+        .clone()
+        .oneshot(authed_get(
+            &format!("/api/library/book/edit/files?book_url={encoded}"),
+            &admin,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    let resp = app
+        .oneshot(authed_post(
+            "/api/library/book/edit/chapter",
+            &serde_json::json!({
+                "book_url": book_url,
+                "chapter_url": item.url,
+                "revision": 0,
+                "paragraphs": ["改正文"],
+            })
+            .to_string(),
+            &admin,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
 
     let _ = std::fs::remove_dir_all(dir);
 }

@@ -102,7 +102,6 @@ export function buildReaderProps(engine, s, d) {
       brightness: s.brightness,
       autoOn: s.autoOn,
       autoSpeed: s.autoSpeed,
-      canEdit: s.isAdmin,
       bookUrl: s.book.bookUrl,
       showBookmarks: s.showBookmarks,
       chapterTitle: (s.chapters[s.currentPos] || {}).title || '',
@@ -115,8 +114,6 @@ export function buildReaderProps(engine, s, d) {
       parasCount: s.parasCount,
       showExport: s.showExport,
       exportName: (s.info && s.info.name) || s.book.name || '',
-      showEditor: s.showEditor,
-      editorChapter: (s.current && s.current.url) || '',
     },
     handlers: {
       choose: (pos) => chapters.chooseChapter(pos),
@@ -134,7 +131,6 @@ export function buildReaderProps(engine, s, d) {
       speed: (v) => layout.setAutoSpeed(v),
       bookmarks: cmds.toggleBookmarks,
       search: cmds.toggleBookSearch,
-      edit: cmds.startEdit,
       gotoBookmark: (bm) => chapters.gotoBookmark(bm),
       toast: cmds.showToast,
       gotoSearch: (hit) => chapters.gotoSearchHit(hit),
@@ -144,19 +140,11 @@ export function buildReaderProps(engine, s, d) {
 
   const onClose = (e) => d.setPanel(closePanel(d.getPanel(), e.detail));
   const onCloseExport = () => d.setShowExport(false);
-  const onCloseEditor = () => {
-    const saved = d.getEditorSaved();
-    const pos = d.getCurrentPos();
-    d.setShowEditor(false);
-    // 保存过正文就重拉本章，避免继续显示旧段落。
-    if (saved && pos >= 0) chapters.openChapter(pos);
-  };
-  const onSaved = () => d.setEditorSaved(true);
 
   return {
     session, view, toolbar, handlers, probeProps, panels,
     pendingProbeProps: { blocks: s.pendingBlocks },
     showPendingProbe: !!s.pendingData,
-    onClose, onCloseExport, onCloseEditor, onSaved,
+    onClose, onCloseExport,
   };
 }
