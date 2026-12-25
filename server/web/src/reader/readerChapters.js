@@ -1,6 +1,9 @@
 // 章节加载与跳转：openChapter / fetchContent / 跨章预排版缓存 / 书签与搜索命中定位。
 // 页面状态（current / pages / panel / 进度）全在 Reader.svelte，本模块只通过
 // getter/setter 读写，保证 node --test 下可脱离 DOM 验证。
+
+import { pageIndexForAnchor, sanitizeAnchor } from './readerAnchor.js';
+
 export function createChapterController({
   api,
   describeFailure,
@@ -126,11 +129,15 @@ export function createChapterController({
       await viewport.paginateNow();
       if (myReq !== reqId) return;
       const ratio = clamp01(opts.ratio || 0);
+      const anchor = sanitizeAnchor(opts.anchor);
       const hasPara = opts.para != null && opts.para >= 0;
       if (getIsPaged()) {
         // 分页模式先在数据层定好页码，等页带挂载后再同步 scrollLeft，
         // 否则加载态下没有页带，scrollLeft 会被忽略，首帧会停在第一页。
-        if (hasPara) {
+        const page = anchor ? pageIndexForAnchor(getPages(), anchor) : -1;
+        if (page >= 0) {
+          setPageIndex(clamp(Math.floor(page / getPagesPerView()), 0, getPageCount() - 1));
+        } else if (hasPara) {
           const p = pageForPara(getPages(), opts.para);
           if (p >= 0) {
             setPageIndex(clamp(Math.floor(p / getPagesPerView()), 0, getPageCount() - 1));
@@ -149,7 +156,8 @@ export function createChapterController({
         setContentLoading(false);
         setRestored(true);
         await tick();
-        if (hasPara) await jumpToParagraph(opts.para);
+        if (anchor) await viewport.restoreReadingAnchor(anchor, ratio);
+        else if (hasPara) await jumpToParagraph(opts.para);
         else progress.applyRatio(ratio);
       }
       if (!opts.initial) progress.saveNow(progress.currentRatio());
@@ -225,14 +233,16 @@ export function createChapterController({
     const ratio = clamp01(bm.position);
     setPanel('');
     if (idx === getCurrentPos() && getCurrent()) {
-      // 同章直接复用已有比例定位，不重新请求正文
+      // 同章直接复用已有锚点/比例定位，不重新请求正文
       cancelTurns();
-      progress.applyRatio(ratio);
-      progress.saveNow(ratio);
+      const anchor = sanitizeAnchor(bm.anchor);
+      if (anchor) await viewport.restoreReadingAnchor(anchor, ratio);
+      else progress.applyRatio(ratio);
+      progress.saveNow(progress.currentRatio());
       showToast('已跳到书签位置');
       return;
     }
-    await openChapter(idx, { ratio });
+    await openChapter(idx, { ratio, anchor: bm.anchor });
   }
 
   async function gotoSearchHit(hit) {

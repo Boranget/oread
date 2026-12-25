@@ -133,6 +133,29 @@ window.fetch = undefined;
 
 `SSR 正文在 HTML：是/否` 的硬指标是：**无 JS 模式下可见字符 ≥ 50 且首屏有正文**。满足即说明正文在服务端返回的 HTML 里，不依赖脚本二次渲染。
 
+## 本地阅读器验收脚本
+
+以下脚本只用于本机验收，**会写阅读进度 / 书签**，必须指向测试副本（默认
+`http://127.0.0.1:8090`，数据目录是复制出来的一份），不要对真实用户库运行：
+
+```powershell
+# 长章节性能基线：3 万 / 6 万字章节的首屏、页数、DOM 与翻页长任务
+node perf-reader.mjs
+
+# 单页手指拖动：拖过阈值、拖不够弹回、快速轻扫、反向拖回
+node test-drag.mjs
+
+# 跨端锚点往返：SPA 翻页 → /k 打开同一段 → /k 回写 → SPA 再打开
+node verify-anchor.mjs
+
+# 模拟用户主流程：登录、书架、统计口径、翻页/拖动/书签/滚动恢复、/k 阅读与换字号
+node user-sim.mjs
+```
+
+`perf-reader.mjs` / `test-drag.mjs` / `verify-anchor.mjs` 使用复制数据里的样例书
+`翻页动画样书`；换成自己的测试书时，修改文件顶部的 `BOOK` / `TITLE` 常量。
+`user-sim.mjs` 取书架第一本，可通过 `OREAD_BASE` 指定服务地址。
+
 ## 判定判据
 
 默认阈值（可用参数覆盖）：

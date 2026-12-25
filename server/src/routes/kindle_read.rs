@@ -7,13 +7,15 @@ use axum::http::HeaderMap;
 
 use crate::auth::{AuthUser, UserDb};
 use crate::entities::{BookChapter, BookContent};
+use crate::reading_anchor::ReadingAnchor;
 use crate::state::AppState;
 
 use super::kindle_comic_read::comic_read;
 use super::kindle_pages::{
     chapter_title_lead, cycle_fs, err_page, err_to_page, hot_zones, notice_page, page_css,
-    page_refresh, plan_doc_pages_lead, qlink, read_bar, read_link, read_nav, read_only_css,
-    remember_fs, render_page_html, resolve_fs, resolve_page, toc_link, volume_entry, volume_notice,
+    page_refresh, plan_doc_pages_lead, qlink, read_bar, read_link_at, read_nav,
+    read_only_css, remember_fs, render_page_html, resolve_fs, resolve_page,
+    resolve_page_for_anchor, toc_link, volume_entry, volume_notice,
 };
 use super::kindle_shelf::ensure_chapters;
 use super::kindle_vp::{line_budget, K_MAX_TEXT_CHARS};
@@ -88,7 +90,12 @@ pub(super) async fn read(
     let title = c.title.clone();
     let body_html = c.content.clone();
     // 正文先归一化为语义块：文字按行预算分页，插图单独成页。
-    let blocks = boranlib_ebook::html::to_blocks(body_html.as_deref().unwrap_or(""));
+    // 与 Web 阅读器共用“去掉重复首行标题”的规则，块下标才能和锚点对上。
+    let mut blocks = boranlib_ebook::html::to_blocks(body_html.as_deref().unwrap_or(""));
+    crate::library_store::read::strip_duplicate_title_heading(
+        &mut blocks,
+        title.as_deref().unwrap_or(""),
+    );
     let spec = vp.fs(fs);
     // 每页行数由「正文可用高 ÷ 行高」动态算出；字号/行高已按视口比例缩放
     let budget = line_budget(vp, spec.line);
@@ -104,8 +111,14 @@ pub(super) async fn read(
         K_MAX_TEXT_CHARS,
     );
     let n = pages.len() as i64;
-    let p = resolve_page(q.p, n);
+    // 跨端锚点优先：同一块在字号/视口不同的设备上都能落到包含它的那一页。
+    let req_anchor = ReadingAnchor::from_parts(q.ab, q.ai, q.ao);
+    let p = match req_anchor.and_then(|a| resolve_page_for_anchor(&pages, a)) {
+        Some(idx) => idx as i64 + 1,
+        None => resolve_page(q.p, n),
+    };
     let page = &pages[(p - 1) as usize];
+    let page_anchor = page.anchor;
     let show_title = p == 1;
     let lead = if show_title { lead } else { 0 };
 
@@ -116,6 +129,7 @@ pub(super) async fn read(
         ch,
         p as f64 / n as f64,
         Some(chapters.len() as i64),
+        page_anchor,
     )
     .await;
     let toc_url = toc_link(&q, fs, ch, p, vp);
@@ -126,7 +140,7 @@ pub(super) async fn read(
     }
     // 进度提交已自动化（打开页面即写库），底栏不再有「记录」格
     let next_fs = cycle_fs(fs);
-    let fs_href = read_link(&q, next_fs, ch, p, vp);
+    let fs_href = read_link_at(&q, next_fs, ch, p, page_anchor, vp);
 
     let paras = render_page_html(
         &ch_title,

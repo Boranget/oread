@@ -264,7 +264,7 @@
   <div class="card stats-card">
     <div class="section-head">
       <h3>阅读统计</h3>
-      <span class="page-count">最近 {statsDays} 天 · 按账号统计</span>
+      <span class="page-count">最近 {statsDays} 天 · 按账号统计 · 不含墨水屏</span>
       <div class="page-actions">
         <div class="seg stats-range">
           {#each STATS_DAYS as d}

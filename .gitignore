@@ -38,3 +38,7 @@
 # Phase 0 golden 快照：baseline 入库，current 仅本地 diff
 /scripts/golden/current/
 
+# 本地验收截图（kindle-sim 跑出来的，仅用于本机查看）
+/shots/
+/tools/kindle-sim/shots/
+

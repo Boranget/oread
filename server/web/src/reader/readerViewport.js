@@ -3,6 +3,14 @@
 // 一律通过 getter/setter 注入；paginateSeq 与防抖定时器只在控制器内部。
 // packPages / pageForPara / progress 由调用方注入，纯逻辑可在 node --test 下覆盖。
 
+import {
+  anchorForPara,
+  anchorForView,
+  fragmentForAnchor,
+  pageIndexForAnchor,
+  sanitizeAnchor,
+} from './readerAnchor.js';
+
 export function createViewportController({
   tick,
   getScrollEl,
@@ -185,6 +193,72 @@ export function createViewportController({
     return false;
   }
 
+  // 跨端锚点：分页模式带「块 + 块内偏移」；滚动模式顶部只能精确到段落，
+  // 所以段落内部偏移归 0。没有可识别块时返回 null，调用方回退比例。
+  function captureReadingAnchor() {
+    if (getIsPaged()) return anchorForView(getPages(), getPageIndex(), getPagesPerView());
+    const el = getScrollEl();
+    const para = captureAnchorPara();
+    if (el && para < 0) {
+      // captureAnchorPara 在“顶部落在续段”时返回 -1；这里仍取第一个可见段，
+      // 锚点落在段首，比纯比例稳定，且不会越过章节。
+      const host = el.getBoundingClientRect();
+      for (const node of el.querySelectorAll('[data-para]')) {
+        if (node.getBoundingClientRect().bottom - host.top > 2) {
+          const p = Number(node.dataset.para);
+          if (Number.isInteger(p) && p >= 0) return anchorForPara(getPages(), p);
+          break;
+        }
+      }
+      return null;
+    }
+    return anchorForPara(getPages(), para);
+  }
+
+  async function restoreReadingAnchor(anchor, ratio) {
+    const a = sanitizeAnchor(anchor);
+    if (!a) {
+      progress.applyRatio(ratio);
+      return false;
+    }
+    if (getIsPaged()) {
+      await tick();
+      const page = pageIndexForAnchor(getPages(), a);
+      if (page >= 0) {
+        setPageIndex(
+          Math.min(
+            Math.floor(page / getPagesPerView()),
+            Math.max(0, getPageCount() - 1)
+          )
+        );
+        applyPageScroll();
+        return true;
+      }
+      progress.applyRatio(ratio);
+      return false;
+    }
+    await tick();
+    const el = getScrollEl();
+    if (!el) return false;
+    const f = fragmentForAnchor(getPages(), a);
+    const para = f && f.paraIndex;
+    if (Number.isInteger(para) && para >= 0) {
+      const node = el.querySelector(`[data-para="${para}"]`);
+      if (node) {
+        setSuppress(true);
+        const host = el.getBoundingClientRect();
+        const top = node.getBoundingClientRect().top - host.top + el.scrollTop;
+        el.scrollTop = Math.max(0, top - 6);
+        defer(() => {
+          setSuppress(false);
+        }, 0);
+        return true;
+      }
+    }
+    progress.applyRatio(ratio);
+    return false;
+  }
+
   // 真实视口/字号变化后的重排：先抓段落锚点，重排后用锚点定位。
   async function reflowKeepingPlace(mutate) {
     if (!getScrollEl()) return;
@@ -227,8 +301,10 @@ export function createViewportController({
     paginateNow,
     paginateData,
     captureAnchorPara,
+    captureReadingAnchor,
     applyPageScroll,
     restoreAnchorPage,
+    restoreReadingAnchor,
     reflowKeepingPlace,
     schedulePaginate,
     dispose,

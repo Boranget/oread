@@ -8,12 +8,25 @@
 
 const DURATIONS = [480, 380, 300, 240, 190, 150];
 
+// 单页覆盖翻页比仿真轻，节奏也更接近网文阅读器：一次约 260ms。
+// 连翻时同样逐步缩短，不把按键积压拖成一长串慢动画。
+const COVER_DURATIONS = [260, 220, 180, 150, 130, 110];
+
+function durationFor(ladder, backlog, burst, reducedMotion) {
+  if (reducedMotion) return 1;
+  const urgency = Math.min(6, Math.max(1, Math.abs(Number(backlog) || 0), Number(burst) || 0));
+  return ladder[urgency - 1];
+}
+
 // backlog：相对已提交页的待翻页数，可为负；burst：最近一小段时间内的输入次数。
 // reducedMotion 为真时直接返回 1ms，和 CSS 的 prefers-reduced-motion 保持一致。
 export function turnDuration(backlog, burst = 0, reducedMotion = false) {
-  if (reducedMotion) return 1;
-  const urgency = Math.min(6, Math.max(1, Math.abs(Number(backlog) || 0), Number(burst) || 0));
-  return DURATIONS[urgency - 1];
+  return durationFor(DURATIONS, backlog, burst, reducedMotion);
+}
+
+// 单页覆盖滑动（paged 模式的默认翻页）时长。
+export function coverDuration(backlog, burst = 0, reducedMotion = false) {
+  return durationFor(COVER_DURATIONS, backlog, burst, reducedMotion);
 }
 
 // 一次动画最多跨几页。数字刻意保守：2 页时并成一翻，3~5 页时三页一翻，

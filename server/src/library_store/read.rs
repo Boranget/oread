@@ -126,14 +126,22 @@ fn body_inner(xhtml: &str) -> String {
         .unwrap_or_else(|| xhtml.to_string())
 }
 
-/// 章节 XHTML → 正文块。首行标题与 OPF 里的标题相同时去掉，避免阅读器重复显示。
-pub fn body_blocks(xhtml: &str, title: &str) -> Vec<Block> {
-    let mut blocks = to_blocks(&body_inner(xhtml));
+/// 去掉与章节标题重复的首行标题，避免阅读器重复显示。
+///
+/// Web 阅读器与 `/k` 必须用同一规则：两边都按语义块下标存锚点，
+/// 一边去掉首块、一边保留会让同一锚点落到相邻段落。
+pub fn strip_duplicate_title_heading(blocks: &mut Vec<Block>, title: &str) {
     if let Some(Block::Heading(_, heading)) = blocks.first() {
         if !title.trim().is_empty() && heading.trim() == title.trim() {
             blocks.remove(0);
         }
     }
+}
+
+/// 章节 XHTML → 正文块。首行标题与 OPF 里的标题相同时去掉，避免阅读器重复显示。
+pub fn body_blocks(xhtml: &str, title: &str) -> Vec<Block> {
+    let mut blocks = to_blocks(&body_inner(xhtml));
+    strip_duplicate_title_heading(&mut blocks, title);
     blocks
 }
 
@@ -239,7 +247,7 @@ pub async fn load_chapter(dir: &Path, item: &ChapterItem) -> io::Result<Option<C
 
 #[cfg(test)]
 mod tests {
-    use super::{body_blocks, parse_chapter};
+    use super::{body_blocks, parse_chapter, strip_duplicate_title_heading};
     use boranlib_ebook::html::Block;
 
     #[test]
@@ -254,6 +262,21 @@ mod tests {
                 Block::Paragraph("正文二".into()),
             ]
         );
+    }
+
+    // Web 与 /k 各自取块时必须得到完全相同的块序列（否则锚点会错一段）。
+    #[test]
+    fn web_and_kindle_strip_the_same_title_block() {
+        let body = "<h2>第一章</h2><p>正文一</p><ul><li>甲</li></ul><p>正文二</p>";
+        let xhtml = format!(
+            "<html><head><title>第一章</title></head><body>{body}</body></html>"
+        );
+        let web = body_blocks(&xhtml, "第一章");
+        // /k 拿到的是章节正文 HTML（body 内部），不是整份 XHTML。
+        let mut kindle: Vec<Block> = boranlib_ebook::html::to_blocks(body);
+        strip_duplicate_title_heading(&mut kindle, "第一章");
+        assert_eq!(kindle, web);
+        assert_eq!(kindle.len(), 3, "标题块应被两边同时去掉");
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! /k 路由单测（move-only 从 kindle.rs 拆出）。
 
 use super::*;
+use crate::reading_anchor::ReadingAnchor;
 
 /// `/k` 默认 curated（首屏必须快）；只有显式 all/expanded 才走全量。
 #[test]
@@ -212,9 +213,9 @@ fn plan_doc_pages_keeps_image_order_and_truncates_text() {
     );
     assert!(!truncated);
     assert_eq!(pages.len(), 3, "文字/图片/文字各一页");
-    assert!(matches!(&pages[0], KPage::Text(t) if t.contains("第一段")));
-    assert!(matches!(&pages[1], KPage::Image { src, .. } if src.ends_with("a.jpg")));
-    assert!(matches!(&pages[2], KPage::Text(t) if t.contains("第二段")));
+    assert!(matches!(&pages[0].kind, KPageKind::Text(t) if t.contains("第一段")));
+    assert!(matches!(&pages[1].kind, KPageKind::Image { src, .. } if src.ends_with("a.jpg")));
+    assert!(matches!(&pages[2].kind, KPageKind::Text(t) if t.contains("第二段")));
 
     let (pages, truncated) = plan_doc_pages(
         &blocks,
@@ -224,7 +225,65 @@ fn plan_doc_pages_keeps_image_order_and_truncates_text() {
         2,
     );
     assert!(truncated, "超过字符上限应标记截断");
-    assert!(matches!(&pages[0], KPage::Text(t) if t == "第一"));
+    assert!(matches!(&pages[0].kind, KPageKind::Text(t) if t == "第一"));
+}
+
+/// 分页器必须给每页写上块锚点：首段续页 offset 递增，图片页落在自己的块首。
+#[test]
+fn plan_doc_pages_attaches_block_anchors() {
+    use boranlib_ebook::html::Block;
+
+    let long = "甲".repeat(2000);
+    let blocks = vec![
+        Block::Paragraph(long),
+        Block::Image {
+            src: "oread-img://abc/a.jpg".into(),
+            alt: "图".into(),
+        },
+    ];
+    let (pages, _) = plan_doc_pages(
+        &blocks,
+        &FS_SPECS[1],
+        3,
+        vp().page_w(),
+        K_MAX_TEXT_CHARS,
+    );
+    assert!(pages.len() >= 3, "长段应分多页并有独立图片页");
+    let first = pages[0].anchor.expect("首页必须有锚点");
+    assert_eq!((first.block, first.item, first.offset), (0, 0, 0));
+    let mut last_offset = 0;
+    for page in &pages[..pages.len() - 1] {
+        let a = page.anchor.expect("文字页必须有锚点");
+        assert_eq!((a.block, a.item), (0, 0));
+        assert!(a.offset >= last_offset, "续页 offset 不得回退: {a:?}");
+        last_offset = a.offset;
+    }
+    let image = pages.last().unwrap().anchor.expect("图片页必须有锚点");
+    assert_eq!((image.block, image.item, image.offset), (1, 0, 0));
+}
+
+/// 锚点落到“包含它的那一页”：取最后一个起点不晚于目标的页。
+#[test]
+fn resolve_page_for_anchor_picks_containing_page() {
+    let page = |block, item, offset| KPage {
+        kind: KPageKind::Text(String::new()),
+        anchor: Some(ReadingAnchor { block, item, offset }),
+    };
+    let pages = vec![
+        page(0, 0, 0),
+        page(0, 0, 50),
+        page(0, 1, 0),
+        page(1, 0, 0),
+    ];
+    let find = |block, item, offset| {
+        resolve_page_for_anchor(&pages, ReadingAnchor { block, item, offset })
+    };
+    assert_eq!(find(0, 0, 0), Some(0));
+    assert_eq!(find(0, 0, 49), Some(0));
+    assert_eq!(find(0, 0, 50), Some(1));
+    assert_eq!(find(0, 1, 3), Some(2));
+    assert_eq!(find(1, 0, 999), Some(3));
+    assert_eq!(find(2, 0, 0), Some(3), "超出末页时落到最后一页");
 }
 
 #[test]
@@ -246,8 +305,8 @@ fn plan_doc_pages_renders_divider_as_text() {
     assert!(!truncated);
     let joined: String = pages
         .iter()
-        .filter_map(|p| match p {
-            KPage::Text(t) => Some(t.as_str()),
+        .filter_map(|p| match &p.kind {
+            KPageKind::Text(t) => Some(t.as_str()),
             _ => None,
         })
         .collect::<Vec<_>>()
@@ -294,7 +353,7 @@ fn plan_doc_pages_repeats_table_header_on_each_page() {
     assert!(!truncated);
     assert!(pages.len() >= 2, "表格应按行预算分页");
     for page in &pages {
-        let KPage::Text(t) = page else {
+        let KPageKind::Text(t) = &page.kind else {
             panic!("表格页应为文字页: {page:?}");
         };
         assert!(t.contains("名称 | 值"), "每页都要重复表头: {t}");
@@ -302,8 +361,8 @@ fn plan_doc_pages_repeats_table_header_on_each_page() {
     }
     let joined: String = pages
         .iter()
-        .map(|p| match p {
-            KPage::Text(t) => t.clone(),
+        .map(|p| match &p.kind {
+            KPageKind::Text(t) => t.clone(),
             _ => String::new(),
         })
         .collect();
@@ -341,13 +400,13 @@ fn plan_doc_pages_renders_lists_and_code() {
     );
     assert!(!truncated);
     assert!(
-        matches!(&pages[0], KPage::Text(t) if t.contains("1. 一") && t.contains("◦ 甲")),
+        matches!(&pages[0].kind, KPageKind::Text(t) if t.contains("1. 一") && t.contains("◦ 甲")),
         "列表项应带序号/项目符号"
     );
     assert!(
         pages
             .iter()
-            .any(|p| matches!(p, KPage::Pre(t) if t.contains("    ok();"))),
+            .any(|p| matches!(&p.kind, KPageKind::Pre(t) if t.contains("    ok();"))),
         "代码块应保留缩进"
     );
 }
@@ -1042,6 +1101,9 @@ fn shelf_page_has_header_grid_and_right_aligned_pager() {
             source_id: Some("src".into()),
             chapter_index: 3,
             position: 0.0,
+            anchor_block: None,
+            anchor_item: None,
+            anchor_offset: None,
             total_chapter_num: 10,
             total_chapters: 10,
             reading_progress: 30.0,
@@ -1253,6 +1315,9 @@ fn pagination_links_carry_viewport_params() {
         source: "s".into(),
         ch: Some(3),
         p: Some(2),
+        ab: None,
+        ai: None,
+        ao: None,
         fs: Some(2),
         vw: None,
         vh: None,
@@ -1264,6 +1329,24 @@ fn pagination_links_carry_viewport_params() {
     );
     let toc = toc_link(&q, 2, 3, 2, vp());
     assert!(toc.contains("vw=1072") && toc.contains("vh=1268"), "{toc}");
+    // 字号切换链接带锚点：新字号下按语义块重新定位，而不是直接套用旧页码
+    let at = read_link_at(
+        &q,
+        3,
+        3,
+        3,
+        Some(ReadingAnchor {
+            block: 8,
+            item: 2,
+            offset: 41,
+        }),
+        vp(),
+    );
+    assert!(
+        at.contains("ab=8") && at.contains("ai=2") && at.contains("ao=41"),
+        "{at}"
+    );
+    assert!(!read_link(&q, 2, 3, 3, vp()).contains("ab="), "普通翻页不带锚点");
     // 换尺寸后链接里的参数跟着变
     let small = read_link(&q, 2, 3, 3, vps(1024, 1200));
     assert!(
@@ -1285,6 +1368,9 @@ fn shelf_dedup_collapses_same_title_and_author() {
         source_id: Some("s".into()),
         chapter_index: 0,
         position: 0.0,
+        anchor_block: None,
+        anchor_item: None,
+        anchor_offset: None,
         total_chapter_num: 1,
         total_chapters: 1,
         reading_progress: 0.0,
@@ -1345,6 +1431,9 @@ fn prev_page_from_chapter_start_goes_to_prev_chapter_last_page() {
         source: "s".into(),
         ch: Some(1),
         p: Some(1),
+        ab: None,
+        ai: None,
+        ao: None,
         fs: Some(2),
         vw: None,
         vh: None,
@@ -1528,6 +1617,9 @@ async fn kindle_shelf_hides_non_collection_rows() {
             source_id: None,
             chapter_index: 0,
             position: 0.0,
+            anchor_block: None,
+            anchor_item: None,
+            anchor_offset: None,
             total_chapter_num: 0,
             total_chapters: 0,
             reading_progress: 0.0,
@@ -1557,5 +1649,40 @@ async fn kindle_shelf_hides_non_collection_rows() {
         rows.iter().map(|r| r.book_id.as_str()).collect::<Vec<_>>(),
         vec!["https://keep"],
         "临时书与无馆藏行的书都不应出现在 /k 书架"
+    );
+}
+
+/// 列表块的锚点要带条目序号：同一块里的第二项必须能被跨端定位。
+#[test]
+fn plan_doc_pages_anchors_list_items_by_index() {
+    use boranlib_ebook::html::{Block, ListItem};
+
+    let blocks = vec![Block::List(vec![
+        ListItem {
+            text: "甲".repeat(800),
+            level: 0,
+            ordered: false,
+        },
+        ListItem {
+            text: "乙".repeat(800),
+            level: 0,
+            ordered: false,
+        },
+    ])];
+    let (pages, _) = plan_doc_pages(
+        &blocks,
+        &FS_SPECS[1],
+        3,
+        vp().page_w(),
+        K_MAX_TEXT_CHARS,
+    );
+    let anchors: Vec<_> = pages.iter().filter_map(|p| p.anchor).collect();
+    assert!(
+        anchors.iter().any(|a| a.block == 0 && a.item == 0),
+        "第一项锚点缺失: {anchors:?}"
+    );
+    assert!(
+        anchors.iter().any(|a| a.block == 0 && a.item == 1),
+        "第二项锚点缺失: {anchors:?}"
     );
 }

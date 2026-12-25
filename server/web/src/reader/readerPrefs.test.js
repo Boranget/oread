@@ -18,6 +18,7 @@ function memoryStorage(initial = {}) {
 test('空存储返回默认值', () => {
   assert.deepEqual(loadReaderPrefs(memoryStorage()), {
     readMode: 'scroll',
+    turnAnimation: 'on',
     brightness: 100,
     zhMode: 'off',
     autoSpeed: 3,
@@ -35,6 +36,7 @@ test('非法枚举回退，数值被夹到范围内', () => {
   });
   assert.deepEqual(loadReaderPrefs(s), {
     readMode: 'scroll',
+    turnAnimation: 'on',
     brightness: 100,
     zhMode: 'off',
     autoSpeed: 1,
@@ -45,6 +47,7 @@ test('非法枚举回退，数值被夹到范围内', () => {
 test('合法值原样读出', () => {
   const s = memoryStorage({
     oread_read_mode: 'paged',
+    oread_turn_animation: 'off',
     oread_brightness: '42',
     oread_zh_mode: 't',
     oread_auto_speed: '7',
@@ -52,6 +55,7 @@ test('合法值原样读出', () => {
   });
   assert.deepEqual(loadReaderPrefs(s), {
     readMode: 'paged',
+    turnAnimation: 'off',
     brightness: 42,
     zhMode: 't',
     autoSpeed: 7,

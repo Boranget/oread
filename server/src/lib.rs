@@ -24,6 +24,7 @@ pub mod library_store;
 pub mod library_worker;
 pub mod models;
 pub mod query_class;
+pub mod reading_anchor;
 pub mod routes;
 pub mod service;
 // search_rank 已接入生产搜索排序（books_search_api.rs、books_search_books.rs、

@@ -190,6 +190,54 @@ test('setPage 相邻页在仿真模式下入队而不是直接跳页', async () 
   turns.cancelTurnQueue();
 });
 
+test('单页 paged 用覆盖动画，结束后提交到目标页', async () => {
+  const { turns, st } = makeTurns();
+  st.el = makeEl();
+  st.fade = false;
+  st.spread = false;
+  st.pages = makePages(3);
+  st.pageCount = 3;
+  st.pageIndex = 0;
+  st.current = { content: 'x' };
+
+  const done = turns.animateTurn(
+    { chapterIndex: 0, pageIndex: 1, pages: st.pages },
+    1,
+    260
+  );
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  const turn = turns.getTurn();
+  assert.ok(turn, '应创建覆盖翻页层');
+  assert.equal(turn.mode, 'cover');
+  assert.equal(turn.duration, 260);
+
+  turns.onTurnEnd({ detail: { id: turn.id } });
+  assert.equal(await done, true);
+  assert.equal(st.pageIndex, 1);
+  assert.equal(st.el.scrollLeft, 300);
+  assert.equal(turns.getTurn(), null);
+});
+
+test('双页 paged 仍然直接提交，不创建覆盖层', async () => {
+  const { turns, st } = makeTurns();
+  st.el = makeEl();
+  st.fade = false;
+  st.spread = true;
+  st.pages = makePages(3);
+  st.pageCount = 3;
+  st.current = { content: 'x' };
+
+  const done = await turns.animateTurn(
+    { chapterIndex: 0, pageIndex: 1, pages: st.pages },
+    1,
+    260
+  );
+  assert.equal(done, true);
+  assert.equal(turns.getTurn(), null);
+  assert.equal(st.pageIndex, 1);
+  assert.equal(st.el.scrollLeft, 300);
+});
+
 test('noteNavInput 在 520ms 窗口内累计，上限 12 且只缩短不回长', () => {
   const { turns, st } = makeTurns();
   st.now = 1000;
@@ -231,4 +279,93 @@ test('scroll 模式到底部时 nextPage 进入下一章', () => {
   assert.equal(st.opened.length, 1);
   assert.equal(st.opened[0].pos, 3);
   assert.deepEqual(st.opened[0].opts, { ratio: 0 });
+});
+
+test('beginDrag 只接管单页覆盖模式里的章内相邻页', () => {
+  const { turns, st } = makeTurns({ getIsFade: () => false });
+  st.el = makeEl();
+  st.current = { blocks: [] };
+  st.pages = makePages(3);
+  st.pageCount = 3;
+  st.pageIndex = 1;
+
+  assert.equal(turns.beginDrag(1), true);
+  assert.equal(st.turn.mode, 'cover');
+  assert.equal(st.turn.drag, true);
+  assert.equal(st.turn.dir, 1);
+  assert.equal(st.suppress, true, '拖动期间底层滚动被抑制');
+  turns.cancelTurnQueue();
+
+  st.pageIndex = 2;
+  assert.equal(turns.beginDrag(1), false, '末页不接管');
+  st.pageIndex = 0;
+  assert.equal(turns.beginDrag(-1), false, '首页不接管');
+  st.pageIndex = 1;
+  assert.equal(turns.beginDrag(0), false, '无效方向不接管');
+});
+
+test('beginDrag 在仿真翻页/双页/关闭动画时不接管', () => {
+  const base = () => {
+    const x = makeTurns({ getIsFade: () => false });
+    x.st.el = makeEl();
+    x.st.current = { blocks: [] };
+    x.st.pages = makePages(3);
+    x.st.pageCount = 3;
+    x.st.pageIndex = 1;
+    return x;
+  };
+  let x = base();
+  assert.equal(x.turns.beginDrag(1), true);
+  x.turns.cancelTurnQueue();
+
+  x = makeTurns(); // fade 默认 true
+  x.st.el = makeEl();
+  x.st.current = { blocks: [] };
+  x.st.pages = makePages(3);
+  x.st.pageCount = 3;
+  x.st.pageIndex = 1;
+  assert.equal(x.turns.beginDrag(1), false);
+
+  x = makeTurns({ getIsFade: () => false, getSpread: () => true });
+  x.st.el = makeEl();
+  x.st.current = { blocks: [] };
+  x.st.pages = makePages(3);
+  x.st.pageCount = 3;
+  x.st.pageIndex = 1;
+  assert.equal(x.turns.beginDrag(1), false);
+
+  x = makeTurns({ getIsFade: () => false, getTurnAnimation: () => false });
+  x.st.el = makeEl();
+  x.st.current = { blocks: [] };
+  x.st.pages = makePages(3);
+  x.st.pageCount = 3;
+  x.st.pageIndex = 1;
+  assert.equal(x.turns.beginDrag(1), false);
+});
+
+test('endDrag 过阈值提交下一页，未过阈值弹回原页', async () => {
+  const { turns, st } = makeTurns({ getIsFade: () => false });
+  st.el = makeEl();
+  st.current = { blocks: [] };
+  st.pages = makePages(3);
+  st.pageCount = 3;
+  st.pageIndex = 0;
+
+  assert.equal(turns.beginDrag(1), true);
+  turns.updateDrag(0.4);
+  const done = turns.endDrag(true);
+  turns.onTurnEnd({ detail: { id: st.turn.id } });
+  assert.equal(await done, true);
+  assert.equal(st.pageIndex, 1, '提交后落在目标页');
+  assert.equal(st.turn, null);
+  assert.equal(st.suppress, false);
+
+  assert.equal(turns.beginDrag(1), true);
+  turns.updateDrag(0.1);
+  const back = turns.endDrag(false);
+  turns.onTurnEnd({ detail: { id: st.turn.id } });
+  assert.equal(await back, false);
+  assert.equal(st.pageIndex, 1, '弹回不改变页码');
+  assert.equal(st.turn, null);
+  assert.equal(st.suppress, false);
 });

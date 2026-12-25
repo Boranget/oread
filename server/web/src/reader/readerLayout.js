@@ -25,6 +25,7 @@ export function createLayoutController({
   setFontFamily,
   setTheme,
   setSpreadMode,
+  setTurnAnimation,
   setZhMode,
   setBrightness,
   setAutoSpeed,
@@ -76,6 +77,13 @@ export function createLayoutController({
     cancelTurns();
     applyStyle(() => setSpreadMode(m));
     savePref('spread', m);
+  }
+
+  function setTurnAnimated(on) {
+    const value = on ? 'on' : 'off';
+    cancelTurns();
+    setTurnAnimation(value);
+    savePref('turnAnimation', value);
   }
 
   function setZh(m) {
@@ -133,6 +141,7 @@ export function createLayoutController({
     setWidth: setPageWidth,
     setFontFamily: setFontStack,
     setSpread,
+    setTurnAnimated,
     setZh,
     setBrightness: setBrightnessLevel,
     setAutoSpeed: setAutoSpeedLevel,

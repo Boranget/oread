@@ -53,11 +53,11 @@ test('blocksToParas 展开列表并保留代码块', () => {
     { type: 'code', text: 'fn main() {\n    ok();\n}\n' },
   ];
   assert.deepEqual(blocksToParas(blocks, 'https://a.test/'), [
-    { type: 'li', level: 0, marker: '•', text: '一' },
-    { type: 'li', level: 1, marker: '1.', text: '甲' },
-    { type: 'li', level: 1, marker: '2.', text: '乙' },
-    { type: 'li', level: 0, marker: '•', text: '二' },
-    { type: 'code', text: 'fn main() {\n    ok();\n}' },
+    { type: 'li', level: 0, marker: '•', text: '一', blockIndex: 0, itemIndex: 0 },
+    { type: 'li', level: 1, marker: '1.', text: '甲', blockIndex: 0, itemIndex: 1 },
+    { type: 'li', level: 1, marker: '2.', text: '乙', blockIndex: 0, itemIndex: 2 },
+    { type: 'li', level: 0, marker: '•', text: '二', blockIndex: 0, itemIndex: 3 },
+    { type: 'code', text: 'fn main() {\n    ok();\n}', blockIndex: 1, itemIndex: 0 },
   ]);
 });
 
@@ -69,9 +69,9 @@ test('blocksToParas 按语义块渲染标题、段落与图片', () => {
     { type: 'image', src: 'data:x', alt: '' },
   ];
   assert.deepEqual(blocksToParas(blocks, 'https://a.test/ch/1.html'), [
-    { type: 'heading', level: 2, text: '小标题' },
-    { type: 'text', text: '正文' },
-    { type: 'image', src: 'https://a.test/ch/pic.jpg', alt: '图' },
+    { type: 'heading', level: 2, text: '小标题', blockIndex: 0, itemIndex: 0 },
+    { type: 'text', text: '正文', blockIndex: 1, itemIndex: 0 },
+    { type: 'image', src: 'https://a.test/ch/pic.jpg', alt: '图', blockIndex: 2, itemIndex: 0 },
   ]);
   assert.deepEqual(blocksToParas(null, 'https://a.test/'), []);
 });
@@ -109,11 +109,15 @@ test('blocksToParas 保留表格行列与公式', () => {
         },
       ],
       text: '参数\n名称\nA | ',
+      blockIndex: 0,
+      itemIndex: 0,
     },
-    { type: 'math', mathml: '<math><mi>x</mi></math>', text: 'x' },
+    { type: 'math', mathml: '<math><mi>x</mi></math>', text: 'x', blockIndex: 1, itemIndex: 0 },
   ]);
 });
 
 test('blocksToParas 保留分隔线', () => {
-  assert.deepEqual(blocksToParas([{ type: 'divider' }], 'https://a.test/'), [{ type: 'divider' }]);
+  assert.deepEqual(blocksToParas([{ type: 'divider' }], 'https://a.test/'), [
+    { type: 'divider', blockIndex: 0, itemIndex: 0 },
+  ]);
 });

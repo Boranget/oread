@@ -87,6 +87,7 @@ function makeD({ state: stateOverrides = {}, api = makeApi() } = {}) {
     lineHeight: 1.8,
     theme: 'light',
     readMode: 'fade',
+    turnAnimation: true,
     width: 'auto',
     fontFamily: 'serif',
     zhMode: 'off',

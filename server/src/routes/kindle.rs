@@ -156,6 +156,10 @@ pub struct ReadQ {
     pub(super) source: String,
     pub(super) ch: Option<i64>,
     pub(super) p: Option<i64>,
+    /// 跨端锚点：块 / 列表条目 / 块内字符偏移。有锚点时优先于页码定位。
+    pub(super) ab: Option<i64>,
+    pub(super) ai: Option<i64>,
+    pub(super) ao: Option<i64>,
     pub(super) fs: Option<i64>,
     /// 视口宽/高（CSS px）：请求参数优先，缺参回落环境默认
     pub(super) vw: Option<i64>,

@@ -1,6 +1,7 @@
 <script>
   import { createEventDispatcher, onDestroy } from 'svelte';
   import ReaderPage from './ReaderPage.svelte';
+  import ReaderCoverView from './ReaderCoverView.svelte';
   import ReaderTurnView from './ReaderTurnView.svelte';
   import PageSurface from './PageSurface.svelte';
   import { faceFor } from './readerFaces.js';
@@ -104,6 +105,7 @@
     onScroll = () => {},
     onReaderClick = () => {},
     onTouchStart = () => {},
+    onTouchMove = () => {},
     onTouchEnd = () => {},
     onTouchCancel = () => {},
     onWheel = () => {},
@@ -168,6 +170,7 @@
     on:scroll={onScroll}
     on:click={onReaderClick}
     on:touchstart={onTouchStart}
+    on:touchmove={onTouchMove}
     on:touchend={onTouchEnd}
     on:touchcancel={onTouchCancel}
     on:wheel={onWheel}
@@ -258,7 +261,21 @@
     <div class="rd-gutter" aria-hidden="true"></div>
   {/if}
 
-  {#if isFade && turn}
+  {#if turn && turn.mode === 'cover'}
+    <ReaderCoverView
+      {turn}
+      {viewW}
+      {viewH}
+      {pageW}
+      {fontSize}
+      {lineHeight}
+      {fontStack}
+      {imgState}
+      {onImgError}
+      {retryImage}
+      on:done={(e) => dispatch('turnend', e.detail)}
+    />
+  {:else if isFade && turn}
     <ReaderTurnView
       {turn}
       {viewW}

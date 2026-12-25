@@ -90,6 +90,7 @@ pub(super) async fn comic_read(
         ch,
         p as f64 / n as f64,
         Some(chapters.len() as i64),
+        None,
     )
     .await;
     let (prev, next) = read_nav(q, fs, ch, p, n, chapters.len() as i64, &toc_url, vp);

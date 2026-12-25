@@ -4,7 +4,8 @@
 // 留在控制器内部；页面状态一律通过 getter/setter 注入，不复制状态。
 // tick / 计时器 / 减少动效判断均可注入，纯逻辑可在 node --test 下覆盖。
 
-import { turnDuration, turnStep } from './readerTurn.js';
+import { turnStep } from './readerTurn.js';
+import { TURN_COVER, TURN_NONE, turnDurationFor, turnPlan } from './readerTurnPlan.js';
 import { clamp } from './readerMath.js';
 
 function defaultNow() {
@@ -44,6 +45,7 @@ export function createTurnController({
   getIsPaged,
   getIsFade,
   getSpread,
+  getTurnAnimation = () => true,
   getPageW,
   loadChapterPages,
   schedulePaginate,
@@ -77,10 +79,26 @@ export function createTurnController({
   let navGen = 0;
   // 翻页动画期间图片加载完成会请求重排，先记下来，动画提交后再排。
   let paginatePending = false;
+  // 手指跟随（仅单页覆盖、章内相邻页）：拖动期间先不提交，
+  // 松手后按阈值决定翻过去或弹回。dragState 只存本次拖动的目标。
+  let dragging = false;
+  let dragState = null;
 
   function setTurn(v) {
     turn = v;
     onTurnChange(v);
+  }
+
+  function planFor(backlog = 0, burst = 0) {
+    return turnPlan({
+      paged: getIsPaged(),
+      fade: getIsFade(),
+      spread: getSpread(),
+      animate: getTurnAnimation(),
+      reducedMotion: prefersReducedMotion(),
+      backlog,
+      burst,
+    });
   }
 
   // 取消当前动画与排队中的翻页。重排、跳章、模式切换都走这里，
@@ -89,6 +107,8 @@ export function createTurnController({
     navGen += 1;
     navPending = 0;
     navBurst = 0;
+    dragging = false;
+    dragState = null;
     clearTimer(navBurstTimer);
     navBurstTimer = null;
     paginatePending = false;
@@ -115,7 +135,7 @@ export function createTurnController({
   // 如果当前动画还在播，顺便把它也加速：CSS 动画改 duration 不会重播，
   // 只会按新时长重新计算进度，表现为“页面突然翻快了一点”，不会倒退。
   function noteNavInput() {
-    if (!getIsFade()) return;
+    if (planFor().kind === TURN_NONE) return;
     const t = now();
     if (t - navBurstAt > 520) navBurst = 0;
     navBurst = Math.min(12, navBurst + 1);
@@ -126,7 +146,7 @@ export function createTurnController({
       navBurstTimer = null;
     }, 700);
     if (turn && turn.run) {
-      const next = turnDuration(navPending, navBurst, prefersReducedMotion());
+      const next = turnDurationFor(turn.mode, navPending, navBurst, prefersReducedMotion());
       if (next < turn.duration) setTurn({ ...turn, duration: next });
     }
   }
@@ -186,7 +206,9 @@ export function createTurnController({
       setSuppress(true);
       scrollEl.scrollLeft = getPageIndex() * Math.max(1, getViewW());
     }
-    if (getIsFade()) await nextPaint();
+    // 动画层撤掉前要等底层页带真正画到新页，否则最后一帧可能闪回旧页。
+    // waitPaint 由翻页方案决定，避免这里再判断具体模式。
+    if (turn && turn.waitPaint) await nextPaint();
     if (!id || (turn && turn.id === id)) setTurn(null);
     setSuppress(false);
     const ratio = count > 1 ? getPageIndex() / (count - 1) : 0;
@@ -194,16 +216,21 @@ export function createTurnController({
     if (cross) progress.saveNow(ratio);
   }
 
-  // 一轮翻页动画。非仿真模式直接提交，不创建翻页层。
-  async function animateTurn(target, dir, duration = 480) {
-    if (!getIsFade()) {
+  // 一轮翻页。具体用覆盖、3D 还是直接换页由 turnPlan 决定；
+  // 这里只负责建动画层、等结束、提交，不再判断阅读模式。
+  async function animateTurn(target, dir, duration) {
+    const plan = planFor();
+    if (plan.kind === TURN_NONE) {
       await commitTurn(target, 0);
       return true;
     }
+    const ms = duration || plan.duration;
     const id = ++turnSeq;
     setTurn({
       id,
       run: false,
+      mode: plan.kind,
+      waitPaint: plan.waitPaint,
       dir,
       spread: getSpread(),
       oldIndex: getPageIndex(),
@@ -211,7 +238,7 @@ export function createTurnController({
       newIndex: target.pageIndex,
       newPages: target.pages,
       pageW: getPageW(),
-      duration,
+      duration: ms,
     });
     await tick();
     await nextPaint();
@@ -240,7 +267,7 @@ export function createTurnController({
   // 每一轮动画的旧页都来自 committed，不会拿“还没显示过的页”当动画起点。
   // 连按时一次动画可以跨多页（turnStep），把积压快速消费掉。
   async function pump() {
-    if (turning || navPending === 0) return;
+    if (turning || dragging || navPending === 0) return;
     turning = true;
     const gen = navGen;
     try {
@@ -286,8 +313,8 @@ export function createTurnController({
           };
           consumed = dir;
         }
-        const duration = turnDuration(navPending, navBurst, prefersReducedMotion());
-        const ok = await animateTurn(target, dir, duration);
+        const plan = planFor(navPending, navBurst);
+        const ok = await animateTurn(target, dir, plan.duration);
         if (gen !== navGen) break;
         if (!ok) {
           navPending = 0;
@@ -303,6 +330,112 @@ export function createTurnController({
       }
       if (navPending !== 0 && getCurrent() && !getContentLoading()) void pump();
     }
+  }
+
+  // ---- 手指跟随（单页覆盖、章内相邻页）----
+  // 只接管“当前页 → 下一/上一页”这种确定目标；跨章、双页、仿真翻页都返回 false，
+  // 继续走原有手势/原生滚动，避免拖动到一半才发现没有目标页。
+
+  function beginDrag(dir) {
+    if (dir !== 1 && dir !== -1) return false;
+    if (!getIsPaged() || getIsFade() || getSpread()) return false;
+    if (getTurnAnimation() === false) return false;
+    if (turning || dragging || navPending !== 0) return false;
+    if (!getCurrent() || getContentLoading() || !getScrollEl()) return false;
+    if (planFor().kind !== TURN_COVER) return false;
+    const idx = getPageIndex();
+    if (dir > 0 ? idx >= getPageCount() - 1 : idx <= 0) return false;
+    const target = {
+      chapterIndex: getCurrentPos(),
+      pageIndex: idx + dir,
+      pages: getPages(),
+      data: getCurrent(),
+    };
+    const id = ++turnSeq;
+    dragging = true;
+    dragState = { id, dir, target };
+    // 拖动期间底层页带保持不动，也禁止滚动事件改写页码。
+    // 起点前可能有几像素原生横向滚动，先拨回整页位置。
+    setSuppress(true);
+    const el = getScrollEl();
+    if (el) el.scrollLeft = idx * Math.max(1, getViewW());
+    setTurn({
+      id,
+      run: false,
+      drag: true,
+      dragRelease: false,
+      dragProgress: 0,
+      mode: TURN_COVER,
+      waitPaint: false,
+      dir,
+      spread: false,
+      oldIndex: idx,
+      oldPages: getPages(),
+      newIndex: target.pageIndex,
+      newPages: target.pages,
+      pageW: getPageW(),
+      duration: 0,
+    });
+    return true;
+  }
+
+  // progress：0=还在起点，1=完全翻到目标页。手势层传入 0..1。
+  function updateDrag(progress) {
+    if (!dragging || !turn || !turn.drag) return;
+    const p = clamp(Number(progress) || 0, 0, 1);
+    if (turn.dragProgress === p) return;
+    setTurn({ ...turn, dragProgress: p });
+  }
+
+  // 松手：达阈值就补完剩余距离并提交，否则弹回起点并丢弃这一翻。
+  async function endDrag(commit) {
+    const st = dragState;
+    if (!dragging || !st || !turn || turn.id !== st.id) return false;
+    dragging = false;
+    dragState = null;
+    const { id, dir, target } = st;
+    const p = clamp(Number(turn.dragProgress) || 0, 0, 1);
+    // next：叶面 x 从 (1-p)*W 走向 0；prev：从 p*W 走向 W。
+    const finishAt = commit ? (dir > 0 ? 0 : 1) : dir > 0 ? 1 : 0;
+    const distance = Math.abs(finishAt - p);
+    if (distance < 0.01) {
+      setTurn(null);
+      if (commit) await commitTurn(target, 0);
+      else setSuppress(false);
+      if (navPending !== 0) void pump();
+      return commit;
+    }
+    let settle = null;
+    const ended = new Promise((resolve) => {
+      settle = resolve;
+      turnResolve = resolve;
+    });
+    const ms = Math.max(1, Math.round(planFor().duration * distance));
+    setTurn({
+      ...turn,
+      run: true,
+      dragRelease: true,
+      dragProgress: finishAt,
+      duration: ms,
+      waitPaint: false,
+    });
+    await tick();
+    clearTimer(turnFallback);
+    turnFallback = setTimer(() => settle(false), ms + 400);
+    await ended;
+    clearTimer(turnFallback);
+    turnFallback = null;
+    turnResolve = null;
+    if (!turn || turn.id !== id) return false;
+    if (commit) {
+      await commitTurn(target, id);
+      if (navPending !== 0) void pump();
+      return true;
+    }
+    setTurn(null);
+    setSuppress(false);
+    if (navPending !== 0) void pump();
+    return false;
   }
 
   // 绝对页跳转（自动翻页、页码按钮）。相邻页在仿真模式下走动画，
@@ -393,6 +526,9 @@ export function createTurnController({
     setPage,
     prevPage,
     nextPage,
+    beginDrag,
+    updateDrag,
+    endDrag,
     // 供编排层查询/传递的内部状态（不导出可变引用，避免绕过队列）
     getTurn: () => turn,
     isTurning: () => turning,

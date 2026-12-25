@@ -98,7 +98,9 @@
         <button class:on={days === r} on:click={() => setDays(r)}>{r} 天</button>
       {/each}
     </div>
-    <span class="muted tiny-note wide">按账号统计，数据来自阅读页自动上报</span>
+    <span class="muted tiny-note wide"
+      >按账号统计，数据来自阅读页自动上报；墨水屏阅读（/k）暂不计入</span
+    >
   </div>
 
   {#if error}

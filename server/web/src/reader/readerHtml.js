@@ -46,22 +46,27 @@ export function absImg(raw, base) {
 // 与旧的 HTML 解析路径共用同一套图片加载逻辑。
 export function blocksToParas(blocks, base) {
   const out = [];
-  for (const b of Array.isArray(blocks) ? blocks : []) {
+  const list = Array.isArray(blocks) ? blocks : [];
+  for (let i = 0; i < list.length; i += 1) {
+    const b = list[i];
     const type = String((b && b.type) || '');
+    const push = (para, itemIndex = 0) =>
+      out.push({ ...para, blockIndex: i, itemIndex: Math.max(0, itemIndex) });
     if (type === 'image') {
       const src = absImg(b.src, base);
-      if (src) out.push({ type: 'image', src, alt: String(b.alt || '') });
+      if (src) push({ type: 'image', src, alt: String(b.alt || '') });
     } else if (type === 'heading') {
       const text = String(b.text || '').trim();
-      if (text) out.push({ type: 'heading', level: Number(b.level) || 2, text });
+      if (text) push({ type: 'heading', level: Number(b.level) || 2, text });
     } else if (type === 'paragraph') {
       const text = String(b.text || '').trim();
-      if (text) out.push({ type: 'text', text });
+      if (text) push({ type: 'text', text });
     } else if (type === 'divider') {
-      out.push({ type: 'divider' });
+      push({ type: 'divider' });
     } else if (type === 'list') {
       const items = Array.isArray(b.items) ? b.items : [];
       const counters = [];
+      let itemIndex = 0;
       for (const it of items) {
         const text = String((it && it.text) || '').trim();
         if (!text) continue;
@@ -76,11 +81,12 @@ export function blocksToParas(blocks, base) {
           counters[level] = 0;
           marker = level === 0 ? '•' : level === 1 ? '◦' : '▪';
         }
-        out.push({ type: 'li', level, marker, text });
+        push({ type: 'li', level, marker, text }, itemIndex);
+        itemIndex += 1;
       }
     } else if (type === 'code') {
       const text = String(b.text || '').replace(/[\r\n]+$/, '');
-      if (text.trim()) out.push({ type: 'code', text });
+      if (text.trim()) push({ type: 'code', text });
     } else if (type === 'table') {
       const rows = (Array.isArray(b.rows) ? b.rows : [])
         .map((row) => ({
@@ -99,12 +105,12 @@ export function blocksToParas(blocks, base) {
         const text = [caption, ...rows.map((r) => r.cells.map((c) => c.text).join(' | '))]
           .filter(Boolean)
           .join('\n');
-        out.push({ type: 'table', caption, rows, text });
+        push({ type: 'table', caption, rows, text });
       }
     } else if (type === 'math') {
       const mathml = String(b.mathml || '').trim();
       const text = String(b.text || '').trim();
-      if (mathml || text) out.push({ type: 'math', mathml, text });
+      if (mathml || text) push({ type: 'math', mathml, text });
     }
   }
   return out;

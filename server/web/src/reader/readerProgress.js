@@ -2,6 +2,7 @@
 // 从 Reader.svelte 原样下沉，页面状态通过 getter/setter 注入，便于单测。
 
 import { clamp, clamp01 } from './readerMath.js';
+import { anchorForPara, anchorForView } from './readerAnchor.js';
 
 export function createProgressTracker({
   setProgress,
@@ -11,6 +12,8 @@ export function createProgressTracker({
   getViewW,
   getPageCount,
   getPageIndex,
+  getPages,
+  getPagesPerView,
   setPageIndex,
   getSuppress,
   setSuppress,
@@ -78,6 +81,20 @@ export function createProgressTracker({
     return max > 0 ? clamp01(el.scrollTop / max) : 0;
   }
 
+  function currentAnchor() {
+    if (getPos() < 0) return null;
+    if (isPaged()) return anchorForView(getPages(), getPageIndex(), getPagesPerView());
+    const el = getScrollEl();
+    if (!el) return null;
+    const host = el.getBoundingClientRect();
+    for (const node of el.querySelectorAll('[data-para]')) {
+      if (node.getBoundingClientRect().bottom - host.top > 2) {
+        return anchorForPara(getPages(), Number(node.dataset.para));
+      }
+    }
+    return null;
+  }
+
   function persist(pos, ratio, keepalive = false) {
     if (pos < 0) return;
     lastSaveAt = now();
@@ -87,6 +104,7 @@ export function createProgressTracker({
           book_id: getBookUrl(),
           chapter_index: pos,
           position: clamp01(ratio),
+          anchor: currentAnchor(),
           total_chapters: getChapterCount(),
         },
         keepalive
@@ -99,7 +117,12 @@ export function createProgressTracker({
     try {
       storage().setItem(
         key(getBookUrl()),
-        JSON.stringify({ chapter_index: getPos(), position: ratio, at: now() })
+        JSON.stringify({
+          chapter_index: getPos(),
+          position: ratio,
+          anchor: currentAnchor(),
+          at: now(),
+        })
       );
     } catch {
       /* 本地存储不可用时忽略 */

@@ -117,7 +117,11 @@ export function createBootController({
       // 先渲染阅读容器，再加载正文：分页模式必须先有容器宽度/高度才能测量列数
       setTocLoading(false);
       await tick();
-      await openChapter(resolved.start, { ratio: resolved.ratio, initial: true });
+      await openChapter(resolved.start, {
+        ratio: resolved.ratio,
+        anchor: prog && prog.anchor,
+        initial: true,
+      });
     } catch (e) {
       setTocError(describeFailure(e, '读取目录'));
     } finally {

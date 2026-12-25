@@ -5,6 +5,7 @@ use axum::http::{header::SET_COOKIE, HeaderMap, HeaderValue, StatusCode};
 use crate::entities::BookChapter;
 use crate::error::AppError;
 use crate::models::BookshelfItem;
+use crate::reading_anchor::ReadingAnchor;
 
 use super::kindle_vp::{
     k_vp_js, para_gap_px, toc_page_size, FsSpec, ShelfGrid, K_GUARD_JS, K_PROBE_JS,
@@ -461,12 +462,15 @@ pub(super) fn shelf_grid(items: &[BookshelfItem], grid: &ShelfGrid, fs: usize, v
         for b in chunk {
             let title = b.title.clone().unwrap_or_else(|| "未命名".into());
             let source_id = b.source_id.clone().unwrap_or_default();
+            let anchor =
+                ReadingAnchor::from_parts(b.anchor_block, b.anchor_item, b.anchor_offset);
             let read = qlink(
                 &format!(
-                    "/k/read?book={}&source={}&ch={}&p=1",
+                    "/k/read?book={}&source={}&ch={}&p=1{}",
                     qenc(&b.book_id),
                     qenc(&source_id),
-                    b.chapter_index
+                    b.chapter_index,
+                    anchor_query(anchor)
                 ),
                 fs,
                 vp,
@@ -673,15 +677,37 @@ pub(super) fn resolve_page(p: Option<i64>, n: i64) -> i64 {
     }
 }
 
+/// 锚点的 URL 后缀（无锚点为空串）。同一套参数在 SPA/`/k` 间表示块内位置。
+pub(super) fn anchor_query(anchor: Option<ReadingAnchor>) -> String {
+    match anchor {
+        Some(a) => format!("&ab={}&ai={}&ao={}", a.block, a.item, a.offset),
+        None => String::new(),
+    }
+}
+
 /// 阅读页内部链接：始终带目标档位的 `fs`，切档后不会被当前档位拼成重复参数。
 pub(super) fn read_link(q: &ReadQ, fs: usize, ch: i64, p: i64, vp: Vp) -> String {
+    read_link_at(q, fs, ch, p, None, vp)
+}
+
+/// 带锚点的阅读页链接：切字号/回到书架再打开时优先按语义块定位，
+/// 避免“第 37 页”在新字号下落到别的正文。
+pub(super) fn read_link_at(
+    q: &ReadQ,
+    fs: usize,
+    ch: i64,
+    p: i64,
+    anchor: Option<ReadingAnchor>,
+    vp: Vp,
+) -> String {
     qlink(
         &format!(
-            "/k/read?book={}&source={}&ch={}&p={}",
+            "/k/read?book={}&source={}&ch={}&p={}{}",
             qenc(&q.book),
             qenc(&q.source),
             ch,
-            p
+            p,
+            anchor_query(anchor)
         ),
         fs,
         vp,
@@ -1021,12 +1047,59 @@ pub(super) fn paginate_lines_lead(
     pages
 }
 
-/// `/k` 的一页：文字页、预格式化页或整页插图。
+/// `/k` 一页的渲染内容。
 #[derive(Debug)]
-pub(super) enum KPage {
+pub(super) enum KPageKind {
     Text(String),
     Pre(String),
     Image { src: String, alt: String },
+}
+
+/// `/k` 的一页：内容 + 页首对应的语义块锚点。
+///
+/// 锚点与内容放在同一个结构里，避免分页器再维护一条容易错位的平行数组；
+/// 图片/表格等不可切分的块锚点固定为块首（offset=0）。
+#[derive(Debug)]
+pub(super) struct KPage {
+    pub kind: KPageKind,
+    pub anchor: Option<ReadingAnchor>,
+}
+
+impl KPage {
+    pub(super) fn text(text: impl Into<String>, anchor: Option<ReadingAnchor>) -> Self {
+        Self {
+            kind: KPageKind::Text(text.into()),
+            anchor,
+        }
+    }
+
+    pub(super) fn pre(text: impl Into<String>, anchor: Option<ReadingAnchor>) -> Self {
+        Self {
+            kind: KPageKind::Pre(text.into()),
+            anchor,
+        }
+    }
+
+    pub(super) fn image(src: String, alt: String, anchor: Option<ReadingAnchor>) -> Self {
+        Self {
+            kind: KPageKind::Image { src, alt },
+            anchor,
+        }
+    }
+}
+
+/// 页首锚点与目标锚点的先后关系（块 → 条目 → 块内偏移）。
+/// 用于把跨端锚点落到“包含它的那一页”：取最后一个起点不晚于目标的页。
+pub(super) fn resolve_page_for_anchor(pages: &[KPage], target: ReadingAnchor) -> Option<usize> {
+    let mut hit = None;
+    for (i, page) in pages.iter().enumerate() {
+        if let Some(a) = page.anchor {
+            if a.page_starts_at_or_before(target) {
+                hit = Some(i);
+            }
+        }
+    }
+    hit
 }
 
 /// 正文块 → `/k` 页表。文字按行预算分页，插图单独成页（一张一页），
@@ -1056,8 +1129,32 @@ pub(super) fn plan_doc_pages_lead(
 ) -> (Vec<KPage>, bool) {
     use boranlib_ebook::html::Block;
 
+    /// 文字缓冲里的一段来自哪个语义块：页首落在 `text[start..end]` 时，
+    /// 用 `content_start` 之后的字符数换算块内偏移。列表条的标记（`• `）不算正文。
+    struct TextSeg {
+        start: usize,
+        end: usize,
+        content_start: usize,
+        block: i64,
+        item: i64,
+    }
+
+    fn anchor_at(segments: &[TextSeg], text: &str, at: usize) -> Option<ReadingAnchor> {
+        // 页首通常落在段内；正好落在段边界时归到后一段的块首。
+        let seg = segments
+            .iter()
+            .find(|s| at >= s.start && at < s.end)
+            .or_else(|| segments.iter().find(|s| at <= s.start))?;
+        let from = seg.content_start.min(at);
+        if from > at || !text.is_char_boundary(from) || !text.is_char_boundary(at) {
+            return ReadingAnchor::new(seg.block, seg.item, 0);
+        }
+        ReadingAnchor::new(seg.block, seg.item, text[from..at].chars().count() as i64)
+    }
+
     fn flush(
         text: &mut String,
+        segments: &mut Vec<TextSeg>,
         pages: &mut Vec<KPage>,
         spec: &FsSpec,
         budget: usize,
@@ -1069,13 +1166,25 @@ pub(super) fn plan_doc_pages_lead(
             return;
         }
         for (s, e) in paginate_lines_lead(text, spec, budget, *lead, text_w) {
-            pages.push(KPage::Text(text[s..e].to_string()));
+            let anchor = anchor_at(segments, text, s);
+            pages.push(KPage::text(text[s..e].to_string(), anchor));
         }
         *lead = 0;
         text.clear();
+        segments.clear();
     }
 
-    fn push_text(t: &str, text: &mut String, remaining: &mut usize, truncated: &mut bool) {
+    #[allow(clippy::too_many_arguments)] // 分页上下文+锚点元数据，拆开反而更长
+    fn push_text(
+        t: &str,
+        block: i64,
+        item: i64,
+        prefix: usize,
+        text: &mut String,
+        segments: &mut Vec<TextSeg>,
+        remaining: &mut usize,
+        truncated: &mut bool,
+    ) {
         let t = t.trim();
         if t.is_empty() {
             return;
@@ -1084,28 +1193,40 @@ pub(super) fn plan_doc_pages_lead(
             *truncated = true;
             return;
         }
+        let start = text.len();
         let count = t.chars().count();
-        if count > *remaining {
+        let body = if count > *remaining {
             let cut = t
                 .char_indices()
                 .nth(*remaining)
                 .map(|(i, _)| i)
                 .unwrap_or(t.len());
             text.push_str(&t[..cut]);
-            text.push('\n');
             *truncated = true;
             *remaining = 0;
+            cut
         } else {
             text.push_str(t);
-            text.push('\n');
             *remaining -= count;
-        }
+            t.len()
+        };
+        text.push('\n');
+        // 截断时按实际写入的正文长度记录；标记前缀只在列表条生效。
+        let content_start = (start + prefix).min(start + body);
+        segments.push(TextSeg {
+            start,
+            end: text.len(),
+            content_start,
+            block,
+            item,
+        });
     }
 
     /// 表格按行转文本：表头在每页重复，按行预算分页，不做横向滚动。
     #[allow(clippy::too_many_arguments)] // 与表格分页渲染共享调用方上下文，参数较多但均不可省略
     fn push_table(
         table: &boranlib_ebook::html::Table,
+        block: i64,
         pages: &mut Vec<KPage>,
         spec: &FsSpec,
         budget: usize,
@@ -1114,6 +1235,8 @@ pub(super) fn plan_doc_pages_lead(
         remaining: &mut usize,
         truncated: &mut bool,
     ) {
+        // 表格没有块内字符偏移语义：整张表（含跨页）都锚在块首。
+        let anchor = ReadingAnchor::new(block, 0, 0);
         let em = line_em(spec, text_w);
         let budget = budget.max(1);
         let caption = table
@@ -1191,7 +1314,7 @@ pub(super) fn plan_doc_pages_lead(
         for line in &body {
             let need = pre_lines(line, em).min(budget);
             if cur_has_body && used + need > budget {
-                pages.push(KPage::Text(std::mem::take(&mut cur)));
+                pages.push(KPage::text(std::mem::take(&mut cur), anchor));
                 start(&mut cur, &mut used, None, 0);
             }
             cur.push_str(line);
@@ -1199,13 +1322,13 @@ pub(super) fn plan_doc_pages_lead(
             used += need;
             cur_has_body = true;
             if used >= budget {
-                pages.push(KPage::Text(std::mem::take(&mut cur)));
+                pages.push(KPage::text(std::mem::take(&mut cur), anchor));
                 start(&mut cur, &mut used, None, 0);
                 cur_has_body = false;
             }
         }
         if cur_has_body || (pages.is_empty() && !cur.trim().is_empty()) {
-            pages.push(KPage::Text(cur));
+            pages.push(KPage::text(cur, anchor));
         }
     }
 
@@ -1215,17 +1338,20 @@ pub(super) fn plan_doc_pages_lead(
         budget: usize,
         lead: usize,
         text_w: usize,
-    ) -> Vec<String> {
+    ) -> Vec<(String, usize)> {
         let em = line_em(spec, text_w);
         let budget = budget.max(1);
         let mut cur_budget = budget.saturating_sub(lead).max(1);
         let mut pages = Vec::new();
         let mut cur = String::new();
+        let mut cur_offset = 0usize;
+        let mut consumed = 0usize;
         let mut used = 0usize;
         for line in text.split('\n') {
             let need = pre_lines(line, em).min(budget);
             if used + need > cur_budget && !cur.is_empty() {
-                pages.push(std::mem::take(&mut cur));
+                pages.push((std::mem::take(&mut cur), cur_offset));
+                cur_offset = consumed;
                 used = 0;
                 cur_budget = budget;
             }
@@ -1233,35 +1359,48 @@ pub(super) fn plan_doc_pages_lead(
                 cur.push('\n');
             }
             cur.push_str(line);
+            consumed += line.chars().count() + 1;
             used += need;
             if used >= cur_budget {
-                pages.push(std::mem::take(&mut cur));
+                pages.push((std::mem::take(&mut cur), cur_offset));
+                cur_offset = consumed;
                 used = 0;
                 cur_budget = budget;
             }
         }
         if !cur.is_empty() {
-            pages.push(cur);
+            pages.push((cur, cur_offset));
         }
         if pages.is_empty() {
-            pages.push(String::new());
+            pages.push((String::new(), 0));
         }
         pages
     }
 
     let mut pages = Vec::new();
     let mut text = String::new();
+    let mut segments: Vec<TextSeg> = Vec::new();
     let mut remaining = max_chars;
     let mut truncated = false;
     let mut lead = lead;
-    for block in blocks {
+    for (block_index, block) in blocks.iter().enumerate() {
+        let bi = block_index as i64;
         match block {
             Block::Heading(_, t) | Block::Paragraph(t) => {
-                push_text(t, &mut text, &mut remaining, &mut truncated);
+                push_text(
+                    t,
+                    bi,
+                    0,
+                    0,
+                    &mut text,
+                    &mut segments,
+                    &mut remaining,
+                    &mut truncated,
+                );
             }
             Block::List(items) => {
                 let mut counters: Vec<usize> = Vec::new();
-                for item in items {
+                for (item_index, item) in items.iter().enumerate() {
                     let level = (item.level as usize).min(8);
                     counters.truncate(level + 1);
                     while counters.len() < level + 1 {
@@ -1278,16 +1417,30 @@ pub(super) fn plan_doc_pages_lead(
                             _ => "▪".to_string(),
                         }
                     };
+                    let line = format!("{marker} {}", item.text);
+                    let prefix = marker.len() + 1;
                     push_text(
-                        &format!("{marker} {}", item.text),
+                        &line,
+                        bi,
+                        item_index as i64,
+                        prefix,
                         &mut text,
+                        &mut segments,
                         &mut remaining,
                         &mut truncated,
                     );
                 }
             }
             Block::Code(t) => {
-                flush(&mut text, &mut pages, spec, budget, &mut lead, text_w);
+                flush(
+                    &mut text,
+                    &mut segments,
+                    &mut pages,
+                    spec,
+                    budget,
+                    &mut lead,
+                    text_w,
+                );
                 if remaining == 0 {
                     truncated = true;
                     continue;
@@ -1309,23 +1462,42 @@ pub(super) fn plan_doc_pages_lead(
                 if code.trim().is_empty() {
                     continue;
                 }
-                for chunk in paginate_pre(&code, spec, budget, lead, text_w) {
-                    pages.push(KPage::Pre(chunk));
+                for (chunk, offset) in paginate_pre(&code, spec, budget, lead, text_w) {
+                    let anchor = ReadingAnchor::new(bi, 0, offset as i64);
+                    pages.push(KPage::pre(chunk, anchor));
                 }
                 lead = 0;
             }
             Block::Image { src, alt } => {
-                flush(&mut text, &mut pages, spec, budget, &mut lead, text_w);
-                pages.push(KPage::Image {
-                    src: src.clone(),
-                    alt: alt.clone(),
-                });
+                flush(
+                    &mut text,
+                    &mut segments,
+                    &mut pages,
+                    spec,
+                    budget,
+                    &mut lead,
+                    text_w,
+                );
+                pages.push(KPage::image(
+                    src.clone(),
+                    alt.clone(),
+                    ReadingAnchor::new(bi, 0, 0),
+                ));
                 lead = 0;
             }
             Block::Table(table) => {
-                flush(&mut text, &mut pages, spec, budget, &mut lead, text_w);
+                flush(
+                    &mut text,
+                    &mut segments,
+                    &mut pages,
+                    spec,
+                    budget,
+                    &mut lead,
+                    text_w,
+                );
                 push_table(
                     table,
+                    bi,
                     &mut pages,
                     spec,
                     budget,
@@ -1336,16 +1508,42 @@ pub(super) fn plan_doc_pages_lead(
                 );
             }
             Block::Divider => {
-                push_text("———", &mut text, &mut remaining, &mut truncated);
+                push_text(
+                    "———",
+                    bi,
+                    0,
+                    0,
+                    &mut text,
+                    &mut segments,
+                    &mut remaining,
+                    &mut truncated,
+                );
             }
             Block::Math { text: math, .. } => {
-                push_text(math, &mut text, &mut remaining, &mut truncated);
+                push_text(
+                    math,
+                    bi,
+                    0,
+                    0,
+                    &mut text,
+                    &mut segments,
+                    &mut remaining,
+                    &mut truncated,
+                );
             }
         }
     }
-    flush(&mut text, &mut pages, spec, budget, &mut lead, text_w);
+    flush(
+        &mut text,
+        &mut segments,
+        &mut pages,
+        spec,
+        budget,
+        &mut lead,
+        text_w,
+    );
     if pages.is_empty() {
-        pages.push(KPage::Text(String::new()));
+        pages.push(KPage::text(String::new(), None));
     }
     (pages, truncated)
 }
@@ -1394,8 +1592,8 @@ pub(super) fn render_page_html(
         ));
     }
     let gap = para_gap_px(spec.line);
-    match page {
-        KPage::Text(cur) => {
+    match &page.kind {
+        KPageKind::Text(cur) => {
             let mut first_para = true;
             for para in cur.split('\n') {
                 let para = para.trim();
@@ -1413,7 +1611,7 @@ pub(super) fn render_page_html(
                 ));
             }
         }
-        KPage::Pre(cur) => {
+        KPageKind::Pre(cur) => {
             let mt = if show_title && lead > 0 { gap } else { 0 };
             out.push_str(&format!(
                 "<pre style=\"font-family:monospace;font-size:{size}px;line-height:{line}px;white-space:pre-wrap;word-wrap:break-word;text-align:left;margin:{mt}px 0 0\">{cur}</pre>",
@@ -1423,7 +1621,7 @@ pub(super) fn render_page_html(
                 cur = esc(cur)
             ));
         }
-        KPage::Image { src, alt } => {
+        KPageKind::Image { src, alt } => {
             // 插图单独成页，走与漫画相同的图片代理（墨水屏灰度/限宽在服务端生成）。
             let proxy = format!(
                 "/api/book/image?source={}&book_url={}&chapter_url={}&url={}&eink=1",

@@ -6,6 +6,7 @@
   export let show = false;
   export let readMode = 'scroll';
   export let spreadMode = 'auto';
+  export let turnAnimation = true;
   export let effFont = 18;
   export let effLine = 1.75;
   export let fontFamily = 'serif';
@@ -52,6 +53,13 @@
             {#each ['auto', 'on', 'off'] as m}
               <button class:on={spreadMode === m} on:click={() => dispatch('spread', m)}>{spreadName[m]}</button>
             {/each}
+          </div>
+        </div>
+        <div class="panel-row">
+          <span>翻页动画</span>
+          <div class="seg small">
+            <button class:on={turnAnimation} on:click={() => dispatch('animation', true)}>开</button>
+            <button class:on={!turnAnimation} on:click={() => dispatch('animation', false)}>关</button>
           </div>
         </div>
       {/if}
@@ -133,7 +141,7 @@
 
       <p class="rd-muted small-note">
         左 1/3 上一页，右 1/3 下一页，中间显隐控制栏；上下滑到边界快速切章；长按正文可选中复制。
-        双页在宽屏（≥1080px）自动开启，也可以强制单页/双页；仿真模式会做 3D 翻页动画。
+        双页在宽屏（≥1080px）自动开启，也可以强制单页/双页；单页「翻页」会让新页从右侧滑上来盖住旧页，「仿真」则做 3D 翻页动画。
         字号/行距/配色/模式/页宽/字体族保存到账号设置，本机保留一份用于离线兜底；亮度、字形、速度、跨页仅存本机。
       </p>
       <p class="rd-muted small-note desk-only">

@@ -26,6 +26,7 @@
   show={state.showPanel}
   readMode={state.readMode}
   spreadMode={state.spreadMode}
+  turnAnimation={state.turnAnimation}
   effFont={state.effFont}
   effLine={state.effLine}
   fontFamily={state.fontFamily}
@@ -39,6 +40,7 @@
   on:close={() => dispatch('close', 'panel')}
   on:mode={(e) => handlers.mode(e.detail)}
   on:spread={(e) => handlers.spread(e.detail)}
+  on:animation={(e) => handlers.animation(e.detail)}
   on:font-step={(e) => handlers.fontStep(e.detail)}
   on:line-step={(e) => handlers.lineStep(e.detail)}
   on:font-family={(e) => handlers.fontFamily(e.detail)}
@@ -60,6 +62,7 @@
   chapterTitle={state.chapterTitle}
   hasContent={state.hasContent}
   getRatio={state.getRatio}
+  getAnchor={state.getAnchor}
   on:close={() => dispatch('close', 'bookmarks')}
   on:goto={(e) => handlers.gotoBookmark(e.detail)}
   on:toast={(e) => handlers.toast(e.detail)}

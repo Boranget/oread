@@ -39,6 +39,9 @@ pub struct ProgressQ {
     chapter_index: Option<i64>,
     position: Option<f64>,
     total_chapters: Option<i64>,
+    /// 跨端阅读位置（块 + 条目 + 块内偏移）；旧客户端不传时保持 `None`。
+    #[serde(default)]
+    anchor: Option<crate::reading_anchor::ReadingAnchor>,
 }
 
 /// 书架列表 SQL。`position` 必须显式 `CAST(... AS REAL)`：`COALESCE(rp.position, 0)`
@@ -49,6 +52,7 @@ pub(crate) const SHELF_LIST_SQL: &str = "SELECT bs.book_id, COALESCE(bm.name, bs
      COALESCE(bm.author, bs.author) as author, COALESCE(bm.cover_url, bs.cover) as cover, \
      bs.source_id, \
      COALESCE(rp.chapter_index, 0) as chapter_index, CAST(COALESCE(rp.position, 0) AS REAL) as position, \
+     rp.anchor_block, rp.anchor_item, rp.anchor_offset, \
      COALESCE(NULLIF(bm.total_chapter_num, 0), bst.total_chapters, 0) as total_chapter_num, \
      COALESCE(NULLIF(bm.total_chapter_num, 0), bst.total_chapters, 0) as total_chapters, \
      CASE WHEN COALESCE(NULLIF(bm.total_chapter_num, 0), bst.total_chapters, 0) > 0 \

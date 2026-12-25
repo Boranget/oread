@@ -1713,6 +1713,7 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
     "book_id": "https://example.com/book/123",
     "chapter_index": 12,
     "position": 0.6,
+    "anchor": { "block": 87, "item": 0, "offset": 42 },
     "chapter_title": "第十二章",
     "note": "这里提到伏笔",
     "created_at": "2026-11-02 11:30:00"
@@ -1726,6 +1727,7 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
 | `book_id` | string | 否 | 书籍 URL |
 | `chapter_index` | integer | 否 | 0 基章节下标（见 2.2） |
 | `position` | number | 否 | 章内位置 0..1（见 2.1） |
+| `anchor` | object \| null | 是 | 跨端锚点；旧书签为 `null`，客户端回退 `position` |
 | `chapter_title` | string | 是 | 章节标题快照；可空 |
 | `note` | string | 是 | 备注；可空 |
 | `created_at` | string | 否 | UTC `datetime('now')` 字符串 |
@@ -1741,12 +1743,13 @@ Rust 结构体凡未标注 `skip_serializing_if` 的 `Option<T>` 字段，**JSON
 | `book_id` | string | 是 | 书籍 URL；`trim` 后不能为空 |
 | `chapter_index` | integer | 否 | 默认 0；必须 ≥ 0 |
 | `position` | number | 否 | 默认 0；**必须 0..=1 的有限数**（NaN/Infinity/越界 → 400） |
+| `anchor` | object | 否 | `{block,item,offset}`，均须非负整数 |
 | `chapter_title` | string | 否 | 标题快照 |
 | `note` | string | 否 | 备注；最多 **2000 字符**（按 Unicode 字符数） |
 
 - 成功 `200`：返回**新增的单个 `Bookmark` 对象**（字段同上表），不是 `{ok,id}`。
 - 错误：
-  - `400 {"error":"book_id 不能为空"}` / `"chapter_index 必须大于等于 0"` / `"position 必须是 0..1 的章内比例"` / `"note 最多 2000 字"`。
+  - `400 {"error":"book_id 不能为空"}` / `"chapter_index 必须大于等于 0"` / `"position 必须是 0..1 的章内比例"` / `"anchor 的 block/item/offset 必须是非负整数"` / `"note 最多 2000 字"`。
   - JSON 非法 → 400/422 纯文本；`401`；`500`。
 - 行为：**纯 INSERT，不做 upsert**；同一本书同一章同一位置可产生多条记录。创建时间由 DB 写入 UTC。
 
@@ -3209,6 +3212,7 @@ token 无效/过期/文件已删除 → `401`（鉴权中间件）；token 在�
 {
   "chapter_index": 12,
   "position": 0.6,
+  "anchor": { "block": 87, "item": 0, "offset": 42 },
   "total_chapters": 300,
   "percent": 4.2,
   "updated_at": "2026-11-02 11:30:00"
@@ -3219,6 +3223,7 @@ token 无效/过期/文件已删除 → `401`（鉴权中间件）；token 在�
 |---|---|---|---|
 | `chapter_index` | integer | 否 | 0 基章节下标 |
 | `position` | number | 否 | 0..1 章内位置（原样返回） |
+| `anchor` | object \| null | 是 | 跨端锚点 `{block,item,offset}`；旧记录为 `null`，客户端回退 `position` |
 | `total_chapters` | integer | 否 | 优先 `book_meta.total_chapter_num`，为 0 时回退 `book_stats.total_chapters`，都无则 0 |
 | `percent` | number | 否 | `(chapter_index + clamp(position,0,1)) / total_chapters * 100`，**已含章内比例**，钳制 0..100；无记录 0 |
 | `updated_at` | string | 是 | UTC 时间字符串；无记录 `null` |
@@ -3226,7 +3231,7 @@ token 无效/过期/文件已删除 → `401`（鉴权中间件）；token 在�
 - 无记录时固定返回：
 
 ```json
-{ "chapter_index": 0, "position": 0, "total_chapters": 0, "percent": 0.0, "updated_at": null }
+{ "chapter_index": 0, "position": 0, "anchor": null, "total_chapters": 0, "percent": 0.0, "updated_at": null }
 ```
 
 （`total_chapters` 仍会尝试从 `book_meta` 读取，有值则返回该值，上例假设无元数据。）
@@ -3244,17 +3249,18 @@ token 无效/过期/文件已删除 → `401`（鉴权中间件）；token 在�
 | `book_id` | string | 是 | 书籍 URL |
 | `chapter_index` | integer | 否 | 默认 0；负数被压成 0 |
 | `position` | number | 否 | 默认 0；**只接受 0..1**（`0`/`1` 合法）；负数、`>1`、NaN 一律 400 |
+| `anchor` | object | 否 | 跨端锚点 `{block,item,offset}`，三者均须为非负整数；`block/item` 是本章语义块与列表条目下标，`offset` 是块内 Unicode 字符偏移 |
 | `total_chapters` | integer | 否 | 若 >0，覆盖 `book_meta.total_chapter_num` 用于统计；否则回退读取 |
 
 - 成功 `200`：
 
 ```json
-{ "ok": true, "chapter_index": 12, "position": 0.6 }
+{ "ok": true, "chapter_index": 12, "position": 0.6, "anchor": { "block": 87, "item": 0, "offset": 42 } }
 ```
 
 （`position` 是**归一化后**的值。）
 
-- 错误：缺 `book_id` / JSON 非法 → 400/422 纯文本；`position` 越界 → `400 position 必须是 0..1 的章内比例`；`401`；`500`。
+- 错误：缺 `book_id` / JSON 非法 → 400/422 纯文本；`position` 越界 → `400 position 必须是 0..1 的章内比例`；`anchor` 分量为负 → `400 anchor 的 block/item/offset 必须是非负整数`；`401`；`500`。
 - 行为：
   - upsert `reading_progress`（按 `book_id`），刷新 `updated_at`（UTC）。
   - 同时 upsert `book_stats`：`read_chapters = MAX(现有, chapter_index + 1)`，`last_read_at = now`，`total_chapters` 仅在 >0 时覆盖（[bookshelf.rs](../server/src/routes/bookshelf.rs#L365-L420)）。
@@ -4009,7 +4015,7 @@ token 无效/过期/文件已删除 → `401`（鉴权中间件）；token 在�
 | 22 | POST | `/api/bookshelf` | JWT | 否 | `book_id,source_id?,name?,author?,cover?` | `{ok}` |
 | 23 | DELETE | `/api/bookshelf` | JWT | 否 | `book_id` | `{ok}` |
 | 24 | GET | `/api/bookshelf/progress` | JWT | 否 | `book_id` | 进度对象 |
-| 25 | POST | `/api/bookshelf/progress` | JWT | 否 | `book_id,chapter_index?,position?,total_chapters?` | `{ok,chapter_index,position}` |
+| 25 | POST | `/api/bookshelf/progress` | JWT | 否 | `book_id,chapter_index?,position?,anchor?,total_chapters?` | `{ok,chapter_index,position,anchor}` |
 | 26 | GET | `/api/replace-rules` | JWT | 否 | — | `ReplaceRule[]` |
 | 27 | POST | `/api/replace-rules` | JWT | 否 | `ReplaceRule` | `{ok,id}` |
 | 28 | DELETE | `/api/replace-rules/delete` | JWT | 否 | `id` | `{ok}` |

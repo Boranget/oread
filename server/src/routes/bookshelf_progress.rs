@@ -9,6 +9,7 @@ use sqlx::SqlitePool;
 
 use crate::auth::{AuthUser, UserDb};
 use crate::error::{AppError, AppResult};
+use crate::reading_anchor::ReadingAnchor;
 use crate::state::AppState;
 
 use super::{BookIdQ, ProgressQ};
@@ -40,6 +41,7 @@ pub(crate) async fn record_progress(
     chapter_index: i64,
     position: f64,
     total_chapters: Option<i64>,
+    anchor: Option<ReadingAnchor>,
 ) -> sqlx::Result<()> {
     let ci = chapter_index.max(0);
     let pos = if position.is_finite() {
@@ -47,17 +49,32 @@ pub(crate) async fn record_progress(
     } else {
         0.0
     };
-    // 内容没变 → rows_affected = 0，后面据此决定是否刷新 book_stats.last_read_at
+    let (ab, ai, ao) = match anchor {
+        Some(a) => (Some(a.block), Some(a.item), Some(a.offset)),
+        None => (None, None, None),
+    };
+    // 内容没变 → rows_affected = 0，后面据此决定是否刷新 book_stats.last_read_at。
+    // 锚点也算内容：同一页重复渲染不写脏，翻页只改锚点也必须落库。
     let changed = sqlx::query(
-        "INSERT INTO reading_progress (book_id, chapter_index, position) VALUES (?1,?2,?3) \
+        "INSERT INTO reading_progress \
+         (book_id, chapter_index, position, anchor_block, anchor_item, anchor_offset) \
+         VALUES (?1,?2,?3,?4,?5,?6) \
          ON CONFLICT(book_id) DO UPDATE SET chapter_index=excluded.chapter_index, \
-         position=excluded.position, updated_at=datetime('now') \
+         position=excluded.position, anchor_block=excluded.anchor_block, \
+         anchor_item=excluded.anchor_item, anchor_offset=excluded.anchor_offset, \
+         updated_at=datetime('now') \
          WHERE reading_progress.chapter_index IS NOT excluded.chapter_index \
-            OR reading_progress.position IS NOT excluded.position",
+            OR reading_progress.position IS NOT excluded.position \
+            OR reading_progress.anchor_block IS NOT excluded.anchor_block \
+            OR reading_progress.anchor_item IS NOT excluded.anchor_item \
+            OR reading_progress.anchor_offset IS NOT excluded.anchor_offset",
     )
     .bind(book_id)
     .bind(ci)
     .bind(pos)
+    .bind(ab)
+    .bind(ai)
+    .bind(ao)
     .execute(pool)
     .await?
     .rows_affected()
@@ -113,6 +130,20 @@ pub(crate) async fn record_progress(
     Ok(())
 }
 
+/// 锚点各分量必须非负；`None` 表示这次上报不带位置（回退比例）。
+pub(crate) fn validate_anchor(
+    anchor: Option<ReadingAnchor>,
+) -> Result<Option<ReadingAnchor>, AppError> {
+    match anchor {
+        None => Ok(None),
+        Some(a) => ReadingAnchor::new(a.block, a.item, a.offset)
+            .map(Some)
+            .ok_or_else(|| {
+                AppError::BadRequest("anchor 的 block/item/offset 必须是非负整数".to_string())
+            }),
+    }
+}
+
 /// 校验并返回章内比例：只接受 0..=1 的有限值（`0`、`1`、`1.0` 合法；`61`、负数、NaN 拒绝）。
 pub(crate) fn validate_position(position: f64) -> Result<f64, AppError> {
     if position.is_finite() && (0.0..=1.0).contains(&position) {
@@ -130,9 +161,11 @@ pub async fn get_progress(
     db: UserDb,
     Query(q): Query<BookIdQ>,
 ) -> AppResult<Json<serde_json::Value>> {
-    let row: Option<(i64, f64, Option<String>)> = sqlx::query_as(
-        "SELECT chapter_index, position, updated_at FROM reading_progress WHERE book_id = ?",
-    )
+    let row: Option<(i64, f64, Option<i64>, Option<i64>, Option<i64>, Option<String>)> =
+        sqlx::query_as(
+            "SELECT chapter_index, position, anchor_block, anchor_item, anchor_offset, updated_at \
+             FROM reading_progress WHERE book_id = ?",
+        )
     .bind(&q.book_id)
     .fetch_optional(&db.0)
     .await?;
@@ -159,16 +192,17 @@ pub async fn get_progress(
         total,
     );
     match row {
-        Some((ci, pos, updated_at)) => Ok(Json(json!({
+        Some((ci, pos, ab, ai, ao, updated_at)) => Ok(Json(json!({
             "chapter_index": ci,
             "position": pos,
+            "anchor": ReadingAnchor::from_parts(ab, ai, ao),
             "total_chapters": total,
             "percent": percent,
             "updated_at": updated_at,
         }))),
         None => Ok(Json(json!({
-            "chapter_index": 0, "position": 0, "total_chapters": total,
-            "percent": 0.0, "updated_at": null
+            "chapter_index": 0, "position": 0, "anchor": null,
+            "total_chapters": total, "percent": 0.0, "updated_at": null
         }))),
     }
 }
@@ -182,11 +216,21 @@ pub async fn set_progress(
 ) -> AppResult<Json<serde_json::Value>> {
     let chapter_index = q.chapter_index.unwrap_or(0).max(0);
     let position = validate_position(q.position.unwrap_or(0.0))?;
-    record_progress(&db.0, &q.book_id, chapter_index, position, q.total_chapters).await?;
+    let anchor = validate_anchor(q.anchor)?;
+    record_progress(
+        &db.0,
+        &q.book_id,
+        chapter_index,
+        position,
+        q.total_chapters,
+        anchor,
+    )
+    .await?;
 
     Ok(Json(json!({
         "ok": true,
         "chapter_index": chapter_index,
         "position": position,
+        "anchor": anchor,
     })))
 }

@@ -8,6 +8,7 @@
   export let chapterTitle = '';
   export let hasContent = false;
   export let getRatio = () => 0;
+  export let getAnchor = () => null;
 
   const dispatch = createEventDispatcher();
 
@@ -57,6 +58,7 @@
         book_id: bookUrl,
         chapter_index: currentPos,
         position: ratio,
+        anchor: getAnchor(),
         chapter_title: chapterTitle,
         ...(note ? { note } : {}),
       });
@@ -119,7 +121,7 @@
         bind:value={bmNote}
         on:keydown={(e) => e.key === 'Enter' && !bmBusy && addBookmark()}
       />
-      <p class="rd-muted small-note">书签按账号保存；位置使用当前章节 + 0–1 的章内比例，和阅读进度同一套量纲。</p>
+      <p class="rd-muted small-note">书签按账号保存；位置优先用段落锚点，旧书签回退章内比例，和阅读进度同一套定位。</p>
       {#if bmErr}<p class="rd-error">{bmErr}</p>{/if}
       {#if !bookmarks.length}
         <p class="rd-muted">{bmLoading ? '读取书签…' : '还没有书签。翻到想标记的位置，点「加当前页书签」。'}</p>

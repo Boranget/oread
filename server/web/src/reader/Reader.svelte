@@ -63,6 +63,7 @@
   // 本机阅读偏好（模式/亮度/字形/速度/跨页）统一从 readerPrefs 读取。
   const localPrefs = loadReaderPrefs();
   let readMode = localPrefs.readMode;
+  let turnAnimation = localPrefs.turnAnimation;
   let brightness = localPrefs.brightness;
   let zhMode = localPrefs.zhMode;
   let autoSpeed = localPrefs.autoSpeed;
@@ -120,6 +121,7 @@
     getWidth: () => width, setWidth: (v) => (width = v),
     getFontFamily: () => fontFamily, setFontFamily: (v) => (fontFamily = v),
     getReadMode: () => readMode, setReadMode: (v) => (readMode = v),
+    getTurnAnimation: () => turnAnimation === 'on', setTurnAnimation: (v) => (turnAnimation = v),
     getBrightness: () => brightness, setBrightness: (v) => (brightness = v),
     getZhMode: () => zhMode, setZhMode: (v) => (zhMode = v),
     getAutoSpeed: () => autoSpeed, setAutoSpeed: (v) => (autoSpeed = v),
@@ -283,7 +285,7 @@
 
   // 模板属性：每轮由快照一次性装配，模板只做解构。
   $: p = buildReaderProps(engine, {
-    book, theme, panel, readMode, spreadMode, width, brightness, zhMode, autoOn, autoSpeed,
+    book, theme, panel, readMode, turnAnimation: turnAnimation === 'on', spreadMode, width, brightness, zhMode, autoOn, autoSpeed,
     fontFamily, effFont, effLine, effSpread, isPaged, isFade, isAdmin, isTemp, collecting, toast, turn,
     tocLoading, tocError, current, currentPos, chapters, info, contentLoading, contentError,
     chapterEmpty, emptyTitle, emptyHint, nextPos, prevPos, pages, pageIndex, pageCount,

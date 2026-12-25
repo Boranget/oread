@@ -53,6 +53,8 @@ export function buildBlocks(data, pos, paras, meta, mode, list, fallbackName = '
     {
       type: 'meta',
       paraIndex: -1,
+      blockIndex: -1,
+      itemIndex: -1,
       author: (meta && meta.author) || '',
       origin: (meta && meta.origin_name) || '',
       chapter: pos + 1,
@@ -61,7 +63,7 @@ export function buildBlocks(data, pos, paras, meta, mode, list, fallbackName = '
     },
   ];
   const title = titleFor(data, pos, mode, meta, list, fallbackName);
-  if (title) out.push({ type: 'title', paraIndex: -1, text: title });
+  if (title) out.push({ type: 'title', paraIndex: -1, blockIndex: -1, itemIndex: -1, text: title });
   for (let i = 0; i < paras.length; i += 1) out.push({ ...paras[i], paraIndex: i });
   return out;
 }

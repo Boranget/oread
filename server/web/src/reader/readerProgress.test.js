@@ -13,6 +13,15 @@ function makeTracker(overrides = {}) {
     pos: 0,
     bookUrl: 'book-1',
     chapters: 2,
+    pages: [
+      {
+        fragments: [
+          { paraIndex: 0, blockIndex: 0, itemIndex: -1, charStart: 0 },
+          { paraIndex: 1, blockIndex: 1, itemIndex: -1, charStart: 0 },
+        ],
+      },
+    ],
+    pagesPerView: 1,
     restored: true,
     now: 0,
     calls: [],
@@ -35,6 +44,8 @@ function makeTracker(overrides = {}) {
     getViewW: () => st.viewW,
     getPageCount: () => st.pageCount,
     getPageIndex: () => st.pageIndex,
+    getPages: () => st.pages,
+    getPagesPerView: () => st.pagesPerView,
     setPageIndex: (i) => {
       st.pageIndex = i;
     },
@@ -103,6 +114,7 @@ test('recordRatio 写本地并按 30s 节流上报', () => {
   assert.deepEqual(JSON.parse(storage.data['oread_progress:book-1']), {
     chapter_index: 0,
     position: 0.4,
+    anchor: null,
     at: base,
   });
   st.now = base + 1000;
@@ -115,7 +127,13 @@ test('recordRatio 写本地并按 30s 节流上报', () => {
 
 test('flushSave 仅在已恢复且进章后补发，saveNow 夹取比例', () => {
   const { tracker, st } = makeTracker();
-  st.el = { scrollTop: 30, scrollHeight: 130, clientHeight: 100 };
+  st.el = {
+    scrollTop: 30,
+    scrollHeight: 130,
+    clientHeight: 100,
+    querySelectorAll: () => [],
+    getBoundingClientRect: () => ({ top: 0 }),
+  };
   st.restored = false;
   tracker.flushSave(true);
   assert.equal(st.calls.length, 0);
@@ -168,4 +186,20 @@ test('onScroll 更新页码并延迟吸附整页', () => {
   st.deferred[0]();
   assert.equal(st.pageIndex, 1);
   assert.deepEqual(scrolled, [{ left: 300, behavior: 'smooth' }]);
+});
+
+test('分页进度上报携带页首块锚点', () => {
+  const { tracker, st } = makeTracker({ isPaged: () => true });
+  st.pages = [
+    {
+      fragments: [
+        { paraIndex: 0, blockIndex: -1, itemIndex: 0, charStart: 0 },
+        { paraIndex: 1, blockIndex: 3, itemIndex: 2, charStart: 40 },
+      ],
+    },
+  ];
+  st.pageIndex = 0;
+  tracker.saveNow(0.2);
+  assert.equal(st.calls.length, 1);
+  assert.deepEqual(st.calls[0].p.anchor, { block: 3, item: 2, offset: 40 });
 });

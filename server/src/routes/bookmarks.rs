@@ -11,6 +11,7 @@ use sqlx::SqlitePool;
 
 use crate::auth::{AuthUser, UserDb};
 use crate::error::{AppError, AppResult};
+use crate::reading_anchor::ReadingAnchor;
 use crate::state::AppState;
 
 pub fn routes() -> Router<AppState> {
@@ -19,16 +20,48 @@ pub fn routes() -> Router<AppState> {
         .route("/api/bookmarks/delete", delete(remove))
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub struct Bookmark {
     pub id: i64,
     pub book_id: String,
     pub chapter_index: i64,
     pub position: f64,
+    /// 跨端位置：块 + 条目 + 块内字符偏移；旧数据为 `None`，客户端回退 position。
+    pub anchor: Option<ReadingAnchor>,
     pub chapter_title: Option<String>,
     pub note: Option<String>,
     pub created_at: String,
+}
+
+/// 数据库行：锚点拆成三列，读出来再合成对外 JSON 的 `anchor` 对象。
+#[derive(Debug, Clone, sqlx::FromRow)]
+struct BookmarkRow {
+    id: i64,
+    book_id: String,
+    chapter_index: i64,
+    position: f64,
+    anchor_block: Option<i64>,
+    anchor_item: Option<i64>,
+    anchor_offset: Option<i64>,
+    chapter_title: Option<String>,
+    note: Option<String>,
+    created_at: String,
+}
+
+impl From<BookmarkRow> for Bookmark {
+    fn from(r: BookmarkRow) -> Self {
+        Self {
+            id: r.id,
+            book_id: r.book_id,
+            chapter_index: r.chapter_index,
+            position: r.position,
+            anchor: ReadingAnchor::from_parts(r.anchor_block, r.anchor_item, r.anchor_offset),
+            chapter_title: r.chapter_title,
+            note: r.note,
+            created_at: r.created_at,
+        }
+    }
 }
 
 #[derive(Deserialize, Default)]
@@ -44,6 +77,8 @@ pub struct NewBookmark {
     pub chapter_index: i64,
     #[serde(default)]
     pub position: f64,
+    #[serde(default)]
+    pub anchor: Option<ReadingAnchor>,
     #[serde(default)]
     pub chapter_title: Option<String>,
     #[serde(default)]
@@ -69,6 +104,13 @@ pub(crate) fn validate_new(q: &NewBookmark) -> AppResult<()> {
             "position 必须是 0..1 的章内比例".into(),
         ));
     }
+    if let Some(a) = q.anchor {
+        if ReadingAnchor::new(a.block, a.item, a.offset).is_none() {
+            return Err(AppError::BadRequest(
+                "anchor 的 block/item/offset 必须是非负整数".into(),
+            ));
+        }
+    }
     if q.note.as_deref().map(|s| s.chars().count()).unwrap_or(0) > 2000 {
         return Err(AppError::BadRequest("note 最多 2000 字".into()));
     }
@@ -76,43 +118,58 @@ pub(crate) fn validate_new(q: &NewBookmark) -> AppResult<()> {
 }
 
 pub(crate) async fn insert_bookmark(pool: &SqlitePool, q: &NewBookmark) -> sqlx::Result<Bookmark> {
-    sqlx::query_as(
-        "INSERT INTO bookmarks (book_id, chapter_index, position, chapter_title, note) \
-         VALUES (?1,?2,?3,?4,?5) \
-         RETURNING id, book_id, chapter_index, position, chapter_title, note, created_at",
+    let (ab, ai, ao) = match q.anchor {
+        Some(a) => (Some(a.block), Some(a.item), Some(a.offset)),
+        None => (None, None, None),
+    };
+    let row: BookmarkRow = sqlx::query_as(
+        "INSERT INTO bookmarks \
+         (book_id, chapter_index, position, anchor_block, anchor_item, anchor_offset, \
+          chapter_title, note) \
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8) \
+         RETURNING id, book_id, chapter_index, position, anchor_block, anchor_item, \
+          anchor_offset, chapter_title, note, created_at",
     )
     .bind(q.book_id.trim())
     .bind(q.chapter_index)
     .bind(q.position)
+    .bind(ab)
+    .bind(ai)
+    .bind(ao)
     .bind(&q.chapter_title)
     .bind(&q.note)
     .fetch_one(pool)
-    .await
+    .await?;
+    Ok(row.into())
 }
 
 pub(crate) async fn list_bookmarks(
     pool: &SqlitePool,
     book_id: Option<&str>,
 ) -> sqlx::Result<Vec<Bookmark>> {
-    match book_id.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(id) => {
-            sqlx::query_as(
-                "SELECT id, book_id, chapter_index, position, chapter_title, note, created_at \
-                 FROM bookmarks WHERE book_id = ?1 ORDER BY created_at DESC, id DESC",
-            )
-            .bind(id)
-            .fetch_all(pool)
-            .await
-        }
-        None => {
-            sqlx::query_as(
-                "SELECT id, book_id, chapter_index, position, chapter_title, note, created_at \
-                 FROM bookmarks ORDER BY created_at DESC, id DESC",
-            )
-            .fetch_all(pool)
-            .await
-        }
-    }
+    let rows: Vec<BookmarkRow> =
+        match book_id.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(id) => {
+                sqlx::query_as(
+                    "SELECT id, book_id, chapter_index, position, anchor_block, anchor_item, \
+                     anchor_offset, chapter_title, note, created_at \
+                     FROM bookmarks WHERE book_id = ?1 ORDER BY created_at DESC, id DESC",
+                )
+                .bind(id)
+                .fetch_all(pool)
+                .await?
+            }
+            None => {
+                sqlx::query_as(
+                    "SELECT id, book_id, chapter_index, position, anchor_block, anchor_item, \
+                     anchor_offset, chapter_title, note, created_at \
+                     FROM bookmarks ORDER BY created_at DESC, id DESC",
+                )
+                .fetch_all(pool)
+                .await?
+            }
+        };
+    Ok(rows.into_iter().map(Bookmark::from).collect())
 }
 
 async fn list(
@@ -161,6 +218,11 @@ mod tests {
             book_id: "https://x.com/book/1".into(),
             chapter_index: 3,
             position: 0.5,
+            anchor: Some(ReadingAnchor {
+                block: 7,
+                item: 0,
+                offset: 12,
+            }),
             chapter_title: Some("第三章".into()),
             note: Some("标记".into()),
         }
@@ -202,6 +264,7 @@ mod tests {
         sqlx::query(
             "CREATE TABLE bookmarks (id INTEGER PRIMARY KEY AUTOINCREMENT, book_id TEXT NOT NULL, \
              chapter_index INTEGER NOT NULL DEFAULT 0, position REAL NOT NULL DEFAULT 0, \
+             anchor_block INTEGER, anchor_item INTEGER, anchor_offset INTEGER, \
              chapter_title TEXT, note TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')))",
         )
         .execute(&pool)
@@ -220,6 +283,15 @@ mod tests {
         insert_bookmark(&pool, &other).await.unwrap();
         let rows = list_bookmarks(&pool, Some("b1")).await.unwrap();
         assert_eq!(rows.len(), 2);
+        assert_eq!(
+            rows[0].anchor,
+            Some(ReadingAnchor {
+                block: 7,
+                item: 0,
+                offset: 12
+            }),
+            "书签锚点必须完整往返"
+        );
         assert_eq!(rows[0].chapter_index, 2);
         assert_eq!(rows[1].chapter_index, 1);
         let all = list_bookmarks(&pool, None).await.unwrap();

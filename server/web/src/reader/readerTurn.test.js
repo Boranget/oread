@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { turnDuration, turnStep } from './readerTurn.js';
+import { coverDuration, turnDuration, turnStep } from './readerTurn.js';
 
 test('单次翻页 480ms、只跨一页', () => {
   assert.equal(turnDuration(1, 1), 480);
@@ -40,6 +40,14 @@ test('连翻时一次动画合并多页，但不会超过待翻页数', () => {
   for (let n = 1; n <= 30; n += 1) {
     assert.ok(turnStep(n) <= n, `step(${n}) 不应超过待翻页数`);
   }
+});
+
+test('单页覆盖翻页默认 260ms，连翻逐步缩短', () => {
+  assert.equal(coverDuration(1, 1), 260);
+  assert.equal(coverDuration(2, 2), 220);
+  assert.equal(coverDuration(20, 20), 110);
+  assert.equal(coverDuration(undefined, undefined), 260);
+  assert.equal(coverDuration(1, 1, true), 1);
 });
 
 test('reduced motion 直接使用 1ms', () => {

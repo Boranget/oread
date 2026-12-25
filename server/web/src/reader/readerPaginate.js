@@ -12,6 +12,12 @@
 
 const EPS = 0.5;
 
+// 锚点偏移统一按 Unicode 码点计数（与 Rust 的 char 计数一致）；
+// 行盒切分用的是 JS 字符串下标（UTF-16），这里只转换锚点，不改变切页。
+function codePointOffset(text, utf16Index) {
+  return Array.from(String(text || '').slice(0, Math.max(0, utf16Index))).length;
+}
+
 function sumHeights(rows) {
   return (rows || []).reduce((n, r) => n + (r.height || 0), 0);
 }
@@ -36,6 +42,9 @@ function fragmentForLines(m, start, end) {
   return {
     type,
     paraIndex: m.paraIndex,
+    blockIndex: m.blockIndex,
+    itemIndex: m.itemIndex,
+    charStart: codePointOffset(m.text, from),
     text: (m.text || '').slice(from, to),
     first: isFirst,
     last: end >= lines.length,
@@ -50,6 +59,9 @@ function fragmentForTable(m, start, end, includeCaption) {
   return {
     type: 'table',
     paraIndex: m.paraIndex,
+    blockIndex: m.blockIndex,
+    itemIndex: m.itemIndex,
+    charStart: 0,
     caption: includeCaption ? m.caption || '' : '',
     rows: [...headers.map((h) => h.row), ...body.slice(start, end).map((r) => r.row)],
     headerCount: headers.length,
@@ -65,6 +77,9 @@ function fragmentForWhole(m) {
   const out = {
     type: m.type,
     paraIndex: m.paraIndex,
+    blockIndex: m.blockIndex,
+    itemIndex: m.itemIndex,
+    charStart: 0,
     text: m.text || '',
     first: true,
     last: true,

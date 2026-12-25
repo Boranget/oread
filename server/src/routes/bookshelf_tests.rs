@@ -22,7 +22,8 @@ async fn shelf_list_decodes_without_progress() {
          cover_url TEXT, total_chapter_num INTEGER)",
         "CREATE TABLE book_stats (book_id TEXT PRIMARY KEY, total_chapters INTEGER)",
         "CREATE TABLE reading_progress (book_id TEXT PRIMARY KEY, chapter_index INTEGER, \
-         position REAL, updated_at TEXT)",
+         position REAL, anchor_block INTEGER, anchor_item INTEGER, anchor_offset INTEGER, \
+         updated_at TEXT)",
     ] {
         sqlx::query(ddl).execute(&pool).await.expect("ddl");
     }
@@ -107,7 +108,8 @@ async fn shelf_progress_includes_intra_chapter_position() {
          cover_url TEXT, total_chapter_num INTEGER)",
         "CREATE TABLE book_stats (book_id TEXT PRIMARY KEY, total_chapters INTEGER)",
         "CREATE TABLE reading_progress (book_id TEXT PRIMARY KEY, chapter_index INTEGER, \
-         position REAL, updated_at TEXT)",
+         position REAL, anchor_block INTEGER, anchor_item INTEGER, anchor_offset INTEGER, \
+         updated_at TEXT)",
     ] {
         sqlx::query(ddl).execute(&pool).await.expect("ddl");
     }
@@ -178,7 +180,8 @@ async fn record_progress_is_idempotent() {
         "CREATE TABLE book_meta (book_url TEXT PRIMARY KEY, name TEXT, \
          total_chapter_num INTEGER)",
         "CREATE TABLE reading_progress (book_id TEXT PRIMARY KEY, chapter_index INTEGER, \
-         position REAL, updated_at TEXT)",
+         position REAL, anchor_block INTEGER, anchor_item INTEGER, anchor_offset INTEGER, \
+         updated_at TEXT)",
         "CREATE TABLE book_stats (book_id TEXT PRIMARY KEY, name TEXT, total_chapters INTEGER, \
          read_chapters INTEGER, last_read_at TEXT)",
     ] {
@@ -204,7 +207,7 @@ async fn record_progress_is_idempotent() {
     .unwrap();
 
     // 同一页重复渲染：两行的时间戳都不得变化
-    record_progress(&pool, "b1", 0, 0.0, Some(30))
+    record_progress(&pool, "b1", 0, 0.0, Some(30), None)
         .await
         .expect("record");
     let (ci, pos, at): (i64, f64, String) =
@@ -221,7 +224,7 @@ async fn record_progress_is_idempotent() {
     assert_eq!(last, "2000-01-01 00:00:00", "内容未变时不得刷新阅读时间");
 
     // 翻到下一章：进度与统计都要更新，read_chapters 取较大值
-    record_progress(&pool, "b1", 1, 0.5, Some(30))
+    record_progress(&pool, "b1", 1, 0.5, Some(30), None)
         .await
         .expect("record");
     let (ci2, pos2, at2): (i64, f64, String) =
@@ -238,4 +241,21 @@ async fn record_progress_is_idempotent() {
             .unwrap();
     assert_eq!(rc, 2, "read_chapters = 章号 + 1");
     assert_ne!(last2, "2000-01-01 00:00:00", "进度变化时刷新最近阅读");
+
+    // 章号/比例不变、只有锚点变化时也必须落库（翻页后停在段落中间）
+    let anchor = crate::reading_anchor::ReadingAnchor {
+        block: 4,
+        item: 1,
+        offset: 12,
+    };
+    record_progress(&pool, "b1", 1, 0.5, Some(30), Some(anchor))
+        .await
+        .expect("record anchor");
+    let (ab, ai, ao): (Option<i64>, Option<i64>, Option<i64>) = sqlx::query_as(
+        "SELECT anchor_block, anchor_item, anchor_offset FROM reading_progress WHERE book_id='b1'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!((ab, ai, ao), (Some(4), Some(1), Some(12)));
 }

@@ -63,6 +63,13 @@ pub struct BookshelfItem {
     /// 章节内滚动位置（0~1 百分比）
     #[sqlx(default)]
     pub position: f64,
+    /// 跨端锚点：块序号 / 列表条目 / 块内字符偏移（旧进度为 null）
+    #[sqlx(default)]
+    pub anchor_block: Option<i64>,
+    #[sqlx(default)]
+    pub anchor_item: Option<i64>,
+    #[sqlx(default)]
+    pub anchor_offset: Option<i64>,
     /// 目录总章节数（用于前端展示完成度）
     #[sqlx(default)]
     pub total_chapter_num: i64,
