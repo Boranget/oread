@@ -40,7 +40,6 @@ export function createBootWiring(d, c) {
     getWinW: () => window.innerWidth,
     setWinW: (v) => d.setWinW(v),
     chromeAuto: c.chromeAuto,
-    noteChromeActivity: c.commands.noteChromeActivity,
     onResize: () => c.layout.onResize(),
   });
 }

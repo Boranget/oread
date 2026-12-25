@@ -47,6 +47,13 @@ function fakeClock() {
   };
 }
 
+test('自动隐藏默认留 2.8 秒操作时间', () => {
+  const clock = fakeClock();
+  const chrome = createChromeAutoHide({ schedule: clock.schedule, cancel: clock.cancel });
+  chrome.schedule();
+  assert.equal(clock.timers[0].ms, 2800);
+});
+
 test('自动隐藏：无操作后收起控制栏', () => {
   const clock = fakeClock();
   let visible = true;

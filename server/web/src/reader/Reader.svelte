@@ -307,7 +307,6 @@
   bind:probeEl={probe}
   bind:pendingProbeEl={pendingProbe}
   onChromePointer={commands.onChromePointer}
-  onChromeWheel={commands.noteChromeActivity}
   on:turnend={turns.onTurnEnd}
 >
   <ReaderPanels

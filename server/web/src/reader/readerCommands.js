@@ -80,7 +80,13 @@ export function createReaderCommands(d, c) {
   }
 
   function onChromePointer(e) {
-    if (d.getControlsVisible()) return noteChromeActivity();
+    if (d.getControlsVisible()) {
+      // 只在鼠标真正移到控制栏上时续时，翻页/滚动时走过的正文不算。
+      // 否则滚轮阅读、键盘翻页会让控制栏一直盖在正文上。
+      const target = e.target instanceof Element ? e.target : null;
+      if (target && target.closest('.rd-bar, .rd-pager')) noteChromeActivity();
+      return;
+    }
     if (e.pointerType && e.pointerType !== 'mouse' && e.pointerType !== 'pen') return;
     if (e.clientY <= 64 || e.clientY >= window.innerHeight - 80) void setControlsVisible(true);
   }

@@ -18,7 +18,6 @@
   export let probeEl = null;
   export let pendingProbeEl = null;
   export let onChromePointer = () => {};
-  export let onChromeWheel = () => {};
 
   const dispatch = createEventDispatcher();
 
@@ -35,7 +34,6 @@
 <div
   class="rd-root theme-{theme}"
   on:pointermove={onChromePointer}
-  on:wheel={onChromeWheel}
 >
   <ReaderToolbar
     visible={toolbar.visible}

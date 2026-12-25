@@ -39,7 +39,6 @@ export function createBootController({
   getWinW,
   setWinW,
   chromeAuto,
-  noteChromeActivity,
   onResize,
 }) {
   let statsTimer = null;
@@ -152,7 +151,6 @@ export function createBootController({
     window.addEventListener('beforeunload', onPageHide);
     document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('keydown', gestures.onKeydown);
-    window.addEventListener('keydown', noteChromeActivity);
     window.addEventListener('resize', onResize);
     window.addEventListener('orientationchange', onResize);
   }
@@ -162,7 +160,6 @@ export function createBootController({
     window.removeEventListener('beforeunload', onPageHide);
     document.removeEventListener('visibilitychange', onVisibility);
     window.removeEventListener('keydown', gestures.onKeydown);
-    window.removeEventListener('keydown', noteChromeActivity);
     window.removeEventListener('resize', onResize);
     window.removeEventListener('orientationchange', onResize);
     clearInterval(statsTimer);

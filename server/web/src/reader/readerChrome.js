@@ -34,7 +34,8 @@ export function createChromeAutoHide({
   isVisible = () => true,
   setVisible = () => {},
   hasSelection = () => false,
-  delay = 2200,
+  // 留出从页面中间移到大按钮的时间；太短会让手机上的控制栏还没点到就收起。
+  delay = 2800,
   schedule = (fn, ms) => setTimeout(fn, ms),
   cancel = (id) => clearTimeout(id),
 } = {}) {
