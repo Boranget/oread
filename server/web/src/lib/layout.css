@@ -186,15 +186,17 @@ html[data-vp='sm'] .container {
 html[data-vp='lg'] .container {
   max-width: 1100px;
 }
-/* 桌面分页：限制正文栏宽，约 40 字/行，避免 1440 屏拉满 */
-html[data-vp='lg'] .rd-scroll.mode-paged {
+/* 桌面/平板分页：限制正文栏宽，约 40 字/行，避免 1000~1440 屏拉满 */
+html[data-vp='lg'] .rd-scroll.mode-paged,
+html[data-vp='md'] .rd-scroll.mode-paged {
   width: 100%;
   max-width: 780px;
   margin-left: auto;
   margin-right: auto;
 }
 /* 宽屏跨页：两栏各约 780px，桌面最大 1560px；仍居中留白 */
-html[data-vp='lg'] .rd-scroll.mode-paged.spread-mode {
+html[data-vp='lg'] .rd-scroll.mode-paged.spread-mode,
+html[data-vp='md'] .rd-scroll.mode-paged.spread-mode {
   max-width: 1560px;
 }
 html[data-vp='lg'] .grid.auto {

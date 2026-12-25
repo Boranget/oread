@@ -312,7 +312,27 @@
     min-height: 0;
     position: relative;
     display: flex;
+    /* 纸纹铺满整个阅读区，而不只是 780px 正文栏；单页居中时不会再出现
+       一块带纹理的矩形浮在纯色背景上。翻页层的纸片另有不透明纸面。 */
+    background-color: var(--rd-bg);
+    background-image:
+      var(--rd-paper-noise),
+      var(--rd-paper-mottle),
+      linear-gradient(
+        180deg,
+        rgba(255, 251, 240, 0.06),
+        rgba(150, 110, 60, 0.018) 55%,
+        rgba(120, 85, 45, 0.025)
+      );
+    background-size: 140px 140px, 260px 260px, 100% 100%;
   }
+  :global(.theme-dark) .rd-viewport {
+    background-image:
+      var(--rd-paper-noise),
+      var(--rd-paper-mottle),
+      linear-gradient(180deg, rgba(255, 255, 255, 0.035), transparent 58%, rgba(0, 0, 0, 0.06));
+  }
+  :global(.theme-eink) .rd-viewport { background-image: none; }
   .rd-scroll {
     flex: 1;
     min-width: 0;

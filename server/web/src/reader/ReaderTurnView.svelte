@@ -34,6 +34,7 @@
       <div class="rd-turn-panel" style={`left:${panel.left}px;width:${panel.width}px;`}>
         <PageSurface
           face={panel.face}
+          opaque
           pageW={panel.width}
           pageH={viewH}
           {fontSize}
@@ -55,6 +56,7 @@
       <div class="rd-turn-face front">
         <PageSurface
           face={scene.leaf.front}
+          opaque
           pageW={scene.leaf.width}
           pageH={viewH}
           {fontSize}
@@ -68,6 +70,7 @@
       <div class="rd-turn-face back">
         <PageSurface
           face={scene.leaf.back}
+          opaque
           pageW={scene.leaf.width}
           pageH={viewH}
           {fontSize}

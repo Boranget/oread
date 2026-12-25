@@ -107,6 +107,9 @@
     --rd-panel: #ffffff;
     --rd-border: #e6e3dc;
     --rd-accent: #b3392f;
+    /* 纸张纹理由整个阅读区共享，避免单页居中时只在正文栏内出现一块纸色。 */
+    --rd-paper-noise: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='0.075'/%3E%3C/svg%3E");
+    --rd-paper-mottle: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='260' height='260'%3E%3Cfilter id='m'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.012' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='260' height='260' filter='url(%23m)' opacity='0.022'/%3E%3C/svg%3E");
     position: fixed;
     top: 0;
     right: 0;
@@ -136,6 +139,8 @@
     --rd-accent: #8a5a2b;
   }
   .theme-eink {
+    --rd-paper-noise: none;
+    --rd-paper-mottle: none;
     --rd-bg: #ffffff;
     --rd-fg: #000000;
     --rd-muted: #333333;
