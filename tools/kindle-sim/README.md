@@ -150,11 +150,18 @@ node verify-anchor.mjs
 
 # 模拟用户主流程：登录、书架、统计口径、翻页/拖动/书签/滚动恢复、/k 阅读与换字号
 node user-sim.mjs
+
+# 真实书库锚点边界：页从段落中间开始、换端回写、章节交界，末尾带漫画冒烟
+# 先在管理页导出整站 zip，解压后用 8091 指向副本启动，再运行：
+# BORANLIB_PORT=8091 BORANLIB_DATA_DIR=<解压目录> ./target/debug/boranlib.exe
+node real-boundary.mjs
 ```
 
 `perf-reader.mjs` / `test-drag.mjs` / `verify-anchor.mjs` 使用复制数据里的样例书
 `翻页动画样书`；换成自己的测试书时，修改文件顶部的 `BOOK` / `TITLE` 常量。
 `user-sim.mjs` 取书架第一本，可通过 `OREAD_BASE` 指定服务地址。
+`real-boundary.mjs` 默认使用复制数据里的《诡秘之主》和《Science Comics 001》，
+可用 `OREAD_BASE` / `OREAD_TITLE` / `OREAD_COMIC` 覆盖。
 
 ## 判定判据
 
