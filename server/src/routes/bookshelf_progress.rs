@@ -155,17 +155,26 @@ pub(crate) fn validate_position(position: f64) -> Result<f64, AppError> {
     }
 }
 
+/// `reading_progress` 行：章号、章内比例、锚点（块 / 条目 / 块内偏移）、更新时间。
+type ProgressRow = (
+    i64,
+    f64,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    Option<String>,
+);
+
 pub async fn get_progress(
     State(_s): State<AppState>,
     _u: AuthUser,
     db: UserDb,
     Query(q): Query<BookIdQ>,
 ) -> AppResult<Json<serde_json::Value>> {
-    let row: Option<(i64, f64, Option<i64>, Option<i64>, Option<i64>, Option<String>)> =
-        sqlx::query_as(
-            "SELECT chapter_index, position, anchor_block, anchor_item, anchor_offset, updated_at \
+    let row: Option<ProgressRow> = sqlx::query_as(
+        "SELECT chapter_index, position, anchor_block, anchor_item, anchor_offset, updated_at \
              FROM reading_progress WHERE book_id = ?",
-        )
+    )
     .bind(&q.book_id)
     .fetch_optional(&db.0)
     .await?;

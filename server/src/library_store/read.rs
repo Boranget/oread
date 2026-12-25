@@ -268,9 +268,7 @@ mod tests {
     #[test]
     fn web_and_kindle_strip_the_same_title_block() {
         let body = "<h2>第一章</h2><p>正文一</p><ul><li>甲</li></ul><p>正文二</p>";
-        let xhtml = format!(
-            "<html><head><title>第一章</title></head><body>{body}</body></html>"
-        );
+        let xhtml = format!("<html><head><title>第一章</title></head><body>{body}</body></html>");
         let web = body_blocks(&xhtml, "第一章");
         // /k 拿到的是章节正文 HTML（body 内部），不是整份 XHTML。
         let mut kindle: Vec<Block> = boranlib_ebook::html::to_blocks(body);

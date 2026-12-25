@@ -241,13 +241,7 @@ fn plan_doc_pages_attaches_block_anchors() {
             alt: "图".into(),
         },
     ];
-    let (pages, _) = plan_doc_pages(
-        &blocks,
-        &FS_SPECS[1],
-        3,
-        vp().page_w(),
-        K_MAX_TEXT_CHARS,
-    );
+    let (pages, _) = plan_doc_pages(&blocks, &FS_SPECS[1], 3, vp().page_w(), K_MAX_TEXT_CHARS);
     assert!(pages.len() >= 3, "长段应分多页并有独立图片页");
     let first = pages[0].anchor.expect("首页必须有锚点");
     assert_eq!((first.block, first.item, first.offset), (0, 0, 0));
@@ -267,16 +261,22 @@ fn plan_doc_pages_attaches_block_anchors() {
 fn resolve_page_for_anchor_picks_containing_page() {
     let page = |block, item, offset| KPage {
         kind: KPageKind::Text(String::new()),
-        anchor: Some(ReadingAnchor { block, item, offset }),
+        anchor: Some(ReadingAnchor {
+            block,
+            item,
+            offset,
+        }),
     };
-    let pages = vec![
-        page(0, 0, 0),
-        page(0, 0, 50),
-        page(0, 1, 0),
-        page(1, 0, 0),
-    ];
+    let pages = vec![page(0, 0, 0), page(0, 0, 50), page(0, 1, 0), page(1, 0, 0)];
     let find = |block, item, offset| {
-        resolve_page_for_anchor(&pages, ReadingAnchor { block, item, offset })
+        resolve_page_for_anchor(
+            &pages,
+            ReadingAnchor {
+                block,
+                item,
+                offset,
+            },
+        )
     };
     assert_eq!(find(0, 0, 0), Some(0));
     assert_eq!(find(0, 0, 49), Some(0));
@@ -1346,7 +1346,10 @@ fn pagination_links_carry_viewport_params() {
         at.contains("ab=8") && at.contains("ai=2") && at.contains("ao=41"),
         "{at}"
     );
-    assert!(!read_link(&q, 2, 3, 3, vp()).contains("ab="), "普通翻页不带锚点");
+    assert!(
+        !read_link(&q, 2, 3, 3, vp()).contains("ab="),
+        "普通翻页不带锚点"
+    );
     // 换尺寸后链接里的参数跟着变
     let small = read_link(&q, 2, 3, 3, vps(1024, 1200));
     assert!(
@@ -1669,13 +1672,7 @@ fn plan_doc_pages_anchors_list_items_by_index() {
             ordered: false,
         },
     ])];
-    let (pages, _) = plan_doc_pages(
-        &blocks,
-        &FS_SPECS[1],
-        3,
-        vp().page_w(),
-        K_MAX_TEXT_CHARS,
-    );
+    let (pages, _) = plan_doc_pages(&blocks, &FS_SPECS[1], 3, vp().page_w(), K_MAX_TEXT_CHARS);
     let anchors: Vec<_> = pages.iter().filter_map(|p| p.anchor).collect();
     assert!(
         anchors.iter().any(|a| a.block == 0 && a.item == 0),

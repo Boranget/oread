@@ -147,28 +147,27 @@ pub(crate) async fn list_bookmarks(
     pool: &SqlitePool,
     book_id: Option<&str>,
 ) -> sqlx::Result<Vec<Bookmark>> {
-    let rows: Vec<BookmarkRow> =
-        match book_id.map(str::trim).filter(|s| !s.is_empty()) {
-            Some(id) => {
-                sqlx::query_as(
-                    "SELECT id, book_id, chapter_index, position, anchor_block, anchor_item, \
+    let rows: Vec<BookmarkRow> = match book_id.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(id) => {
+            sqlx::query_as(
+                "SELECT id, book_id, chapter_index, position, anchor_block, anchor_item, \
                      anchor_offset, chapter_title, note, created_at \
                      FROM bookmarks WHERE book_id = ?1 ORDER BY created_at DESC, id DESC",
-                )
-                .bind(id)
-                .fetch_all(pool)
-                .await?
-            }
-            None => {
-                sqlx::query_as(
-                    "SELECT id, book_id, chapter_index, position, anchor_block, anchor_item, \
+            )
+            .bind(id)
+            .fetch_all(pool)
+            .await?
+        }
+        None => {
+            sqlx::query_as(
+                "SELECT id, book_id, chapter_index, position, anchor_block, anchor_item, \
                      anchor_offset, chapter_title, note, created_at \
                      FROM bookmarks ORDER BY created_at DESC, id DESC",
-                )
-                .fetch_all(pool)
-                .await?
-            }
-        };
+            )
+            .fetch_all(pool)
+            .await?
+        }
+    };
     Ok(rows.into_iter().map(Bookmark::from).collect())
 }
 

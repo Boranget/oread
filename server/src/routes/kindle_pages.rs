@@ -462,8 +462,7 @@ pub(super) fn shelf_grid(items: &[BookshelfItem], grid: &ShelfGrid, fs: usize, v
         for b in chunk {
             let title = b.title.clone().unwrap_or_else(|| "未命名".into());
             let source_id = b.source_id.clone().unwrap_or_default();
-            let anchor =
-                ReadingAnchor::from_parts(b.anchor_block, b.anchor_item, b.anchor_offset);
+            let anchor = ReadingAnchor::from_parts(b.anchor_block, b.anchor_item, b.anchor_offset);
             let read = qlink(
                 &format!(
                     "/k/read?book={}&source={}&ch={}&p=1{}",
