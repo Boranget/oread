@@ -340,6 +340,13 @@ jobs:
           path: artifacts
           merge-multiple: true
 
+      - name: Report artifact sizes
+        run: |
+          for f in artifacts/*; do
+            [ -f "$f" ] || continue
+            echo "::notice title=$(basename "$f")::$(stat -c%s "$f") bytes"
+          done
+
       - name: Binary budget (strict)
         run: |
           ls -l artifacts
